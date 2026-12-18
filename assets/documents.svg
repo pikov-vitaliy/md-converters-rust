@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 310 168" width="310" height="168" fill="none" aria-hidden="true">
+<defs>
+ <linearGradient id="back" x2="0.8" y2="1"><stop stop-color="#4AD8B6"/><stop offset="1" stop-color="#008B73"/></linearGradient>
+ <linearGradient id="paper" x2=".8" y2="1"><stop stop-color="white"/><stop offset="1" stop-color="#E8F0F6"/></linearGradient>
+ <linearGradient id="front" x1="0" x2=".22" y2="1"><stop stop-color="#86EAD7"/><stop offset=".5" stop-color="#42CCB3"/><stop offset="1" stop-color="#0B9A83"/></linearGradient>
+ <linearGradient id="edge" x2="1"><stop stop-color="#E8FFFA"/><stop offset="1" stop-color="#57CFB6"/></linearGradient>
+ <filter id="paperShadow" x="-60%" y="-50%" width="220%" height="220%"><feDropShadow dx="0" dy="4" stdDeviation="4" flood-opacity=".14" flood-color="#174E54"/></filter>
+ <filter id="floor"><feGaussianBlur stdDeviation="5"/></filter>
+ <g id="page">
+  <path d="M7 0H53L71 18V89Q71 96 64 96H7Q0 96 0 89V7Q0 0 7 0" fill="url(#paper)" stroke="#C8D6DF" stroke-width=".8"/>
+  <path d="M53 0V12Q53 18 59 18H71" fill="#D6E4EC"/>
+  <path d="M12 47H59M12 55H51M12 63H58M12 71H44" stroke="#C4D5DF" stroke-width="3.6" stroke-linecap="round"/>
+ </g>
+</defs>
+<ellipse cx="153" cy="152" rx="98" ry="7" fill="#155D57" opacity=".17" filter="url(#floor)"/>
+<g stroke="#48A994" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M35 83h10m-5-5v10M263 44h7m-3.5-3.5v7" opacity=".75"/><circle cx="277" cy="100" r="3" opacity=".58"/><circle cx="67" cy="30" r="2" opacity=".5"/></g>
+<path d="M66 70q-1-11 10-11h44q6 0 12 7l4 4h94q12 0 11 12l-7 58q-1 10-11 10H85q-10 0-11-10Z" fill="url(#back)" stroke="#058C76"/>
+<g font-family="Segoe UI, sans-serif" font-weight="700" font-size="12" text-anchor="middle" fill="white">
+ <g transform="translate(59 40) rotate(-17 35 48)" filter="url(#paperShadow)">
+  <use href="#page"/><rect x="10" y="18" width="37" height="19" rx="4" fill="#E35C51"/><text x="28.5" y="32">PDF</text>
+ </g>
+ <g transform="translate(179 38) rotate(16 35 48)" filter="url(#paperShadow)">
+  <use href="#page"/><rect x="11" y="18" width="41" height="19" rx="4" fill="#22895E"/><text x="31.5" y="32">XLSX</text>
+ </g>
+ <g transform="translate(116 12) rotate(-3 35 48) scale(1.09)" filter="url(#paperShadow)">
+  <use href="#page"/><rect x="10" y="18" width="43" height="19" rx="4" fill="#467AD9"/><text x="31.5" y="32">DOCX</text>
+ </g>
+</g>
+<path d="M60 92q-2-9 9-9h54q5 0 10 5l4 3h102q11 0 9 10l-12 42q-2 9-13 9H85q-10 0-13-9Z" fill="url(#front)" stroke="#0A9B82" stroke-width=".9"/>
+<path d="M61 94q-2-10 8-10h54q4 0 9 5l5 3h102q9 0 8 8" stroke="url(#edge)" stroke-width="2.1"/>
+<path d="M85 148h139" stroke="#007E6C" opacity=".2" stroke-width="1.4"/>
+<rect x="130" y="106" width="48" height="28" rx="5" stroke="white" stroke-width="2.3" stroke-opacity=".92"/>
+<path d="M138 127v-14l6 7 6-7v14m14-14v13m-5-5 5 5 5-5" stroke="#fff" stroke-width="2.9" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>
