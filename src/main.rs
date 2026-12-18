@@ -16,6 +16,16 @@ use tao::{
 };
 use wry::{DragDropEvent, NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
 
+const WEBVIEW_DOWNLOAD: &str = "https://developer.microsoft.com/microsoft-edge/webview2/#download";
+
+fn open_explorer(target: &std::ffi::OsStr) -> std::io::Result<()> {
+    let root = std::env::var_os("SystemRoot").ok_or(std::io::ErrorKind::NotFound)?;
+    std::process::Command::new(PathBuf::from(root).join("explorer.exe"))
+        .arg(target)
+        .spawn()
+        .map(|_| ())
+}
+
 enum Event {
     Command(Request),
     Drop(Vec<PathBuf>),
@@ -29,11 +39,30 @@ fn main() {
     if worker::is_worker() {
         return;
     }
+    // Если WebView2 отсутствует, встроенную справку прочитать невозможно.
+    // Системный диалог работает и до создания окна.
+    if wry::webview_version().is_err() {
+        let reply = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Warning)
+            .set_title("Листок · Нужен Microsoft Edge WebView2")
+            .set_description("Windows не нашла компонент WebView2, который показывает окно Листка.\n\nУстановите WebView2 Runtime (Evergreen) с сайта Microsoft и снова откройте Листок. Устанавливать Rust не нужно.\n\nОткрыть страницу загрузки Microsoft?")
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show();
+        if reply == rfd::MessageDialogResult::Yes
+            && open_explorer(WEBVIEW_DOWNLOAD.as_ref()).is_err()
+        {
+            rfd::MessageDialog::new()
+                .set_title("Листок")
+                .set_description(format!("Откройте в браузере\n{WEBVIEW_DOWNLOAD}"))
+                .show();
+        }
+        return;
+    }
     if let Err(e) = desktop() {
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
             .set_title("Листок")
-            .set_description(format!("Не удалось открыть окно. Убедитесь, что установлен Microsoft Edge WebView2 Runtime.\n\n{e}"))
+            .set_description(format!("Не удалось открыть окно. Закройте другие окна Листка, проверьте свободное место и доступ к папке %LOCALAPPDATA%\\Listok. Затем повторите запуск.\n\n{e}"))
             .show();
     }
 }
@@ -70,15 +99,31 @@ fn desktop() -> Result<(), Box<dyn std::error::Error>> {
     let ipc = event_loop.create_proxy();
     let drops = event_loop.create_proxy();
     let html = include_str!("../ui/index.html")
+        .replace("<!--HELP-->", include_str!("../ui/help.html"))
         .replace("/*APP_STYLE*/", include_str!("../ui/app.css"))
         .replace("<!--LOGO-->", include_str!("../assets/mark.svg"))
-        .replace("<!--ART-->", include_str!("../assets/documents.svg"))
-        .replace("/*APP_SCRIPT*/", include_str!("../ui/app.js"));
-    // У страницы есть собственный адрес внутри приложения. Браузер и веб-сервер
-    // не запускаем. Отдаём встроенный HTML только для одного пути.
+        .replace("<!--ART-->", include_str!("../assets/documents.svg"));
+    // Разрешены только встроенные ресурсы. Путь из запроса не попадает на диск.
     let page = html.into_bytes();
     let web = WebViewBuilder::new_with_web_context(&mut profile)
         .with_custom_protocol("listok".into(), move |_, req| {
+            if req.uri().path() == "/app.js" {
+                return wry::http::Response::builder()
+                    .header("Content-Type", "text/javascript; charset=utf-8")
+                    .header("Cache-Control", "no-store")
+                    .body(std::borrow::Cow::Borrowed(
+                        &include_bytes!("../ui/app.js")[..],
+                    ))
+                    .unwrap();
+            }
+            if req.uri().path() == "/icon-source.png" {
+                return wry::http::Response::builder()
+                    .header("Content-Type", "image/png")
+                    .body(std::borrow::Cow::Borrowed(
+                        &include_bytes!("../assets/icon-source.png")[..],
+                    ))
+                    .unwrap();
+            }
             if req.uri().path() != "/index.html" {
                 return wry::http::Response::builder()
                     .status(404)
@@ -103,7 +148,7 @@ fn desktop() -> Result<(), Box<dyn std::error::Error>> {
         .with_browser_accelerator_keys(false)
         .with_additional_browser_args("--disable-gpu")
         .with_visible(true)
-        .with_background_color((244, 247, 249, 255))
+        .with_background_color((244, 246, 252, 255))
         .with_devtools(false)
         .with_ipc_handler(move |message| {
             if let Ok(request) = serde_json::from_str::<Request>(message.body()) {
@@ -140,14 +185,18 @@ fn desktop() -> Result<(), Box<dyn std::error::Error>> {
                     *flow = ControlFlow::Exit;
                 }
             }
-            WindowEventLoop::UserEvent(Event::StartupTimeout) if !loaded=>{
-                rfd::MessageDialog::new().set_title("Листок")
-                    .set_description("Окно не смогло загрузить интерфейс за 10 секунд. Закройте приложение и откройте его заново. Если это повторится, сообщите о проблеме с загрузкой WebView2.")
-                    .set_parent(&window).show();
-                *flow=ControlFlow::Exit;
+            WindowEventLoop::UserEvent(Event::StartupTimeout) if !loaded => {
+                rfd::MessageDialog::new()
+                    .set_title("Листок")
+                    .set_description("Окно не загрузилось за 10 секунд. Повторите запуск. Если окно снова пустое, обновите Microsoft Edge WebView2 Runtime на сайте Microsoft.")
+                    .set_parent(&window)
+                    .show();
+                *flow = ControlFlow::Exit;
             }
             WindowEventLoop::UserEvent(action) => {
-                if matches!(action,Event::Command(Request::Painted)) { loaded=true; }
+                if matches!(action, Event::Command(Request::Painted)) {
+                    loaded = true;
+                }
                 app.handle(action, &window, &web);
             }
             _ => {}

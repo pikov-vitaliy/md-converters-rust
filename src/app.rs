@@ -35,11 +35,15 @@ pub enum Request {
     PickOutput,
     ResetOutput,
     Example,
+    Components,
     Text { body: String },
+    Draft { dirty: bool },
     Theme { dark: bool },
     Metadata { enabled: bool },
     Select { id: u32 },
     Edit { id: u32, body: String },
+    Render { id: u32 },
+    Retry { id: u32 },
     Remove { id: u32 },
     Clear,
     Copy { id: u32 },
@@ -54,6 +58,10 @@ struct Entry {
     result: Option<Document>,
     saved: Option<PathBuf>,
     edited: bool,
+    // До первой правки запоминаем текст и место экспорта. У новой заметки
+    // такого состояния нет, пока пользователь впервые её не сохранит.
+    before_edit: Option<(String, Option<PathBuf>)>,
+    failed: bool,
     cancel: Arc<AtomicBool>,
 }
 
@@ -67,6 +75,7 @@ pub struct App {
     metadata: bool,
     dark: bool,
     initialized: bool,
+    draft: bool,
 }
 
 fn emit(web: &WebView, message: Value) {
@@ -103,6 +112,7 @@ impl App {
             metadata: settings["metadata"].as_bool().unwrap_or(false),
             dark: settings["dark"].as_bool().unwrap_or(false),
             initialized: false,
+            draft: false,
         }
     }
 
@@ -117,15 +127,16 @@ impl App {
             web,
             json!({"event":"settings","dark":self.dark,"metadata":self.metadata,
             "folder":self.destination.as_ref().map(|p|p.to_string_lossy()),"formats":FORMATS,
-            "version":env!("CARGO_PKG_VERSION")}),
+            "version":env!("CARGO_PKG_VERSION"),"runtime":wry::webview_version().ok(),
+            "maxPreview":preview::MAX_PREVIEW,"maxFiles":MAX_FILES}),
         );
     }
 
     pub fn can_close(&self, window: &Window) -> bool {
-        !self.files.values().any(|e| e.edited)
+        !(self.draft || self.files.values().any(|e| e.edited))
             || confirm(
                 window,
-                "Есть несохранённые правки. Закрыть окно без сохранения?",
+                "Остались несохранённые заметки или правки. Закрыть окно и потерять их?",
             )
     }
 
@@ -189,14 +200,10 @@ impl App {
             }
             Request::PickOutput => {
                 if let Some(folder) = self.output_dialog(window) {
-                    self.destination = Some(folder);
-                    self.settings(web, false);
+                    self.change_destination(web, Some(folder));
                 }
             }
-            Request::ResetOutput => {
-                self.destination = None;
-                self.settings(web, false);
-            }
+            Request::ResetOutput => self.change_destination(web, None),
             Request::Example => {
                 if let Some(id) = self.add(
                     web,
@@ -207,16 +214,20 @@ impl App {
                     self.finish(web, id, convert::convert("html", EXAMPLE));
                 }
             }
-            Request::Text { body } => {
-                if body.trim().is_empty() {
-                    toast(web, "Вставьте текст документа.");
-                    return;
-                }
-                if let Some(id) = self.add(web, "Заметка.txt".into(), None, body.len() as u64)
-                {
-                    self.finish(web, id, convert::convert("txt", body.as_bytes()));
-                }
+            Request::Components => {
+                emit(
+                    web,
+                    json!({"event":"components","content":include_str!("../assets/components.json")}),
+                );
             }
+            Request::Draft { dirty } => self.draft = dirty,
+            Request::Text { body } => match self.add_note(web, &body) {
+                Ok(()) => {
+                    self.draft = false;
+                    emit(web, json!({"event":"accepted"}));
+                }
+                Err(text) => emit(web, json!({"event":"rejected","text":text})),
+            },
             Request::Theme { dark } => {
                 self.dark = dark;
                 self.settings(web, true);
@@ -224,10 +235,7 @@ impl App {
             Request::Metadata { enabled } => {
                 if self.metadata != enabled {
                     self.metadata = enabled;
-                    for entry in self.files.values_mut() {
-                        entry.saved = None;
-                    }
-                    emit(web, json!({"event":"unsaved"}));
+                    self.invalidate_exports(web);
                 }
                 self.settings(web, true);
             }
@@ -237,25 +245,61 @@ impl App {
                     self.preview(web, id);
                 }
             }
+            Request::Render { id } => {
+                // Обновляем только просмотр. Ответ не должен сбрасывать курсор редактора.
+                if self.selected == Some(id)
+                    && let Some(doc) = self.files.get(&id).and_then(|e| e.result.as_ref())
+                {
+                    emit(
+                        web,
+                        json!({"event":"render","id":id,"html":preview::render(&doc.markdown)}),
+                    );
+                }
+            }
+            Request::Retry { id } => {
+                if let Some(entry) = self.files.get(&id)
+                    && entry.result.is_none()
+                    && entry.failed
+                    && let Some(path) = entry.original.clone()
+                {
+                    self.enqueue(web, id, path);
+                }
+            }
             Request::Edit { id, body } => {
+                let used = self.queue_bytes();
                 if let Some(entry) = self.files.get_mut(&id)
                     && let Some(doc) = entry.result.as_mut()
                 {
                     if body.len() > preview::MAX_PREVIEW
                         || doc.markdown.len() > preview::MAX_PREVIEW
+                        || used - doc.markdown.len() + body.len() > MAX_QUEUE_BYTES
                     {
                         toast(
                             web,
-                            "Текст слишком велик для редактора. Последнее изменение не применено.",
+                            "Недостаточно места в редакторе или очереди. Последнее изменение отменено.",
                         );
                         self.preview(web, id);
                         return;
                     }
                     if doc.markdown != body {
-                        entry.edited = true;
-                        entry.saved = None;
+                        if !entry.edited {
+                            entry.before_edit =
+                                Some((std::mem::take(&mut doc.markdown), entry.saved.take()));
+                        }
                         doc.markdown = body;
-                        emit(web, json!({"event":"edited","id":id}));
+                        if let Some((_, saved)) =
+                            entry.before_edit.take_if(|(text, _)| *text == doc.markdown)
+                        {
+                            entry.saved = saved;
+                            entry.edited = false;
+                        } else {
+                            entry.edited = true;
+                        }
+                        emit(
+                            web,
+                            json!({"event":"edited","id":id,"dirty":entry.edited,
+                            "path":entry.saved.as_ref().map(|p|p.to_string_lossy())}),
+                        );
                     }
                 }
             }
@@ -268,7 +312,8 @@ impl App {
                 if let Some(entry) = self.files.remove(&id) {
                     entry.cancel.store(true, Ordering::Relaxed);
                 }
-                if self.selected == Some(id) {
+                let was_selected = self.selected == Some(id);
+                if was_selected {
                     self.selected = self
                         .files
                         .range(id..)
@@ -280,7 +325,7 @@ impl App {
                     web,
                     json!({"event":"removed","id":id,"selected":self.selected}),
                 );
-                if let Some(next) = self.selected {
+                if was_selected && let Some(next) = self.selected {
                     self.preview(web, next);
                 }
             }
@@ -315,15 +360,82 @@ impl App {
             Request::Reveal { id } => {
                 if let Some(file) = self.files.get(&id).and_then(|e| e.saved.as_ref())
                     && let Some(dir) = file.parent()
-                    && dir.is_dir()
-                    && std::process::Command::new("explorer.exe")
-                        .arg(dir)
-                        .spawn()
-                        .is_err()
+                    && (!dir.is_dir() || crate::open_explorer(dir.as_os_str()).is_err())
                 {
                     toast(web, "Не удалось открыть папку.");
                 }
             }
+        }
+    }
+
+    fn queue_bytes(&self) -> usize {
+        self.files
+            .values()
+            .filter_map(|e| e.result.as_ref())
+            .map(|doc| doc.markdown.len())
+            .sum()
+    }
+
+    fn add_note(&mut self, web: &WebView, body: &str) -> Result<(), String> {
+        if body.trim().is_empty() {
+            return Err("Напишите или вставьте текст.".into());
+        }
+        let doc = convert::convert("txt", body.as_bytes())?;
+        if doc.markdown.len() > preview::MAX_PREVIEW {
+            return Err("Заметка слишком длинная. Сохраните её в файле TXT и откройте его.".into());
+        }
+        if self.files.len() >= MAX_FILES
+            || self.queue_bytes() + doc.markdown.len() > MAX_QUEUE_BYTES
+        {
+            return Err(
+                "Очередь заполнена. Освободите место и снова откройте «Вставить текст».".into(),
+            );
+        }
+        let id = self
+            .add(web, "Заметка.txt".into(), None, body.len() as u64)
+            .ok_or("Освободите место в очереди.")?;
+        // У заметки нет оригинала на диске. Защита действует с первого добавления.
+        self.finish(web, id, Ok(doc));
+        if let Some(entry) = self.files.get_mut(&id) {
+            entry.edited = true;
+            emit(web, json!({"event":"edited","id":id,"dirty":true}));
+        }
+        Ok(())
+    }
+
+    fn invalidate_exports(&mut self, web: &WebView) {
+        for entry in self.files.values_mut() {
+            entry.saved = None;
+            if let Some((_, saved)) = &mut entry.before_edit {
+                *saved = None;
+            }
+        }
+        emit(web, json!({"event":"unsaved"}));
+    }
+
+    fn change_destination(&mut self, web: &WebView, folder: Option<PathBuf>) {
+        if self.destination != folder {
+            self.destination = folder;
+            self.invalidate_exports(web);
+            self.settings(web, false);
+        }
+    }
+
+    fn enqueue(&mut self, web: &WebView, id: u32, path: PathBuf) {
+        let Some(entry) = self.files.get_mut(&id) else {
+            return;
+        };
+        if entry.failed {
+            entry.failed = false;
+            let size = fs::metadata(&path).map_or(0, |m| m.len());
+            emit(
+                web,
+                json!({"event":"state","id":id,"status":"queued","size":size}),
+            );
+        }
+        let cancel = entry.cancel.clone();
+        if self.sender.send(Task { id, path, cancel }).is_err() {
+            self.finish(web, id, Err("Не удалось запустить обработку.".into()));
         }
     }
 
@@ -396,10 +508,7 @@ impl App {
                 .into_owned();
             let size = fs::metadata(&path).map_or(0, |m| m.len());
             if let Some(id) = self.add(web, name, Some(path.clone()), size) {
-                let cancel = self.files[&id].cancel.clone();
-                if self.sender.send(Task { id, path, cancel }).is_err() {
-                    self.finish(web, id, Err("Не удалось запустить обработку.".into()));
-                }
+                self.enqueue(web, id, path);
             }
         }
         if duplicates > 0 {
@@ -438,6 +547,8 @@ impl App {
                 result: None,
                 saved: None,
                 edited: false,
+                before_edit: None,
+                failed: false,
                 cancel: Arc::default(),
             },
         );
@@ -445,22 +556,18 @@ impl App {
     }
 
     fn finish(&mut self, web: &WebView, id: u32, result: Result<Document, String>) {
-        let used: usize = self
-            .files
-            .values()
-            .filter_map(|e| e.result.as_ref())
-            .map(|doc| doc.markdown.len())
-            .sum();
+        let used = self.queue_bytes();
         let Some(entry) = self.files.get_mut(&id) else {
             return;
         };
         let result = result.and_then(|doc| {
             if used + doc.markdown.len() > MAX_QUEUE_BYTES {
-                Err("Сохраните готовые файлы и освободите место в очереди.".to_owned())
+                Err("Очередь заполнена. Сохраните нужные результаты и уберите часть файлов из списка. Затем нажмите «Повторить».".to_owned())
             } else {
                 Ok(doc)
             }
         });
+        entry.failed = result.is_err();
         match result {
             Ok(doc) => {
                 entry.result = Some(doc);
@@ -514,6 +621,7 @@ impl App {
         if let Some(entry) = self.files.get_mut(&id) {
             entry.saved = Some(actual.clone());
             entry.edited = false;
+            entry.before_edit = None;
         }
         emit(
             web,
@@ -527,6 +635,13 @@ impl App {
             return;
         };
         if entry.result.is_none() {
+            return;
+        }
+        if !ask && entry.saved.as_deref().is_some_and(Path::is_file) {
+            toast(
+                web,
+                "Файл уже сохранён. Для новой копии нажмите Ctrl+Shift+S.",
+            );
             return;
         }
         let name = suggested_name(Path::new(&entry.name));

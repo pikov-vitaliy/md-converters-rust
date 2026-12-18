@@ -1,6 +1,7 @@
 //! Документы Office и EPUB читаются в памяти, без запуска редакторов.
 use super::{MAX_CELLS, MAX_MARKDOWN, Result, table, text};
 use calamine::{Data, Reader, open_workbook_auto_from_rs};
+use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use roxmltree::{Document, Node};
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
@@ -64,7 +65,7 @@ fn text_runs(p: Node<'_, '_>) -> String {
     out
 }
 
-fn doc_table(node: Node<'_, '_>) -> Result<String> {
+fn doc_table(node: Node<'_, '_>, word: Option<&WordInfo>) -> Result<String> {
     let mut rows = Vec::new();
     for row in node.children().filter(|n| tag(*n) == "tr") {
         let cells = row
@@ -73,7 +74,7 @@ fn doc_table(node: Node<'_, '_>) -> Result<String> {
             .map(|cell| {
                 cell.descendants()
                     .filter(|n| tag(*n) == "p")
-                    .map(text_runs)
+                    .map(|p| word.map_or_else(|| text_runs(p), |info| word_runs(p, info)))
                     .collect::<Vec<_>>()
                     .join("\n")
             })
@@ -83,10 +84,92 @@ fn doc_table(node: Node<'_, '_>) -> Result<String> {
     table(&rows)
 }
 
-fn word_paragraph(p: Node<'_, '_>) -> String {
+#[derive(Default)]
+struct WordInfo {
+    styles: HashMap<String, String>,
+    links: HashMap<String, String>,
+}
+
+fn word_info(zip: &mut Package<'_>) -> Result<WordInfo> {
+    let mut info = WordInfo::default();
+    if zip
+        .file_names()
+        .flatten()
+        .any(|name| name == "word/styles.xml")
+    {
+        let styles = part(zip, "word/styles.xml")?;
+        for style in parse(&styles)?.descendants().filter(|n| tag(*n) == "style") {
+            let Some(id) = attr(style, "styleId") else {
+                continue;
+            };
+            if let Some(name) = style
+                .children()
+                .find(|n| tag(*n) == "name")
+                .and_then(|n| attr(n, "val"))
+            {
+                info.styles.insert(id.into(), name.into());
+            }
+        }
+    }
+    if zip
+        .file_names()
+        .flatten()
+        .any(|name| name == "word/_rels/document.xml.rels")
+    {
+        let rels = part(zip, "word/_rels/document.xml.rels")?;
+        for r in parse(&rels)?
+            .descendants()
+            .filter(|n| tag(*n) == "Relationship")
+        {
+            let (Some(id), Some(target)) = (attr(r, "Id"), attr(r, "Target")) else {
+                continue;
+            };
+            if !attr(r, "Type").is_some_and(|s| s.ends_with("/hyperlink")) {
+                continue;
+            }
+            if target.starts_with("https://")
+                || target.starts_with("http://")
+                || target.starts_with("mailto:")
+            {
+                const ESCAPE: &AsciiSet = &CONTROLS
+                    .add(b' ')
+                    .add(b'(')
+                    .add(b')')
+                    .add(b'<')
+                    .add(b'>')
+                    .add(b'\\');
+                info.links
+                    .insert(id.into(), utf8_percent_encode(target, ESCAPE).to_string());
+            }
+        }
+    }
+    Ok(info)
+}
+
+fn word_runs(p: Node<'_, '_>, info: &WordInfo) -> String {
     let mut s = String::new();
-    for r in p.descendants().filter(|n| tag(*n) == "r") {
+    // Гиперссылка может содержать несколько фрагментов с разным начертанием.
+    for r in p
+        .descendants()
+        .filter(|n| matches!(tag(*n), "r" | "hyperlink"))
+    {
         if r.ancestors().any(|a| tag(a) == "del") {
+            continue;
+        }
+        if tag(r) == "hyperlink" {
+            let label = text_runs(r);
+            if let Some(target) = attr(r, "id").and_then(|id| info.links.get(id)) {
+                let label = label
+                    .replace('\\', "\\\\")
+                    .replace('[', "\\[")
+                    .replace(']', "\\]");
+                s.push_str(&format!("[{label}]({target})"));
+            } else {
+                s.push_str(&label);
+            }
+            continue;
+        }
+        if r.ancestors().any(|a| tag(a) == "hyperlink") {
             continue;
         }
         let run = text_runs(r);
@@ -110,40 +193,48 @@ fn word_paragraph(p: Node<'_, '_>) -> String {
             s.push_str(&run[run.trim_end().len()..]);
         }
     }
-    let text = s.trim();
+    s
+}
+
+fn word_paragraph(p: Node<'_, '_>, info: &WordInfo) -> String {
+    let runs = word_runs(p, info);
+    let text = runs.trim();
     if text.is_empty() {
         return String::new();
     }
-    let style = p
+    let style_id = p
         .descendants()
         .find(|n| tag(*n) == "pStyle")
         .and_then(|n| attr(n, "val"))
-        .unwrap_or("")
-        .to_lowercase();
-    let level = if style == "title" || style == "название" {
-        Some(1)
-    } else if style.starts_with("heading") || style.starts_with("заголовок") {
-        style.chars().last().and_then(|c| c.to_digit(10))
-    } else {
+        .unwrap_or("");
+    let normalize = |name: &str| name.to_lowercase().replace(' ', "");
+    let id = normalize(style_id);
+    let label = normalize(info.styles.get(style_id).map_or("", String::as_str));
+    let heading = |style: &str| match style {
+        "title" | "название" => Some(1),
+        s if s.starts_with("heading") || s.starts_with("заголовок") => {
+            s.chars().last().and_then(|c| c.to_digit(10))
+        }
+        _ => None,
+    };
+    let level = heading(&id).or_else(|| heading(&label)).or_else(|| {
         p.descendants()
             .find(|n| tag(*n) == "outlineLvl")
             .and_then(|n| attr(n, "val"))
             .and_then(|v| v.parse::<u32>().ok())
             .filter(|&v| v < 6)
             .map(|v| v + 1)
-    };
+    });
     if let Some(depth) = level {
         return format!("{} {text}", "#".repeat(depth.clamp(1, 6) as usize));
     }
-    if style.starts_with("listbullet")
-        || style.starts_with("listnumber")
+    let numbered = id.starts_with("listnumber") || label.starts_with("listnumber");
+    if id.starts_with("listbullet")
+        || label.starts_with("listbullet")
+        || numbered
         || p.descendants().any(|n| tag(n) == "numPr")
     {
-        let marker = if style.starts_with("listnumber") {
-            "1."
-        } else {
-            "-"
-        };
+        let marker = if numbered { "1." } else { "-" };
         return format!("{marker} {text}");
     }
     text.to_owned()
@@ -151,6 +242,7 @@ fn word_paragraph(p: Node<'_, '_>) -> String {
 
 pub(super) fn word(data: &[u8]) -> Result<String> {
     let mut zip = package(data)?;
+    let info = word_info(&mut zip)?;
     let source = part(&mut zip, "word/document.xml")?;
     let doc = parse(&source)?;
     let body = doc
@@ -168,9 +260,9 @@ pub(super) fn word(data: &[u8]) -> Result<String> {
             continue;
         }
         let block = if tag(item) == "p" {
-            word_paragraph(item)
+            word_paragraph(item, &info)
         } else {
-            doc_table(item)?
+            doc_table(item, Some(&info))?
         };
         if !block.trim().is_empty() {
             parts.push(block);
@@ -190,15 +282,21 @@ fn slide_paths(zip: &mut Package<'_>) -> Result<Vec<String>> {
         .collect();
     let doc = parse(&meta)?;
     let mut paths = Vec::new();
-    for n in doc.descendants().filter(|n| tag(*n) == "sldId") {
+    // Секции PowerPoint тоже содержат sldId, но это повторные ссылки без r:id.
+    let list = doc
+        .root_element()
+        .children()
+        .find(|n| tag(*n) == "sldIdLst")
+        .ok_or("В презентации нет списка слайдов.")?;
+    for n in list.children().filter(|n| tag(*n) == "sldId") {
         let id = n
             .attributes()
             .find(|a| a.name() == "id" && a.namespace().is_some())
             .ok_or("Не указан номер слайда.")?
             .value();
         let target = *by_id.get(id).ok_or("Не найден слайд презентации.")?;
-        paths.push(if target.starts_with('/') {
-            target[1..].to_string()
+        paths.push(if let Some(absolute) = target.strip_prefix('/') {
+            absolute.to_string()
         } else {
             format!("ppt/{target}")
         });
@@ -221,13 +319,16 @@ pub(super) fn slides(data: &[u8]) -> Result<String> {
                         blocks.push(s.trim().to_owned());
                     }
                 }
-                "tbl" => blocks.push(doc_table(n)?),
+                "tbl" => blocks.push(doc_table(n, None)?.trim_end().to_owned()),
                 _ => {}
             }
         }
         if !blocks.is_empty() {
+            if !result.is_empty() {
+                result.push_str("\n\n");
+            }
             result.push_str(&format!(
-                "## Слайд {}\n\n{}\n\n",
+                "## Слайд {}\n\n{}",
                 number + 1,
                 blocks.join("\n\n")
             ));
@@ -288,12 +389,38 @@ pub(super) fn open_document(data: &[u8]) -> Result<String> {
     let xml = part(&mut package(data)?, "content.xml")?;
     let doc = parse(&xml)?;
     let mut parts = Vec::new();
+    let mut remaining = MAX_MARKDOWN;
     for p in doc.descendants().filter(|n| matches!(tag(*n), "p" | "h")) {
-        let s = p
-            .descendants()
-            .filter(Node::is_text)
-            .filter_map(|t| t.text())
-            .collect::<String>();
+        let mut s = String::new();
+        for n in p.descendants() {
+            match tag(n) {
+                "s" => {
+                    let count = attr(n, "c")
+                        .unwrap_or("1")
+                        .parse::<usize>()
+                        .map_err(|_| "Неверное количество пробелов в ODT.")?;
+                    if count > remaining.saturating_sub(s.len()) {
+                        return Err("Текст ODT больше 6 МиБ.".into());
+                    }
+                    s.extend(std::iter::repeat_n(' ', count));
+                }
+                _ => {
+                    let fragment = match tag(n) {
+                        "tab" => "\t",
+                        "line-break" => "\n",
+                        _ if n.is_text() => n.text().unwrap_or_default(),
+                        _ => continue,
+                    };
+                    if fragment.len() > remaining.saturating_sub(s.len()) {
+                        return Err("Текст ODT больше 6 МиБ.".into());
+                    }
+                    s.push_str(fragment);
+                }
+            }
+        }
+        remaining = remaining
+            .checked_sub(s.len())
+            .ok_or("Текст ODT больше 6 МиБ.")?;
         if s.trim().is_empty() {
             continue;
         }
@@ -336,22 +463,41 @@ pub(super) fn book(data: &[u8]) -> Result<String> {
         let Some(&href) = map.get(id) else {
             continue;
         };
-        let href = href
-            .split('#')
-            .next()
-            .unwrap_or_default()
-            .replace("%20", " ");
-        let mut names = Vec::new();
-        for segment in base.split('/').chain(href.split('/')) {
+        let href = href.split(['#', '?']).next().unwrap_or_default();
+        let mut names: Vec<_> = if href.starts_with('/') || base.is_empty() {
+            Vec::new()
+        } else {
+            base.split('/').map(str::to_owned).collect()
+        };
+        let mut literal = names.clone();
+        // Сначала разделяем путь. Экранированный символ не должен менять дерево книги.
+        for segment in href.split('/') {
             match segment {
                 "" | "." => {}
                 ".." => {
-                    names.pop();
+                    names.pop().ok_or("Путь к главе выходит за границы EPUB.")?;
+                    literal.pop();
                 }
-                _ => names.push(segment),
+                _ => {
+                    let decoded = percent_decode_str(segment)
+                        .decode_utf8()
+                        .map_err(|_| "Не удалось прочитать имя главы EPUB.")?;
+                    if matches!(decoded.as_ref(), "." | "..") || decoded.contains(['/', '\\', '\0'])
+                    {
+                        return Err("Недопустимое имя главы в EPUB.".into());
+                    }
+                    names.push(decoded.into_owned());
+                    literal.push(segment.to_owned());
+                }
             }
         }
-        let source = part(&mut zip, &names.join("/"))?;
+        // Некоторые редакторы сохраняют в ZIP само имя из href, включая %XX.
+        // Альтернативу ищем только при отсутствии основной записи, не при ошибке чтения.
+        let mut name = names.join("/");
+        if names != literal && zip.index_for_name(&name).is_none() {
+            name = literal.join("/");
+        }
+        let source = part(&mut zip, &name)?;
         let chapter = text::html(&source)?;
         if !chapter.trim().is_empty() {
             out.push_str(&chapter);

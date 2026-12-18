@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <title>Листок</title>
   <style>/*APP_STYLE*/</style>
 </head>
 <body>
   <header class="top">
-    <div class="brand"><span class="mark" aria-hidden="true"><!--LOGO--></span>Листок</div>
+    <button class="brand" data-action="about" title="О программе" aria-label="О программе Листок"><span class="mark" aria-hidden="true"><!--LOGO--></span>Листок</button>
     <div class="caption">Документы в Markdown</div>
     <div class="grow"></div>
     <button class="flat" data-action="help" title="Справка (F1)"><i data-icon="help"></i>Справка</button>
@@ -19,19 +19,19 @@
   <main>
     <section id="welcome" aria-label="Добавить документы">
       <div id="drop">
-        <div class="picture"><!--ART--></div>
+        <div class="picture" aria-hidden="true"><!--ART--><img src="/icon-source.png" alt=""></div>
         <h1>Перетащите документы сюда</h1>
-        <p>Листок преобразует их в Markdown прямо на компьютере.</p>
+        <p>Получите текст в формате Markdown без загрузки в интернет.</p>
         <div class="choose">
           <button class="primary" data-action="pickFiles" title="Ctrl+O"><i data-icon="filePlus"></i>Выбрать файлы</button>
           <button class="outline" data-action="pickFolder" title="Добавить файлы из папки без подпапок"><i data-icon="folder"></i>Добавить папку</button>
         </div>
-        <div class="formats">PDF, Word, Excel, PowerPoint, HTML <button class="link" data-action="help">Все форматы<i data-icon="right"></i></button></div>
+        <div class="formats">PDF, Word, Excel, PowerPoint, HTML <button class="link" data-action="formats">Все форматы<i data-icon="right"></i></button></div>
       </div>
       <div class="shortcuts">
         <button data-action="paste" class="shortcut">
           <span class="tile blue"><i data-icon="clipboard"></i></span>
-          <span><b>Вставить текст</b><small>Из буфера обмена или вручную</small></span><i data-icon="right"></i>
+          <span><b>Вставить текст</b><small>Из буфера обмена или вручную</small></span><kbd>Ctrl+V</kbd>
         </button>
         <button data-action="example" class="shortcut">
           <span class="tile orange"><i data-icon="book"></i></span>
@@ -40,7 +40,7 @@
       </div>
     </section>
     <section id="work" hidden>
-      <aside>
+      <aside id="queue">
         <div class="queueTitle"><h2>Файлы <span id="count"></span></h2>
           <button class="icon" data-action="clear" title="Очистить список" aria-label="Очистить список"><i data-icon="trash"></i></button>
         </div>
@@ -58,6 +58,7 @@
       </aside>
       <div class="paper">
         <div class="docTitle">
+          <button class="icon" data-action="queue" id="toggleQueue" aria-controls="queue" aria-expanded="true" aria-label="Скрыть список файлов" title="Скрыть список файлов"><i data-icon="panel"></i></button>
           <div class="fileTitle"><h2 id="docName"></h2><small id="docInfo"></small></div>
           <div class="tools" id="tools">
             <button class="icon outline" data-action="copy" aria-label="Скопировать Markdown" title="Скопировать Markdown"><i data-icon="copy"></i></button>
@@ -72,14 +73,20 @@
             <div role="group" class="tabs" aria-label="Вид документа">
               <button data-action="view" aria-pressed="true" id="view"><i data-icon="eye"></i>Просмотр</button>
               <button data-action="code" aria-pressed="false" id="code"><i data-icon="code"></i>Markdown</button>
+              <button data-action="split" aria-pressed="false" id="split" title="Разметка и результат рядом"><i data-icon="split"></i>Рядом</button>
             </div>
-            <button class="link" data-action="reveal" id="reveal" hidden><i data-icon="folder"></i>В папку</button>
+            <button class="link" data-action="reveal" id="reveal" title="Открыть папку результата" aria-label="Открыть папку результата" hidden><i data-icon="folder"></i><span>В папку</span></button>
           </div>
           <div id="notes" hidden></div>
-          <article id="render" tabindex="0"></article>
-          <textarea id="editor" aria-label="Текст Markdown" spellcheck="false" hidden></textarea>
+          <div id="panes">
+            <textarea id="editor" aria-label="Текст Markdown" spellcheck="false" hidden></textarea>
+            <article id="render" tabindex="0" aria-label="Просмотр документа"></article>
+          </div>
         </div>
-        <div id="placeholder" role="status"><i data-icon="document"></i><b id="waiting"></b><p id="details"></p></div>
+        <div id="placeholder" role="status"><i data-icon="document"></i><b id="waiting"></b><p id="details"></p>
+          <div id="recovery" hidden><button class="outline" data-action="retry" id="retry"><i data-icon="undo"></i>Повторить</button>
+          <button class="link" data-action="formats">Форматы и ограничения</button></div>
+        </div>
       </div>
     </section>
     <section class="destination">
@@ -90,28 +97,16 @@
       <label class="metadata" title="Добавить в начало .md название исходного файла и конвертера"><input type="checkbox" id="meta"><span></span>Метаданные</label>
     </section>
   </main>
-  <footer><i data-icon="lock"></i>Локальная обработка<span class="dot"></span>Исходные файлы сохраняются<span class="grow"></span><span id="version"></span></footer>
-  <dialog id="help" aria-labelledby="helpTitle">
-    <div class="dialogHead"><h2 id="helpTitle">Как пользоваться Листком</h2><button class="icon" data-action="close" aria-label="Закрыть"><i data-icon="close"></i></button></div>
-    <ol>
-      <li><b>Добавьте документы.</b> Перетащите их в окно или нажмите Ctrl+O. Если выбрали папку, Листок откроет файлы на первом уровне.</li>
-      <li><b>Посмотрите результат.</b> На вкладке «Markdown» можно править текст. Исходный документ останется прежним.</li>
-      <li><b>Сохраните .md.</b> Нажмите Ctrl+S. Для другого имени нажмите Ctrl+Shift+S. При совпадении имён Листок добавит номер, например «Отчёт (2).md».</li>
-    </ol>
-    <h3>Поддерживаемые форматы</h3>
-    <p id="support"></p>
-    <p>Текст из PDF извлекается без распознавания сканов. Таблицы PDF и колонки могут потерять расположение. Макросы, вложения писем и картинки не переносятся. Архив даёт один общий документ.</p>
-    <p>Метаданные добавляют имя источника и конвертера в начало файла при сохранении или копировании. Файлы обрабатываются на этом компьютере.</p>
-    <p>До 100 файлов в очереди, до 48 МиБ на исходный файл и 6 МиБ на результат. Для больших документов показано только начало.</p>
-    <div class="dialogBottom"><button class="outline" data-action="example"><i data-icon="book"></i>Открыть пример</button><button class="primary" data-action="close">Понятно</button></div>
-  </dialog>
+  <footer><i data-icon="lock"></i>Всё на вашем компьютере<span class="dot"></span>Оригиналы останутся без изменений<span class="grow"></span><button class="link" data-action="about" id="version" title="О программе"></button></footer>
+  <!--HELP-->
   <dialog id="paste" aria-labelledby="pasteTitle">
     <div class="dialogHead"><h2 id="pasteTitle">Добавить текст</h2><button class="icon" data-action="close" aria-label="Закрыть"><i data-icon="close"></i></button></div>
-    <textarea id="pasted" spellcheck="false" maxlength="40000" placeholder="Напишите текст или вставьте его с помощью Ctrl+V" aria-label="Новый текст"></textarea>
-    <div class="dialogBottom"><button class="outline" data-action="close">Отмена</button><button class="primary" id="insert" data-action="insert" disabled>Добавить</button></div>
+    <textarea id="pasted" spellcheck="false" placeholder="Напишите текст или вставьте его с помощью Ctrl+V" aria-label="Новый текст" aria-describedby="pasteStatus"></textarea>
+    <p id="pasteStatus" role="status"></p>
+    <div class="dialogBottom"><button class="outline" data-action="close">Назад</button><button class="primary" id="insert" data-action="insert" disabled>Добавить</button></div>
   </dialog>
   <div id="hover" hidden><i data-icon="filePlus"></i>Отпустите, чтобы добавить файлы</div>
   <div id="message" role="status" hidden></div>
-  <script>/*APP_SCRIPT*/</script>
+  <script src="/app.js"></script>
 </body>
 </html>

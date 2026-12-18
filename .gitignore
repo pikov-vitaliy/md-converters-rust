@@ -1,3 +1,6 @@
 /target
 /Листок.exe
 /*.exe.WebView2/
+/Листок-*-Windows-x64.zip
+__pycache__/
+.ruff_cache/

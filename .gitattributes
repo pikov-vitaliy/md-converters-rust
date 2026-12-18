@@ -1,0 +1,6 @@
+# Храним авторскую графику без преобразования переводов строк.
+assets/mark.svg -text
+assets/components.json text eol=lf
+tools/webview2-rs-LICENSE text eol=lf
+*.ico binary
+*.png binary

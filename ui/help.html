@@ -1,0 +1,95 @@
+<dialog id="help" aria-labelledby="helpTitle">
+  <div class="dialogHead">
+    <h2 id="helpTitle">Справка</h2>
+    <button class="icon" data-action="close" aria-label="Закрыть"><i data-icon="close"></i></button>
+  </div>
+  <div class="helpBody">
+    <nav aria-label="Разделы справки">
+      <button data-section="start"><i data-icon="book"></i>Начало работы</button>
+      <button data-section="formats"><i data-icon="stack"></i>Форматы</button>
+      <button data-section="keys"><i data-icon="keyboard"></i>Клавиши</button>
+      <button data-section="launch"><i data-icon="computer"></i>Запуск</button>
+      <button data-section="about"><i data-icon="info"></i>О программе</button>
+      <button data-section="components"><i data-icon="package"></i>Библиотеки</button>
+    </nav>
+    <div class="helpPage" tabindex="0">
+      <section id="guide-start">
+        <h3>Как получить первый файл</h3>
+        <p>Markdown хранит оформление в обычном тексте. Например, строка <code># План занятия</code> станет заголовком.</p>
+        <ol>
+          <li><b>Добавьте документ.</b> Перетащите его в окно или нажмите «Выбрать файлы». При выборе папки Листок пропустит вложенные папки.</li>
+          <li><b>Проверьте текст.</b> Вкладка «Markdown» открывает редактор. В режиме «Рядом» сразу видно оформление. Чтобы вернуть список файлов в узком окне, нажмите значок слева от имени документа.</li>
+          <li><b>Нажмите «Сохранить .md».</b> По умолчанию файл появится рядом с оригиналом. Для заметки и примера выберите место сохранения. Нажмите «В папку», чтобы найти результат в Проводнике.</li>
+        </ol>
+        <details><summary>Как сохранить несколько файлов</summary>
+          <p>Дождитесь окончания обработки и нажмите «Сохранить всё». Программа пропустит документы с ошибками и уже сохранённые результаты. Чтобы собрать копии в одной папке, укажите её внизу окна. Выбор новой папки позволяет снова сохранить все результаты.</p>
+        </details>
+        <details><summary>Если такое имя уже есть</summary>
+          <p>Листок сохранит новую копию, например «Отчёт (2).md». Старый файл останется на месте. Для другого имени нажмите Ctrl+Shift+S.</p>
+        </details>
+        <details><summary>Что делают метаданные</summary>
+          <p>При сохранении или копировании в начало текста добавятся имя исходного файла и название программы. Полный путь к файлу в этот блок не попадает.</p>
+        </details>
+      </section>
+      <section id="guide-formats" hidden>
+        <h3>Поддерживаемые форматы</h3>
+        <dl id="support"></dl>
+        <p>Для PDF нужен текстовый слой. Если перед вами скан, сначала распознайте текст в другой программе. В таблицах и колонках PDF проверьте порядок строк.</p>
+        <p>Картинки, макросы и вложения писем не переносятся. Excel-формулы не пересчитываются. Из архива получится один документ, вложенные архивы пропускаются.</p>
+        <p>Если первая строка CSV задаёт разделитель Excel, например <code>sep=;</code>, Листок пропускает её. Если это данные, заключите значение в двойные кавычки.</p>
+        <details><summary>Размеры и ограничения</summary>
+          <p>В очереди до 100 файлов. На исходник отведено 48 МиБ, на результат 6 МиБ, на все результаты 96 МиБ. Один документ обрабатывается до минуты.</p>
+          <p>В таблице до 250 000 ячеек. Для архива предел составляет 200 файлов и 120 МиБ распакованных данных. В редактор помещается 160 000 байт. У больших файлов видно только начало. Сохранить и скопировать можно весь текст.</p>
+        </details>
+      </section>
+      <section id="guide-keys" hidden>
+        <h3>Клавиши</h3>
+        <dl class="keys">
+          <dt><kbd>Ctrl+O</kbd></dt><dd>Открыть документы</dd>
+          <dt><kbd>Ctrl+V</kbd></dt><dd>Вставить текст в заметку или редактор</dd>
+          <dt><kbd>Ctrl+Enter</kbd></dt><dd>Добавить готовую заметку</dd>
+          <dt><kbd>Ctrl+1</kbd></dt><dd>Просмотр</dd>
+          <dt><kbd>Ctrl+2</kbd></dt><dd>Редактор Markdown</dd>
+          <dt><kbd>Ctrl+3</kbd></dt><dd>Редактор и просмотр рядом</dd>
+          <dt><kbd>Ctrl+S</kbd></dt><dd>Сохранить выбранный документ</dd>
+          <dt><kbd>Ctrl+Shift+S</kbd></dt><dd>Сохранить копию с другим именем</dd>
+          <dt><kbd>F1</kbd></dt><dd>Открыть справку</dd>
+          <dt><kbd>Esc</kbd></dt><dd>Закрыть диалог</dd>
+        </dl>
+      </section>
+      <section id="guide-launch" hidden>
+        <h3>Запуск на другом компьютере</h3>
+        <p>Скопируйте <b>Листок.exe</b> в удобную папку на компьютере с Windows 10 или 11 (x64). Если файл в архиве, сначала распакуйте его. Дважды щёлкните по значку.</p>
+        <p>Устанавливать Rust, Office и Python не нужно. Для окна требуется <b>Microsoft Edge WebView2 Runtime</b>. Обычно он уже есть в Windows. Конвертация работает без интернета.</p>
+        <h4>Окно не открывается или остаётся пустым</h4>
+        <p>Закройте Листок. Если Windows сообщает об отсутствии WebView2, установите компонент Evergreen с сайта Microsoft и повторите запуск. Для компьютера без сети скачайте с того же сайта на другом устройстве полный установщик Evergreen Standalone Installer x64 и перенесите его.</p>
+        <p class="address">developer.microsoft.com/microsoft-edge/webview2</p>
+        <h4>Документ не читается</h4>
+        <p>Проверьте, открывается ли оригинал в обычном редакторе и доступен ли он на диске. После исправления нажмите «Повторить». Если сохранить не удаётся, выберите другую папку.</p>
+      </section>
+      <section id="guide-about" hidden>
+        <div class="aboutTitle">
+          <img src="/icon-source.png" alt="">
+          <div><h3>Листок</h3><span id="buildVersion"></span></div>
+        </div>
+        <p>Локальный конвертер документов в Markdown для Windows. Проект Виталия Пикова.</p>
+        <p>Значок и логотип из авторского приложения md-converters.</p>
+        <h4>Где остаются документы</h4>
+        <p>Листок обрабатывает файлы на компьютере и не меняет оригиналы. Просмотр не открывает ссылки и не загружает картинки. В сохранённой разметке могут остаться ссылки.</p>
+        <p>Тема и выбор метаданных хранятся в <code>%LOCALAPPDATA%\Listok\settings.json</code>.</p>
+        <p id="runtime"></p>
+      </section>
+      <section id="guide-components" hidden>
+        <h3>Библиотеки и лицензии</h3>
+        <p>Здесь собраны зависимости проекта для Windows x64, включая средства сборки. Выберите библиотеку, чтобы прочитать её условия.</p>
+        <input id="findLib" type="search" aria-label="Найти библиотеку" placeholder="Например, calamine" autocomplete="off" spellcheck="false">
+        <small id="libCount" role="status"></small>
+        <div id="libraries"></div>
+      </section>
+    </div>
+  </div>
+  <div class="dialogBottom">
+    <button class="outline" data-action="example"><i data-icon="book"></i>Открыть пример</button>
+    <button class="primary" data-action="close">Понятно</button>
+  </div>
+</dialog>

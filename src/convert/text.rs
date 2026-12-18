@@ -34,8 +34,20 @@ pub(super) fn html(input: &str) -> Result<String> {
 }
 
 pub(super) fn delimited(input: &str, tsv: bool) -> Result<String> {
-    let sep = if tsv {
-        b'\t'
+    // У некоторых экспортов Excel первая строка задаёт разделитель.
+    // Обычные заголовки наподобие "sep=header" трогать нельзя.
+    let directive = input.split_once('\n').and_then(|(first, rest)| {
+        let line = first.trim_end_matches('\r').as_bytes();
+        (line.len() == 5
+            && line[..4].eq_ignore_ascii_case(b"sep=")
+            && matches!(line[4], b',' | b';' | b'\t' | b'|')
+            && !rest.trim().is_empty())
+        .then(|| (line[4], rest))
+    });
+    let (sep, input) = if tsv {
+        (b'\t', input)
+    } else if let Some(pair) = directive {
+        pair
     } else {
         let header = input.lines().next().unwrap_or_default();
         let mut quotes = false;
@@ -52,7 +64,7 @@ pub(super) fn delimited(input: &str, tsv: bool) -> Result<String> {
                 }
             }
         }
-        scores.into_iter().max_by_key(|t| t.1).unwrap().0
+        (scores.into_iter().max_by_key(|t| t.1).unwrap().0, input)
     };
     let mut reader = csv::ReaderBuilder::new()
         .delimiter(sep)
@@ -81,8 +93,23 @@ fn code(text: &str, language: &str) -> String {
     )
 }
 
+fn parse_json(input: &str, format: &str) -> Result<Value> {
+    serde_json::from_str(input).map_err(|e| {
+        let detail = if e.is_eof() {
+            "файл обрывается"
+        } else {
+            "нарушена структура"
+        };
+        format!(
+            "Ошибка {format}, {detail}. Проверьте строку {}, позицию {}.",
+            e.line(),
+            e.column().max(1)
+        )
+    })
+}
+
 pub(super) fn json(input: &str) -> Result<String> {
-    let value: Value = serde_json::from_str(input).map_err(|e| format!("Ошибка JSON: {e}"))?;
+    let value = parse_json(input, "JSON")?;
     if let Some(items) = value
         .as_array()
         .filter(|a| !a.is_empty() && a.iter().all(Value::is_object))
@@ -119,8 +146,7 @@ pub(super) fn json(input: &str) -> Result<String> {
 }
 
 pub(super) fn notebook(input: &str) -> Result<String> {
-    let value: Value =
-        serde_json::from_str(input).map_err(|e| format!("Ошибка в блокноте: {e}"))?;
+    let value = parse_json(input, "IPYNB")?;
     let cells = value["cells"]
         .as_array()
         .ok_or("В блокноте не найден список ячеек.")?;
@@ -152,7 +178,16 @@ pub(super) fn notebook(input: &str) -> Result<String> {
 }
 
 pub(super) fn xml(input: &str) -> Result<String> {
-    let doc = roxmltree::Document::parse(input).map_err(|e| format!("Ошибка XML: {e}"))?;
+    let doc = roxmltree::Document::parse(input).map_err(|e| {
+        let pos = e.pos();
+        format!(
+            "Ошибка в структуре XML. Проверьте строку {}, позицию {}.",
+            pos.row, pos.col
+        )
+    })?;
+    if !matches!(doc.root_element().tag_name().name(), "rss" | "feed" | "RDF") {
+        return Ok(code(input, "xml"));
+    }
     let mut parts = Vec::new();
     for item in doc
         .descendants()
@@ -179,7 +214,7 @@ pub(super) fn xml(input: &str) -> Result<String> {
                 .to_owned(),
         );
     }
-    if parts.is_empty() || !matches!(doc.root_element().tag_name().name(), "rss" | "feed" | "RDF") {
+    if parts.is_empty() {
         return Ok(code(input, "xml"));
     }
     Ok(parts.join("\n\n"))
@@ -246,10 +281,11 @@ pub(super) fn msg(data: &[u8]) -> Result<String> {
                     continue;
                 }
                 let s = if encoding == "001F" {
-                    let wide: Vec<_> = raw
-                        .chunks_exact(2)
-                        .map(|p| u16::from_le_bytes([p[0], p[1]]))
-                        .collect();
+                    let (pairs, rest) = raw.as_chunks::<2>();
+                    if !rest.is_empty() {
+                        continue;
+                    }
+                    let wide: Vec<_> = pairs.iter().copied().map(u16::from_le_bytes).collect();
                     String::from_utf16_lossy(&wide)
                 } else {
                     WINDOWS_1251.decode(&raw).0.into_owned()

@@ -1,0 +1,335 @@
+//! Небольшие документы строятся в памяти. Не требуется Office или сеть.
+use listok::convert::{FORMATS, MAX_MARKDOWN, convert};
+use listok::preview;
+use std::io::{Cursor, Write};
+use zip::{ZipWriter, write::SimpleFileOptions};
+
+fn package(parts: &[(&str, &str)]) -> Vec<u8> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, body) in parts {
+        zip.start_file(*name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(body.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+fn md(ext: &str, data: &[u8]) -> String {
+    convert(ext, data).unwrap().markdown
+}
+
+#[test]
+fn slides_respect_main_order_and_ignore_section_indexes() {
+    let body = package(&[
+        (
+            "ppt/presentation.xml",
+            r#"<presentation xmlns:r="rels" xmlns:s="sections">
+        <sldIdLst><sldId id="7" r:id="b"/><sldId id="8" r:id="a"/></sldIdLst>
+        <s:section><s:sldIdLst><s:sldId id="7"/></s:sldIdLst></s:section></presentation>"#,
+        ),
+        (
+            "ppt/_rels/presentation.xml.rels",
+            r#"<Relationships>
+        <Relationship Id="a" Target="slides/slide1.xml"/>
+        <Relationship Id="b" Target="/ppt/slides/slide2.xml"/></Relationships>"#,
+        ),
+        (
+            "ppt/slides/slide1.xml",
+            "<sld><p><r><t>Итог</t></r></p></sld>",
+        ),
+        (
+            "ppt/slides/slide2.xml",
+            "<sld><p><r><t>Начало</t></r></p></sld>",
+        ),
+    ]);
+    let out = md("pptx", &body);
+    assert_eq!(out.trim(), "## Слайд 1\n\nНачало\n\n## Слайд 2\n\nИтог");
+}
+
+#[test]
+fn epub_decodes_url_encoded_cyrillic_in_chapter_name() {
+    let body = package(&[
+        (
+            "META-INF/container.xml",
+            r#"<container><rootfile full-path="Book/main.opf"/></container>"#,
+        ),
+        (
+            "Book/main.opf",
+            r#"<package><item id="a" href="Text/%D0%AF%20%D0%B8%20Rust.xhtml#top"/><itemref idref="a"/></package>"#,
+        ),
+        (
+            "Book/Text/Я и Rust.xhtml",
+            "<html><body><h1>Глава</h1></body></html>",
+        ),
+    ]);
+    assert_eq!(md("epub", &body).trim(), "# Глава");
+}
+
+#[test]
+fn odt_retains_explicit_whitespace() {
+    let body = package(&[(
+        "content.xml",
+        r#"<office xmlns:t="text"><t:h t:outline-level="2">Урок</t:h><t:p>Раз<t:s/>два<t:s t:c="2"/>три<t:tab/>4<t:line-break/>5</t:p></office>"#,
+    )]);
+    assert_eq!(md("odt", &body), "## Урок\n\nРаз два  три\t4\n5\n");
+}
+
+#[test]
+fn word_links_keep_web_addresses_only_and_use_own_styles() {
+    let body = package(&[
+        (
+            "word/document.xml",
+            r#"<document xmlns:r="rels"><body>
+          <p><pPr><pStyle val="2"/></pPr><r><t>Тема</t></r></p>
+          <p><hyperlink r:id="a"><r><t>Учеб</t></r><r><t>ник</t></r></hyperlink></p>
+          <p><hyperlink r:id="b"><r><t>Файл</t></r></hyperlink></p>
+          <p><r><rPr><b/></rPr><t>Текст</t></r><del><r><t>Убрано</t></r></del></p>
+        </body></document>"#,
+        ),
+        (
+            "word/styles.xml",
+            r#"<styles><style type="paragraph" styleId="2"><name val="Заголовок 2"/></style></styles>"#,
+        ),
+        (
+            "word/_rels/document.xml.rels",
+            r#"<Relationships>
+          <Relationship Id="a" Target="https://example.org/book" Type="rels/hyperlink"/>
+          <Relationship Id="b" Target="file:///C:/test.docx" Type="rels/hyperlink"/>
+        </Relationships>"#,
+        ),
+    ]);
+    assert_eq!(
+        md("docx", &body),
+        "## Тема\n\n[Учебник](https://example.org/book)\n\nФайл\n\n**Текст**\n"
+    );
+}
+
+#[test]
+fn csv_honours_excel_separator_and_quoted_cells() {
+    let out = md(
+        "csv",
+        "sep=;\r\nГруппа;Тема\r\nА;\"План; часть 1|2\"\r\n".as_bytes(),
+    );
+    assert_eq!(
+        out,
+        "| Группа | Тема |\n| --- | --- |\n| А | План; часть 1\\|2 |\n"
+    );
+}
+
+#[test]
+fn csv_does_not_eat_a_normal_first_row() {
+    let out = md("csv", b"sep=header,other\n1,\"a\nb\"");
+    assert_eq!(
+        out,
+        "| sep=header | other |\n| --- | --- |\n| 1 | a<br>b |\n"
+    );
+}
+
+#[test]
+fn archive_keeps_text_and_excludes_nested_archives() {
+    let body = package(&[
+        ("data/day.txt", "Первый"),
+        ("a.md", "Второй"),
+        ("z.zip", "SKIP1"),
+        ("a.bmp", "SKIP2"),
+    ]);
+    let d = convert("zip", &body).unwrap();
+    assert!(d.markdown.contains("Первый") && d.markdown.contains("Второй"));
+    assert!(!d.markdown.contains("SKIP"));
+    assert!(d.notices[0].contains("Пропущено: 2"));
+}
+
+#[test]
+fn binary_empty_and_unknown_are_refused() {
+    assert!(convert("txt", b"one\0two").is_err());
+    assert!(convert("txt", b" \n").is_err());
+    assert!(convert("bin", b"abc").is_err());
+    for ext in FORMATS {
+        assert!(convert(ext, b"").is_err(), "{ext}");
+    }
+}
+
+#[test]
+fn damaged_inputs_are_not_silent_successes() {
+    for ext in [
+        "pdf", "docx", "pptx", "odt", "xls", "xlsx", "epub", "zip", "tar", "7z", "json", "ipynb",
+        "xml", "msg",
+    ] {
+        assert!(convert(ext, b"bad data").is_err(), "{ext}");
+    }
+}
+
+#[test]
+fn size_limit_includes_final_newline() {
+    let large = vec![b'a'; MAX_MARKDOWN];
+    assert!(convert("txt", &large).is_err());
+    assert_eq!(md("txt", &large[..MAX_MARKDOWN - 1]).len(), MAX_MARKDOWN);
+}
+
+#[test]
+fn text_handles_bom_and_old_cyrillic() {
+    let d = convert("txt", b"\xcf\xf0\xe8\xe2\xe5\xf2").unwrap();
+    assert_eq!(d.markdown, "Привет\n");
+    assert!(!d.notices.is_empty());
+    assert_eq!(md("md", b"\xef\xbb\xbf  a\r\nb\r"), "  a\nb\n");
+    assert_eq!(md("txt", b"\xff\xfe\x2f\x04"), "Я\n");
+}
+
+#[test]
+fn no_network_elements_in_preview() {
+    let out = preview::render(
+        "<script>not a tag</script>\n\n![text](https://example.org/a.png) [link](https://example.org/)",
+    );
+    assert!(!out.contains("<script") && !out.contains("<a ") && !out.contains("<img"));
+    assert!(out.contains("link") && out.contains("text"));
+}
+
+#[test]
+fn preview_never_cuts_a_character_or_changes_the_document() {
+    let input = "я".repeat(79_999) + "a🙂последняя строка";
+    let out = preview::excerpt(&input);
+    assert_eq!(out.len(), 159_999);
+    assert!(out.ends_with('a') && input.ends_with("последняя строка"));
+}
+
+#[test]
+fn json_includes_extra_keys_in_original_order() {
+    let out = md("json", br#"[{"b":1,"a":2},{"c":3}]"#);
+    assert_eq!(
+        out,
+        "| b | a | c |\n| --- | --- | --- |\n| 1 | 2 |  |\n|  |  | 3 |\n"
+    );
+}
+
+#[test]
+fn archive_file_limit_is_applied_before_collecting_output() {
+    let names: Vec<_> = (0..201).map(|i| format!("{i}.txt")).collect();
+    let parts: Vec<_> = names.iter().map(|name| (name.as_str(), "test")).collect();
+    assert!(
+        convert("zip", &package(&parts))
+            .unwrap_err()
+            .contains("200")
+    );
+}
+
+#[test]
+fn localized_display_name_does_not_break_builtin_word_heading() {
+    let doc = package(&[
+        (
+            "word/document.xml",
+            r#"<document><body><p><pStyle val="Heading1"/><r><t>Guide</t></r></p></body></document>"#,
+        ),
+        (
+            "word/styles.xml",
+            r#"<styles><style styleId="Heading1"><name val="Titre 1"/></style></styles>"#,
+        ),
+    ]);
+    assert_eq!(md("docx", &doc), "# Guide\n");
+}
+
+#[test]
+fn presentation_without_slide_list_has_clear_message() {
+    let doc = package(&[
+        ("ppt/presentation.xml", "<presentation/>"),
+        ("ppt/_rels/presentation.xml.rels", "<Relationships/>"),
+    ]);
+    assert!(
+        convert("pptx", &doc)
+            .unwrap_err()
+            .contains("списка слайдов")
+    );
+}
+
+#[test]
+fn epub_cannot_reinterpret_encoded_slashes_as_path_separators() {
+    let body = package(&[
+        (
+            "META-INF/container.xml",
+            r#"<container><rootfile full-path="Book/main.opf"/></container>"#,
+        ),
+        (
+            "Book/main.opf",
+            r#"<package><item id="a" href="%2E%2E%2Fintro.xhtml"/><itemref idref="a"/></package>"#,
+        ),
+        ("intro.xhtml", "<p>Wrong chapter</p>"),
+    ]);
+    assert!(convert("epub", &body).is_err());
+}
+
+#[test]
+fn xml_and_json_errors_show_location_in_russian() {
+    for (ext, body) in [
+        ("json", "{\n\"a\":}"),
+        ("ipynb", "[\n?"),
+        ("xml", "<a>\n</b>"),
+    ] {
+        let msg = convert(ext, body.as_bytes()).unwrap_err();
+        assert!(msg.contains("строку") && msg.contains("позицию"), "{msg}");
+    }
+}
+
+#[test]
+fn explicit_spaces_in_odt_are_bounded() {
+    let body = package(&[(
+        "content.xml",
+        r#"<office><p>Текст<s c="6291456"/>Конец</p></office>"#,
+    )]);
+    assert!(convert("odt", &body).unwrap_err().contains("6 МиБ"));
+}
+
+#[test]
+fn quoted_csv_value_is_not_a_separator_directive() {
+    assert!(md("csv", b"\"sep=;\"\na\nb\n").starts_with("| sep=; |"));
+}
+
+#[test]
+fn hyperlink_in_word_table_preserves_its_address() {
+    let doc = package(&[
+        (
+            "word/document.xml",
+            r#"<document xmlns:r="rels"><body><tbl><tr><tc><p><hyperlink r:id="a"><r><t>Сайт</t></r></hyperlink></p></tc></tr></tbl></body></document>"#,
+        ),
+        (
+            "word/_rels/document.xml.rels",
+            r#"<Relationships><Relationship Id="a" Type="rels/hyperlink" Target="https://example.org/a(1)"/></Relationships>"#,
+        ),
+    ]);
+    assert_eq!(
+        md("docx", &doc),
+        "| [Сайт](https://example.org/a%281%29) |\n| --- |\n"
+    );
+}
+
+#[test]
+fn msg_with_incomplete_utf16_falls_back_to_available_text() {
+    let mut store = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+    store
+        .create_stream("/__substg1.0_1000001F")
+        .unwrap()
+        .write_all(b"A\0B")
+        .unwrap();
+    store
+        .create_stream("/__substg1.0_1000001E")
+        .unwrap()
+        .write_all(b"Fallback body")
+        .unwrap();
+    let data = store.into_inner().into_inner();
+    assert_eq!(md("msg", &data), "Fallback body\n");
+}
+
+#[test]
+fn epub_supports_literal_percent_names_but_prefers_the_decoded_chapter() {
+    let mut parts = vec![
+        (
+            "META-INF/container.xml",
+            r#"<container><rootfile full-path="Book/main.opf"/></container>"#,
+        ),
+        (
+            "Book/main.opf",
+            r#"<package><item id="a" href="Text/../Text/%D0%AF.xhtml#p"/><itemref idref="a"/></package>"#,
+        ),
+        ("Book/Text/%D0%AF.xhtml", "<p>Кодированное имя</p>"),
+    ];
+    assert_eq!(md("epub", &package(&parts)).trim(), "Кодированное имя");
+    parts.push(("Book/Text/Я.xhtml", "<p>Обычное имя</p>"));
+    assert_eq!(md("epub", &package(&parts)).trim(), "Обычное имя");
+}

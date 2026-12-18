@@ -97,6 +97,9 @@ pub fn convert(ext: &str, data: &[u8]) -> Result<Document> {
     if !markdown.ends_with('\n') {
         markdown.push('\n');
     }
+    if markdown.len() > MAX_MARKDOWN {
+        return Err("Результат больше 6 МиБ. Разделите документ на части.".into());
+    }
     Ok(Document { markdown, notices })
 }
 

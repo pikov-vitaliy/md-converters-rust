@@ -20,6 +20,12 @@ const paths = {
   copy:'M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2ZM15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1',
   stack:'m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5',
   more:'M5 12h.2M12 12h.2M19 12h.2',
+  split:'M3 4h18v16H3zM12 4v16M6 9h3m-3 3h3m6-3h3m-3 3h3',
+  panel:'M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM10 4v16M6 8h1m-1 4h1',
+  package:'m3 7 9-5 9 5v10l-9 5-9-5ZM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5',
+  computer:'M3 4h18v13H3zM8 21h8m-4-4v4',
+  info:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v6m0-10v.4',
+  keyboard:'M2 5h20v14H2zM5 9h.1m3.3 0h.1m3.3 0h.1m3.3 0h.1m3.3 0h.1M5 12h.1m3.3 0h.1m3.3 0h.1m3.3 0h.1m3.3 0h.1M8 15h8',
 };
 function icon(name) {
   const box=document.createElement("i");
@@ -32,7 +38,10 @@ function icon(name) {
 document.querySelectorAll("i[data-icon]").forEach(node=>node.replaceWith(icon(node.dataset.icon)));
 
 const files=new Map();
-let selected=null, showingCode=false, loaded=null, toastTimer;
+let readySent=false;
+let selected=null, mode="view", loaded=null, toastTimer, renderTimer;
+let maxPreview, maxFiles, draft=false, submitting=false, queueChoice=null;
+const bytes=text=>new TextEncoder().encode(text).length;
 const send=(cmd,params={})=>window.ipc.postMessage(JSON.stringify({cmd,...params}));
 function toast(text){
   clearTimeout(toastTimer);
@@ -41,8 +50,8 @@ function toast(text){
   toastTimer=setTimeout(()=>$("message").hidden=true,4200);
 }
 function formatSize(bytes) {
-  return bytes<1024 ? bytes+" Б" : bytes<1048576 ? Math.ceil(bytes/1024)+" КБ" :
-    (bytes/1048576).toLocaleString('ru-RU',{maximumFractionDigits:1})+" МБ";
+  return bytes<1024 ? bytes+" Б" : bytes<1048576 ? Math.ceil(bytes/1024)+" КиБ" :
+    (bytes/1048576).toLocaleString('ru-RU',{maximumFractionDigits:1})+" МиБ";
 }
 function formatColor(ext){
   if(ext==="pdf")return "red";
@@ -66,7 +75,7 @@ function makeRow(f){
     if(selected===f.id)return;
     selected=f.id;
     loaded=null;
-    showTabs(false);
+    showTabs("view");
     sync();
     send("select",{id:f.id});
   };
@@ -98,79 +107,188 @@ function sync(){
     sub.textContent=formatSize(f.size)+" · "+status(f);
   }
   $("bar").style.width=(all.length ? (ready+failed)*100/all.length : 0)+"%";
-  $("summary").textContent="Готово "+ready+" из "+all.length+(failed?" · Ошибок: "+failed:"")+(saved?" · Сохранено: "+saved:"");
+  $("summary").textContent="Готово "+ready+" из "+all.length+(failed?" · Ошибок:\u00A0"+failed:"")+(saved?" · Сохранено:\u00A0"+saved:"");
   $("saveAll").disabled=ready<=saved||ready+failed!==all.length;
   if(!current)return;
   $("docName").textContent=current.name;
   $("docName").title=current.source||current.name;
   $("docInfo").title=current.saved||current.source||"";
-  $("docInfo").textContent=current.saved || formatSize(current.size)+" · "+
+  $("docInfo").textContent=current.saved ? "Сохранено · "+current.saved.split(/[\\/]/).pop() : formatSize(current.size)+" · "+
       (current.chars!==undefined ? current.chars.toLocaleString("ru-RU")+" зн." : status(current))+
       (current.edited?" · Есть правки":"");
   $("reveal").hidden=!current.saved;
+  $("reveal").title=current.saved||"Открыть папку результата";
   const display=current.status==="ready"&&loaded===current.id;
   $("views").hidden=$("tools").hidden=!display;
   $("placeholder").hidden=display;
   $("waiting").textContent=current.status==="error"?"Не удалось прочитать файл":current.status==="queued"?"В очереди":"Обработка документа…";
   $("details").textContent=current.message||"Можно добавлять другие файлы.";
+  $("recovery").hidden=current.status!=="error";
+  $("retry").hidden=!current.source;
+  $("placeholder").classList.toggle("failed",current.status==="error");
 }
-function showTabs(code){
-  showingCode=code;
-  $("render").hidden=code;
-  $("editor").hidden=!code;
-  $("view").setAttribute("aria-pressed",!code);
-  $("code").setAttribute("aria-pressed",code);
+function updateQueue(){
+  const visible=queueChoice??(mode!=="split"||window.innerWidth>=1000);
+  $("queue").hidden=!visible;
+  $("work").classList.toggle("compact",!visible);
+  const button=$("toggleQueue");
+  button.title=visible?"Скрыть список файлов":"Показать список файлов";
+  button.setAttribute("aria-label",button.title);
+  button.setAttribute("aria-expanded",visible);
+}
+window.addEventListener("resize",updateQueue);
+function showTabs(next){
+  clearTimeout(renderTimer);
+  if(mode!==next)queueChoice=null;
+  mode=next;
+  updateQueue();
+  $("panes").classList.toggle("split",mode==="split");
+  $("render").hidden=mode==="code";
+  $("editor").hidden=mode==="view";
+  for(const name of ["view","code","split"])$(name).setAttribute("aria-pressed",mode===name);
+}
+function openGuide(page){
+  if(!$("help").open)$("help").showModal();
+  for(const button of $("help").querySelectorAll('[data-section]')){
+    const active=button.dataset.section===page;
+    if(active)button.setAttribute("aria-current","page");
+    else button.removeAttribute("aria-current");
+    $("guide-"+button.dataset.section).hidden=!active;
+  }
+  $("help").querySelector(".helpPage").scrollTop=0;
+  if(page==="components"&&!$("libraries").childElementCount)send("components");
+}
+function listLibraries({packages,texts}){
+  const entries=document.createDocumentFragment();
+  for(const item of packages){
+    const row=document.createElement("details");
+    const title=document.createElement("summary");
+    title.textContent=item.name+" · "+item.license;
+    row.append(title);
+    row.addEventListener("toggle",()=>{
+      if(!row.open||row.childElementCount>1)return;
+      const source=document.createElement("p");
+      source.className="address";
+      source.textContent=item.source;
+      row.append(source);
+      for(const ref of item.refs){
+        const label=document.createElement("h4"),pre=document.createElement("pre");
+        label.textContent=ref.file;
+        pre.textContent=texts[ref.text];
+        row.append(label,pre);
+      }
+    });
+    entries.append(row);
+  }
+  $("libraries").replaceChildren(entries);
+  filterLibraries();
+}
+function filterLibraries(){
+  const query=$("findLib").value.toLowerCase().trim();
+  let count=0;
+  for(const row of $("libraries").children){
+    row.hidden=!row.firstElementChild.textContent.toLowerCase().includes(query);
+    if(!row.hidden)count++;
+  }
+  $("libCount").textContent=count?"В списке: "+count:"Совпадений нет. Измените запрос.";
+}
+$("findLib").addEventListener("input",filterLibraries);
+function showFormats(formats){
+  const groups=[
+    ["Документы","pdf docx odt pptx"],
+    ["Таблицы","xlsx xlsm xls xlsb ods csv tsv"],
+    ["Сайты и книги","html htm xhtml epub"],
+    ["Текст и данные","txt md markdown json ipynb xml rss atom"],
+    ["Почта","eml msg"],["Архивы","zip tar 7z"],
+    ["Другие",formats.join(" ")]
+  ];
+  const remaining=new Set(formats);
+  $("support").replaceChildren();
+  for(const [name,extensions] of groups){
+    const list=extensions.split(" ").filter(ext=>remaining.delete(ext));
+    if(!list.length)continue;
+    const label=document.createElement("dt"), value=document.createElement("dd");
+    label.textContent=name;
+    value.textContent=list.join(" · ").toUpperCase();
+    $("support").append(label,value);
+  }
+}
+function updatePaste(){
+  const text=$("pasted").value;
+  const hasText=!!text.trim();
+  if(draft!==hasText){draft=hasText;send("draft",{dirty:draft});}
+  const tooLarge=bytes(text)+(text.endsWith("\n")?0:1)>maxPreview;
+  const full=files.size>=maxFiles;
+  $("insert").disabled=submitting||!hasText||tooLarge||full;
+  $("pasteStatus").classList.toggle("error",tooLarge||full);
+  $("pasteStatus").textContent=tooLarge?"Текст не обрезан. Он слишком большой для заметки. Сохраните его в TXT и откройте файл.":
+    full?"Список заполнен. Нажмите «Назад», освободите место и снова откройте заметку.":
+    hasText?"Знаков: "+Array.from(text).length.toLocaleString("ru-RU")+" · Ctrl+Enter, чтобы добавить":
+    "Можно сразу использовать разметку Markdown.";
 }
 function closeDialogs(){document.querySelectorAll("dialog[open]").forEach(d=>d.close());}
 function act(action){
   const id=selected;
   switch(action){
-    case 'help': case 'paste':
-      closeDialogs();
-      $(action).showModal();
-      if(action==="paste")$("pasted").focus();
-      break;
+    case 'help':openGuide("start");break;
+    case 'about':case 'formats':openGuide(action);break;
+    case 'queue':queueChoice=$("queue").hidden;updateQueue();break;
+    case 'paste':
+      $("paste").showModal();updatePaste();$("pasted").focus();break;
     case 'close':closeDialogs();break;
     case 'insert':
-      if($("pasted").value.trim()){
+      if(!$("insert").disabled){
+        submitting=true;
+        $("insert").disabled=true;
         send("text",{body:$("pasted").value});
-        $("pasted").value="";$("insert").disabled=true;
-        closeDialogs();
       }
       break;
     case 'theme':send('theme',{dark:!document.documentElement.classList.contains("dark")});break;
-    case 'view':
-      showTabs(false);
-      if(id!==null)send("select",{id});
+    case 'view':case 'code':case 'split':
+      if(loaded===null||loaded!==id)return;
+      showTabs(action);
+      if(mode!=="code")send("render",{id});
+      if(mode!=="view")$("editor").focus();
       break;
-    case 'code':showTabs(true);$("editor").focus();break;
     case 'save':case 'saveAs':
       if(id!==null&&loaded===id)send('save',{id,ask:action==="saveAs"});
       break;
-    case 'copy':case 'reveal':if(id!==null)send(action,{id});break;
+    case 'copy':case 'reveal':case 'retry':if(id!==null)send(action,{id});break;
     case 'example':closeDialogs();send('example');break;
     case 'saveAll':case 'clear':case 'pickFiles':case 'pickFolder':case 'pickOutput':case 'resetOutput':
       send(action);break;
   }
 }
 document.addEventListener("click",event=>{
+  const section=event.target.closest('button[data-section]');
+  if(section){openGuide(section.dataset.section);return;}
   const button=event.target.closest('button[data-action]');
   if(button&&!button.disabled)act(button.dataset.action);
 });
 $("drop").addEventListener("click",event=>{if(!event.target.closest('button'))act('pickFiles');});
-$("pasted").addEventListener("input",()=>$("insert").disabled=!$("pasted").value.trim());
+$("pasted").addEventListener("input",updatePaste);
 $("editor").addEventListener("input",()=>{
   if(loaded!==selected)return;
   const f=files.get(selected);
   if(!f)return;
   f.chars=Array.from($("editor").value).length;
-  send("edit",{id:selected,body:$("editor").value});
+  const id=selected;
+  send("edit",{id,body:$("editor").value});
+  if(mode==="split"){
+    clearTimeout(renderTimer);
+    renderTimer=setTimeout(()=>send("render",{id}),130);
+  }
 });
 $("meta").addEventListener("change",()=>send("metadata",{enabled:$("meta").checked}));
 document.addEventListener("keydown",event=>{
+  if($("paste").open&&event.ctrlKey&&event.key==="Enter"){event.preventDefault();act("insert");return;}
   if(document.querySelector('dialog[open]'))return;
   if(event.key==="F1"){event.preventDefault();act("help");}
   if(!event.ctrlKey||event.altKey)return;
+  if(["Digit1","Digit2","Digit3"].includes(event.code)&&!event.shiftKey&&loaded!==null){
+    event.preventDefault();
+    act(["view","code","split"][Number(event.code.slice(-1))-1]);
+  }
   if(event.code==="KeyO"){event.preventDefault();act("pickFiles");}
   if(event.code==="KeyS"){event.preventDefault();act(event.shiftKey?"saveAs":"save");}
   if(event.code==="KeyV"&&!event.target.closest("textarea,input")){
@@ -191,29 +309,58 @@ window.listok=message=>{
       $("folder").textContent=message.folder||"Рядом с исходными файлами";
       $("folder").title=$("folder").textContent;
       $("reset").hidden=!message.folder;
-      $("support").textContent=message.formats.map(s=>"."+s).join("  ");
+      maxPreview=message.maxPreview;
+      maxFiles=message.maxFiles;
+      showFormats(message.formats);
       $("version").textContent="Листок "+message.version;
-      requestAnimationFrame(()=>requestAnimationFrame(()=>{
-        const area=document.querySelector(document.body.classList.contains("hasFiles")?"#work":"#drop");
-        if(area.clientWidth>100 && area.clientHeight>70 && $("version").textContent)send("painted");
-      }));
+      $("buildVersion").textContent="Версия "+message.version+" · Windows x64";
+      $("runtime").textContent=message.runtime?"Microsoft Edge WebView2 "+message.runtime:"";
+      if(!readySent){
+        // В свёрнутом окне браузер может приостановить requestAnimationFrame.
+        const notify=()=>{
+          if(readySent)return;
+          const area=document.querySelector(document.body.classList.contains("hasFiles")?"#work":"#drop");
+          if((document.hidden||(area.clientWidth>100&&area.clientHeight>70))&&$("version").textContent){
+            readySent=true;
+            send("painted");
+          }
+        };
+        requestAnimationFrame(()=>requestAnimationFrame(notify));
+        setTimeout(notify,700);
+      }
       return;
     }
     case "hover":$("hover").hidden=!message.value;return;
+    case "components":listLibraries(JSON.parse(message.content));return;
     case "toast":toast(message.text);return;
+    case "accepted":
+      submitting=false;draft=false;
+      $("pasted").value="";
+      $("insert").disabled=true;
+      $("paste").close();return;
+    case "rejected":
+      submitting=false;updatePaste();
+      $("pasteStatus").classList.add("error");
+      $("pasteStatus").textContent=message.text;return;
     case "add":{
       closeDialogs();
       const f={...message,status:"queued"};
       f.row=makeRow(f);
       files.set(id,f);
-      loaded=null;selected=id;showTabs(false);
+      loaded=null;selected=id;queueChoice=null;showTabs("view");
       sync();
       f.row.scrollIntoView({block:"nearest"});
       return;
     }
     case "state":
-      if(current){current.status=message.status;current.message=message.message;}
+      if(current){
+        current.status=message.status;current.message=message.message;
+        if(message.size!==undefined)current.size=message.size;
+      }
       break;
+    case "render":
+      if(selected===id&&loaded===id&&mode!=="code")$("render").innerHTML=message.html;
+      return;
     case "preview":{
       if(selected!==id||!current)return;
       const changed=loaded!==id;
@@ -223,24 +370,28 @@ window.listok=message=>{
       $("render").innerHTML=message.html;
       $("editor").value=message.body;
       $("editor").readOnly=message.partial;
-      if(changed){$("render").scrollTop=0;$("editor").scrollTop=0;}
+      if(changed){
+        $("editor").setSelectionRange(0,0);
+        $("render").scrollTop=0;
+        $("editor").scrollTop=0;
+      }
       const notices=[...message.notices];
       if(message.partial)notices.unshift("Показано только начало. Сохранение и копирование доступны для всего текста. Правка отключена.");
       $("notes").textContent=notices.join(" ");
       $("notes").hidden=!notices.length;
-      showTabs(showingCode);break;
+      showTabs(mode);break;
     }
-    case "edited":if(current){current.saved=null;current.edited=true;}break;
+    case "edited":if(current){current.saved=message.path||null;current.edited=message.dirty;}break;
     case "unsaved":files.forEach(f=>f.saved=null);break;
     case "saved":if(current){current.saved=message.path;current.edited=false;}break;
     case "removed":
       if(current)current.row.remove();
       files.delete(id);
-      if(selected!==message.selected){loaded=null;showTabs(false);}
+      if(selected!==message.selected){loaded=null;showTabs("view");}
       selected=message.selected;
       break;
     case "clear":
-      files.clear();selected=null;loaded=null;
+      files.clear();selected=null;loaded=null;showTabs("view");
       $("files").replaceChildren();$("render").replaceChildren();$("editor").value="";
       break;
   }
