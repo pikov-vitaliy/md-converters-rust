@@ -498,7 +498,7 @@ document.addEventListener("keydown", (event) => {
     act("paste");
   }
 });
-window.listok = (message) => {
+window.mdConverters = (message) => {
   const { id } = message;
   const current = files.get(id);
   switch (message.event) {
@@ -512,6 +512,7 @@ window.listok = (message) => {
       $("theme").title = label;
       $("theme").setAttribute("aria-label", label);
       $("meta").checked = message.metadata;
+      files.forEach((f, key) => (f.saved = message.saved[key] || null));
       $("folder").textContent =
         message.folder || t("Next to the original files", "Рядом с исходными файлами");
       $("folder").title = $("folder").textContent;
@@ -540,7 +541,7 @@ window.listok = (message) => {
         requestAnimationFrame(() => requestAnimationFrame(notify));
         setTimeout(notify, 700);
       }
-      return;
+      break;
     }
     case "hover":
       $("hover").hidden = !message.value;
@@ -611,9 +612,6 @@ window.listok = (message) => {
         current.saved = message.path || null;
         current.edited = message.dirty;
       }
-      break;
-    case "unsaved":
-      files.forEach((f) => (f.saved = null));
       break;
     case "saved":
       if (current) {

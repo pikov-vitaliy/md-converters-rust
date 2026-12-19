@@ -56,15 +56,41 @@ pub enum Request {
     Reveal { id: u32 },
 }
 
+// A document can be saved both with and without a metadata header.
+// Keep the two destinations together so undo restores exactly the right copy.
+#[derive(Default)]
+struct Exports {
+    plain: Option<PathBuf>,
+    annotated: Option<PathBuf>,
+}
+
+impl Exports {
+    fn path(&self, metadata: bool) -> Option<&Path> {
+        if metadata {
+            self.annotated.as_deref()
+        } else {
+            self.plain.as_deref()
+        }
+    }
+
+    fn remember(&mut self, metadata: bool, path: PathBuf) {
+        if metadata {
+            self.annotated = Some(path);
+        } else {
+            self.plain = Some(path);
+        }
+    }
+}
+
 struct Entry {
     name: String,
     original: Option<PathBuf>,
     result: Option<Document>,
-    saved: Option<PathBuf>,
+    saved: Exports,
     edited: bool,
     // До первой правки запоминаем текст и место экспорта. У новой заметки
     // такого состояния нет, пока пользователь впервые её не сохранит.
-    before_edit: Option<(String, Option<PathBuf>)>,
+    before_edit: Option<(String, Exports)>,
     failed: bool,
     cancel: Arc<AtomicBool>,
 }
@@ -96,7 +122,7 @@ fn example_document(language: Language, used: usize) -> Result<(u64, Document), 
 }
 
 fn emit(web: &WebView, message: Value) {
-    let _ = web.evaluate_script(&format!("window.listok({message})"));
+    let _ = web.evaluate_script(&format!("window.mdConverters({message})"));
 }
 
 fn toast(web: &WebView, text: impl AsRef<str>) {
@@ -168,9 +194,19 @@ impl App {
                 );
             }
         }
+        let saved: BTreeMap<_, _> = self
+            .files
+            .iter()
+            .filter_map(|(&id, entry)| {
+                entry
+                    .saved
+                    .path(self.metadata)
+                    .map(|p| (id, p.to_string_lossy()))
+            })
+            .collect();
         emit(
             web,
-            json!({"event":"settings","language":self.language,"dark":self.dark,"metadata":self.metadata,
+            json!({"event":"settings","saved":saved,"language":self.language,"dark":self.dark,"metadata":self.metadata,
             "folder":self.destination.as_ref().map(|p|p.to_string_lossy()),"formats":FORMATS,
             "version":env!("CARGO_PKG_VERSION"),"runtime":wry::webview_version().ok(),
             "maxPreview":preview::MAX_PREVIEW,"maxFiles":MAX_FILES}),
@@ -310,10 +346,7 @@ impl App {
                 self.settings(web, true);
             }
             Request::Metadata { enabled } => {
-                if self.metadata != enabled {
-                    self.metadata = enabled;
-                    self.invalidate_exports(web);
-                }
+                self.metadata = enabled;
                 self.settings(web, true);
             }
             Request::Select { id } => {
@@ -360,8 +393,10 @@ impl App {
                     }
                     if doc.markdown != body {
                         if !entry.edited {
-                            entry.before_edit =
-                                Some((std::mem::take(&mut doc.markdown), entry.saved.take()));
+                            entry.before_edit = Some((
+                                std::mem::take(&mut doc.markdown),
+                                std::mem::take(&mut entry.saved),
+                            ));
                         }
                         doc.markdown = body;
                         if let Some((_, saved)) =
@@ -375,7 +410,7 @@ impl App {
                         emit(
                             web,
                             json!({"event":"edited","id":id,"dirty":entry.edited,
-                            "path":entry.saved.as_ref().map(|p|p.to_string_lossy())}),
+                            "path":entry.saved.path(self.metadata).map(|p|p.to_string_lossy())}),
                         );
                     }
                 }
@@ -452,7 +487,10 @@ impl App {
             Request::SaveAll => self.save_all(web, window),
             Request::Combine => self.combine(web, window),
             Request::Reveal { id } => {
-                if let Some(file) = self.files.get(&id).and_then(|e| e.saved.as_ref())
+                if let Some(file) = self
+                    .files
+                    .get(&id)
+                    .and_then(|e| e.saved.path(self.metadata))
                     && let Some(dir) = file.parent()
                     && (!dir.is_dir() || crate::open_explorer(dir.as_os_str()).is_err())
                 {
@@ -523,20 +561,19 @@ impl App {
         Ok(())
     }
 
-    fn invalidate_exports(&mut self, web: &WebView) {
+    fn invalidate_exports(&mut self) {
         for entry in self.files.values_mut() {
-            entry.saved = None;
+            entry.saved = Exports::default();
             if let Some((_, saved)) = &mut entry.before_edit {
-                *saved = None;
+                *saved = Exports::default();
             }
         }
-        emit(web, json!({"event":"unsaved"}));
     }
 
     fn change_destination(&mut self, web: &WebView, folder: Option<PathBuf>) {
         if self.destination != folder {
             self.destination = folder;
-            self.invalidate_exports(web);
+            self.invalidate_exports();
             self.settings(web, false);
         }
     }
@@ -709,7 +746,7 @@ impl App {
                 name,
                 original,
                 result: None,
-                saved: None,
+                saved: Exports::default(),
                 edited: false,
                 before_edit: None,
                 failed: false,
@@ -869,7 +906,7 @@ impl App {
         let body = self.content(id)?;
         let actual = self.write_file(path, &body)?;
         if let Some(entry) = self.files.get_mut(&id) {
-            entry.saved = Some(actual.clone());
+            entry.saved.remember(self.metadata, actual.clone());
             entry.edited = false;
             entry.before_edit = None;
         }
@@ -887,7 +924,7 @@ impl App {
         if entry.result.is_none() {
             return;
         }
-        if !ask && entry.saved.as_deref().is_some_and(Path::is_file) {
+        if !ask && entry.saved.path(self.metadata).is_some_and(Path::is_file) {
             toast(
                 web,
                 self.language.pick(
@@ -931,7 +968,7 @@ impl App {
     fn pending_exports(&self) -> Vec<u32> {
         self.files
             .iter()
-            .filter(|(_, e)| e.result.is_some() && e.saved.is_none())
+            .filter(|(_, e)| e.result.is_some() && e.saved.path(self.metadata).is_none())
             .map(|(&id, _)| id)
             .collect()
     }
@@ -1004,6 +1041,22 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metadata_choices_keep_separate_copies_until_the_text_changes() {
+        let mut saved = Exports::default();
+        saved.remember(false, "notes.md".into());
+        assert_eq!(saved.path(true), None);
+        saved.remember(true, "annotated.md".into());
+        assert_eq!(saved.path(false), Some(Path::new("notes.md")));
+        assert_eq!(saved.path(true), Some(Path::new("annotated.md")));
+        let before_edit = std::mem::take(&mut saved);
+        assert!(saved.path(true).is_none() && saved.path(false).is_none());
+        saved = before_edit;
+        saved.remember(false, "notes (2).md".into());
+        assert_eq!(saved.path(false), Some(Path::new("notes (2).md")));
+        assert_eq!(saved.path(true), Some(Path::new("annotated.md")));
+    }
 
     #[test]
     fn sample_at_the_queue_limit_allows_exact_fit_and_gives_a_useful_error() {

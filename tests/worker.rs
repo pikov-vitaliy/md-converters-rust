@@ -7,7 +7,7 @@ use std::process::Command;
 
 fn run(path: &Path) -> Result<Document, Message> {
     let output = Command::new(env!("CARGO_BIN_EXE_md-converters-rust"))
-        .env("LISTOK_INTERNAL_DOCUMENT_PATH", path)
+        .env("MD_CONVERTERS_INTERNAL_DOCUMENT_PATH", path)
         .output()
         .unwrap();
     assert!(output.status.success());

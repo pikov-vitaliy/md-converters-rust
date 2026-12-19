@@ -53,6 +53,14 @@ def source_archive(pkg: dict, expected: str) -> bytes:
     return data
 
 
+def check_mpl_sources(files: dict[str, bytes], notices: str) -> None:
+    bundled = {name.removeprefix("licenses/sources/") for name in files
+               if name.startswith("licenses/sources/")}
+    documented = set(re.findall(r"https://static\.crates\.io/crates/[^/]+/([^/)]+\.crate)\)", notices))
+    if not bundled or documented != bundled:
+        raise ValueError("Check the MPL source list in THIRD-PARTY-NOTICES.md")
+
+
 def inventory(meta: dict, exe: bytes) -> tuple[dict, dict[str, bytes]]:
     """Include the resolved Cargo graph for this target and the static WebView2 loader."""
     project = read_toml("Cargo.toml")["package"]
@@ -96,6 +104,7 @@ def inventory(meta: dict, exe: bytes) -> tuple[dict, dict[str, bytes]]:
             if digest(loader.read_bytes()) != LOADER_HASH:
                 raise ValueError("Check the loader license for this version")
 
+    check_mpl_sources(files, (ROOT / "THIRD-PARTY-NOTICES.md").read_text(encoding="utf-8"))
     if not bindings or indexed != {f"Microsoft.Web.WebView2 Loader {LOADER_VERSION}": "BSD-3-Clause"}:
         raise ValueError("The license catalog does not match the Windows components")
     components.append({

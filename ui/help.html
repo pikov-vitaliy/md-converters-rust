@@ -33,14 +33,14 @@
           <p>You get a new copy such as <code>Report (2).md</code>. The existing file stays intact. Press Ctrl+Shift+S to choose another name.</p>
         </details>
         <details><summary>Include source names</summary>
-          <p>Turn on <b>Metadata</b> to add the source and converter names at the top when saving or copying. A combined file lists all sources. This block omits their folder paths.</p>
+          <p>Turn on <b>Metadata</b> to add the source and converter names at the top when saving or copying. A combined file lists all sources. This block omits their folder paths. You can save the same document with and without metadata. Switching back restores the link to the matching copy.</p>
         </details>
       </section>
       <section id="guide-formats" hidden>
         <h3>Supported formats</h3>
         <dl id="support"></dl>
         <p>PDFs need a text layer. Use an OCR tool first for scans. Check the reading order in tables and columns.</p>
-        <p>Images, macros and email attachments are skipped. Formulas are not recalculated. Each archive becomes one document. Nested archives are skipped.</p>
+        <p>Images, macros and email attachments are skipped. Formulas are not recalculated. Negative Excel date values stay numeric. Each archive becomes one document. Nested archives are skipped.</p>
         <p>A leading Excel directive such as <code>sep=;</code> sets the CSV delimiter. Quote it if it belongs in the data.</p>
         <p>If a text file looks like binary data, check its format or save it as UTF-8. For XML, check matching tags and quotes around attributes.</p>
         <details id="tableHelp" name="inputHelp"><summary>Fix CSV or TSV errors</summary>
@@ -98,7 +98,7 @@
         <h4>Where your data goes</h4>
         <p>Files are processed locally. Originals stay intact. The preview does not open links or fetch images. Saved Markdown may still contain links or markup. Check it before sharing it with another app or an AI service.</p>
         <p>Language, theme and metadata preferences are stored in <code>%LOCALAPPDATA%\Listok\settings.json</code>.</p>
-        <p>Closing the window clears the queue. Windows clipboard history may keep copied text. To remove preferences, close the app and delete <code>%LOCALAPPDATA%\Listok</code>. Earlier Listok builds share this folder.</p>
+        <p>Closing the window clears the queue. Windows clipboard history may keep copied text. To reset preferences, close the app and delete only <code>settings.json</code> from that folder. Earlier Listok builds share these preferences.</p>
         <p id="runtime"></p>
       </section>
       <section id="guide-components" hidden>

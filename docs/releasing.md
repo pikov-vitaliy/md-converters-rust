@@ -21,7 +21,7 @@ python tools/package.py --verify
 python tools/smoke.py
 ```
 
-The verification step rebuilds both archives from the same executable and compares the bytes. This check covers repeat packaging in the current environment. Separate Rust builds can produce different binaries. `smoke.py` compares the executable in both archives with the inventory and checks a temporary offline npm installation, launcher version and removal.
+The verification step rebuilds both archives from the same executable and compares the bytes. This check covers repeat packaging in the current environment. Separate Rust builds can produce different binaries. `smoke.py` compares the executable in both archives with the inventory and checks a temporary offline npm installation, launcher version and removal. It runs the packaged EXE on a sample HTML file in both languages and verifies that the input stays intact. The Windows workflow validates the inventory against CycloneDX 1.6.
 
 ## 3. Try the application
 
@@ -38,7 +38,7 @@ Wait for the Windows workflow on the intended commit. Tag that commit and create
 | `sbom.cdx.json` | Windows dependency inventory |
 | `SHA256SUMS.txt` | SHA-256 values for the three files above |
 
-Download the published assets again. Compare every digest to the local release. Run the package checks on the downloaded files. State whether the EXE is signed. A checksum alone cannot identify the publisher.
+Download the published assets again. Compare every digest to the local release. From the project directory, run `python tools/smoke.py --dist "C:\path to verified files"` with the actual download folder. State whether the EXE is signed. A checksum alone cannot identify the publisher.
 
 For npm, use the account authorized to maintain this package. In a separate folder containing the verified archive, replace the example version below if necessary. Check the name, version and file list in the dry run before the last command. Confirm any npm sign-in request in the browser.
 
@@ -53,7 +53,7 @@ Read back the version and `dist.integrity` with `npm.cmd view md-converters-rust
 ## Выпуск
 
 1. Сверьте версии в Cargo и npm, обе инструкции и журнал изменений. Выполните [проверки](development.md#разработка) из чистой копии нужного коммита. Проверьте лицензии и предупреждения о зависимостях.
-2. Закройте программу и выполните команды из раздела 2 по порядку. Первая собирает EXE, вторая упаковывает его, третья сравнивает повторную упаковку с первой. Последняя проверяет установку и удаление в отдельной временной папке.
+2. Закройте программу и выполните команды из раздела 2 по порядку. Первая собирает EXE, вторая упаковывает его, третья сравнивает повторную упаковку с первой. Последняя устанавливает пакет во временную папку, запускает конвертацию на обоих языках, проверяет целостность исходного файла и удаляет пакет.
 3. Откройте распакованную программу. Проверьте интерфейс, оба языка, значок, справку, текст с кириллицей, повреждённый документ, повтор после исправления, правки, оба способа сохранения и защиту исходников.
 4. После успешной сборки GitHub для нужного коммита создайте тег и выпуск с четырьмя файлами из таблицы. Скачайте их заново и сравните контрольные суммы. Укажите, есть ли цифровая подпись.
 5. Для npm используйте проверенный `.tgz` из выпуска. Первая команда в разделе 4 показывает учётную запись. Вторая проверяет содержимое. **Третья публикует пакет**. Владелец выполняет её сам. При необходимости подтвердите вход на сайте npm. Сверьте версию и контрольную сумму архива из реестра, проверьте установку, запуск и удаление. Для исправлений выпускайте новую версию.

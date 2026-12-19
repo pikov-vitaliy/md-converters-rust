@@ -1,5 +1,6 @@
 """Regression checks for the release builder. Does not publish or download anything."""
 
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -10,7 +11,9 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+from inventory import check_mpl_sources
 import package as release
+from smoke import checksums, inventory_check
 
 
 class PackageTests(unittest.TestCase):
@@ -66,6 +69,44 @@ class PackageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 release.write_tree(path / "dist", {"../outside": b"test"})
             self.assertFalse((path / "outside").exists())
+
+    def test_reject_modified_checksum_and_unexpected_file(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            data = b"original"
+            filename = "sample.zip"
+            digest = hashlib.sha256(data).hexdigest()
+            (root / filename).write_bytes(data)
+            listing = root / "SHA256SUMS.txt"
+            listing.write_text(f"{digest}  {filename}\n")
+            checksums(root, {filename})
+            listing.write_text(f"{'0' * 64}  {filename}\n")
+            with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
+                checksums(root, {filename})
+            listing.write_text(f"{digest}  ../unexpected.zip\n")
+            with self.assertRaisesRegex(ValueError, "Unexpected checksum"):
+                checksums(root, {filename})
+
+    def test_reject_stale_sbom_and_disconnected_graph(self):
+        checksum = "e" * 64
+        app = {"bom-ref": "app", "name": release.NAME, "version": "1.0.0",
+               "hashes": [{"alg": "SHA-256", "content": checksum}]}
+        graph = [{"ref": "app", "dependsOn": ["dep"]}, {"ref": "dep", "dependsOn": []}]
+        sbom = {"metadata": {"component": app}, "dependencies": graph,
+                "components": [{"bom-ref": "dep"}]}
+        inventory_check(sbom, "1.0.0", checksum)
+        with self.assertRaisesRegex(ValueError, "SBOM checksum"):
+            inventory_check(sbom, "1.0.0", "0" * 64)
+        graph[0]["dependsOn"] = []
+        with self.assertRaisesRegex(ValueError, "Unreachable component"):
+            inventory_check(sbom, "1.0.0", checksum)
+
+    def test_mpl_list_matches_bundled_sources(self):
+        files = {"licenses/sources/sample-1.0.crate": b"source"}
+        note = "[sample](https://static.crates.io/crates/sample/sample-1.0.crate)"
+        check_mpl_sources(files, note)
+        with self.assertRaisesRegex(ValueError, "MPL"):
+            check_mpl_sources(files, note.replace("1.0", "1.1"))
 
     def test_only_staged_manifest_is_installable(self):
         source = json.loads((release.ROOT / "package.json").read_bytes())

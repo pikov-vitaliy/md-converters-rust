@@ -116,7 +116,7 @@ fn desktop(data: PathBuf, settings: Preferences) -> Result<(), Box<dyn std::erro
     // Разрешены только встроенные ресурсы. Путь из запроса не попадает на диск.
     let page = html.into_bytes();
     let web = WebViewBuilder::new_with_web_context(&mut profile)
-        .with_custom_protocol("listok".into(), move |_, req| {
+        .with_custom_protocol("mdconverters".into(), move |_, req| {
             if req.uri().path() == "/app.js" {
                 return wry::http::Response::builder()
                     .header("Content-Type", "text/javascript; charset=utf-8")
@@ -149,9 +149,9 @@ fn desktop(data: PathBuf, settings: Preferences) -> Result<(), Box<dyn std::erro
         .with_navigation_handler(|url| {
             matches!(
                 url.as_str(),
-                "listok://localhost/index.html"
-                    | "http://listok.localhost/index.html"
-                    | "https://listok.localhost/index.html"
+                "mdconverters://localhost/index.html"
+                    | "http://mdconverters.localhost/index.html"
+                    | "https://mdconverters.localhost/index.html"
             )
         })
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
@@ -175,7 +175,7 @@ fn desktop(data: PathBuf, settings: Preferences) -> Result<(), Box<dyn std::erro
             let _ = drops.send_event(message);
             true
         })
-        .with_url("listok://localhost/index.html")
+        .with_url("mdconverters://localhost/index.html")
         .build(&window)?;
     web.set_visible(true)?;
     let watchdog = event_loop.create_proxy();

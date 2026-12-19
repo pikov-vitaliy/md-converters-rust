@@ -47,6 +47,15 @@ jobs:
       - run: python tools/package.py --verify
       - name: Compare archives and test offline installation
         run: python tools/smoke.py
+      - name: Validate CycloneDX 1.6 inventory
+        shell: pwsh
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP 'cyclonedx-win-x64.exe'
+          Invoke-WebRequest -Uri 'https://github.com/CycloneDX/cyclonedx-cli/releases/download/v0.33.1/cyclonedx-win-x64.exe' -OutFile $path
+          if ((Get-FileHash $path -Algorithm SHA256).Hash -ne '9b360974c41a5d612eb026fb5e3bb1fa28e08865f7a4f915665b8bc94bd3bc31') {
+            throw 'Unexpected CycloneDX CLI digest'
+          }
+          & $path validate --input-file dist/sbom.cdx.json --input-format json --input-version v1_6 --fail-on-errors
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-x64

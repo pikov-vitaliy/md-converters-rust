@@ -58,7 +58,7 @@ function launch(
 
   // Open the GUI directly. A file name is always one argument, never a shell command.
   const env = { ...process.env };
-  delete env.LISTOK_INTERNAL_DOCUMENT_PATH;
+  delete env.MD_CONVERTERS_INTERNAL_DOCUMENT_PATH;
   delete env.MD_CONVERTERS_LANGUAGE;
   const child = start(executable, documents, {
     shell: false,

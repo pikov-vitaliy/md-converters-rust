@@ -20,7 +20,7 @@ use tao::event_loop::EventLoopProxy;
 use win32job::{ExtendedLimitInfo, Job};
 
 use crate::Event;
-const CHILD_INPUT: &str = "LISTOK_INTERNAL_DOCUMENT_PATH";
+const CHILD_INPUT: &str = "MD_CONVERTERS_INTERNAL_DOCUMENT_PATH";
 const CHILD_LANGUAGE: &str = "MD_CONVERTERS_LANGUAGE";
 type Reply = Result<Document, Message>;
 

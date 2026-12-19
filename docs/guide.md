@@ -18,7 +18,7 @@ The same steps work with your own documents. Drag them from File Explorer or use
 - **Save separately** saves ready items that have not yet been saved. A failed file remains in the queue. **Change** sets a common destination and makes the items available for export there. Choosing a common folder when saving a note has the same effect.
 - **Combine into one…** opens a Save dialog for a new file. It includes the current text of every item in order, even items already saved separately. A failed or pending entry blocks the export. Combining does not mark individual notes or edits as saved.
 
-If the name exists, the app appends a number, including when you select an existing name in the Windows dialog. Use **Folder** to see where the current document was saved. **Metadata** adds a single header with source names and the converter name. Check these names before sharing the file. The app does not add source directories to this header. Paths already present in the text may remain.
+If the name exists, the app appends a number, including when you select an existing name in the Windows dialog. Use **Folder** to see where the current document was saved. **Metadata** adds a single header with source names and the converter name. Check these names before sharing the file. The app does not add source directories to this header. Paths already present in the text may remain. The app remembers separate copies with and without metadata for the current text and destination.
 
 ![Editor and preview in the dark theme](screenshots/dark-en.png)
 

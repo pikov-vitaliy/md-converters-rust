@@ -31,11 +31,19 @@ packages = sorted(
 manifests = {p["name"]: Path(p["manifest_path"]).parent for p in packages}
 webview = Path(__file__).with_name("webview2-rs-LICENSE")
 # https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE
-assert (
-    hashlib.sha256(webview.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-    == "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
-)
-mit = webview.read_text(encoding="utf-8").split("Permission is hereby granted", 1)[1]
+if hashlib.sha256(webview.read_bytes().replace(b"\r\n", b"\n")).hexdigest() != (
+    "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
+):
+    raise RuntimeError("Review the webview2-rs license")
+
+# Files absent from the crate archives. See THIRD-PARTY-NOTICES.md for provenance.
+def extra_text(filename, expected):
+    path = root / "tools/licenses" / filename
+    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        raise RuntimeError(f"License text changed: {filename}")
+    return path.read_text(encoding="utf-8-sig")
+
+
 texts = {}
 entries = []
 for pkg in packages:
@@ -49,19 +57,23 @@ for pkg in packages:
             sources[f.name] = f.read_text(encoding="utf-8-sig")
     if not sources:
         if name in {"webview2-com", "webview2-com-macros", "webview2-com-sys"}:
-            assert pkg["license"] == "MIT"
+            if pkg["license"] != "MIT":
+                raise RuntimeError(f"Review the license for {name}")
             sources["webview2-rs LICENSE"] = webview.read_text(encoding="utf-8")
         elif name == "clipboard-win":
-            assert pkg["license"] == "BSL-1.0"
-            sources["Boost Software License 1.0"] = (
-                manifests["error-code"] / "LICENSE"
-            ).read_text(encoding="utf-8")
+            if pkg["license"] != "BSL-1.0" or pkg["version"] != "5.5.0":
+                raise RuntimeError("Check upstream clipboard-win LICENSE")
+            sources["clipboard-win LICENSE"] = extra_text(
+                "clipboard-win-LICENSE.txt",
+                "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
+            )
         elif name in {"adobe-cmap-parser", "type1-encoding-parser", "pdf-extract"}:
-            assert pkg["license"] == "MIT"
-            authors = ", ".join(a.split("<")[0].strip() for a in pkg["authors"])
-            sources["MIT"] = (
-                f"Author listed in Cargo.toml: {authors}\nMIT License\n\nPermission is hereby granted"
-                + mit
+            authors = [a.split("<")[0].strip() for a in pkg["authors"]]
+            if pkg["license"] != "MIT" or authors != ["Jeff Muizelaar"]:
+                raise RuntimeError(f"Review the license and attribution for {name}")
+            sources["MIT (manifest attribution)"] = extra_text(
+                "MIT-pdf-libraries.txt",
+                "513f9be5cca764580c04c9c6b0a965cd90877932ae676742818018c213e69e0c",
             )
         else:
             raise RuntimeError(f"Check the license and attribution for {name}")
@@ -90,10 +102,7 @@ loader_notices = {
 }
 refs = []
 for filename, expected in loader_notices.items():
-    f = root / "tools/licenses" / filename
-    if hashlib.sha256(f.read_bytes()).hexdigest() != expected:
-        raise RuntimeError(f"Microsoft distribution file changed: {filename}")
-    ref = texts.setdefault(f.read_text(encoding="utf-8-sig").strip(), len(texts) + 1)
+    ref = texts.setdefault(extra_text(filename, expected).strip(), len(texts) + 1)
     refs.append({"file": filename, "text": ref - 1})
 entries.append({
     "name": "Microsoft.Web.WebView2 Loader 1.0.3800.47",

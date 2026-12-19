@@ -72,23 +72,28 @@ test("uses a detached, shell-free process and strips internal worker state", win
     detached = true;
   };
   const source = "Идеи & articles.txt";
-  const original = process.env.LISTOK_INTERNAL_DOCUMENT_PATH;
+  const original = process.env.MD_CONVERTERS_INTERNAL_DOCUMENT_PATH;
+  const language = process.env.MD_CONVERTERS_LANGUAGE;
   try {
-    process.env.LISTOK_INTERNAL_DOCUMENT_PATH = source;
+    process.env.MD_CONVERTERS_INTERNAL_DOCUMENT_PATH = source;
+    process.env.MD_CONVERTERS_LANGUAGE = "ru";
     launch([source], process.execPath, (program, args, options) => {
       assert.equal(program, process.execPath);
       assert.deepEqual(args, [path.resolve(source)]);
       assert.equal(options.detached, true);
       assert.equal(options.shell, false);
       assert.equal(options.stdio, "ignore");
-      assert.equal(options.env.LISTOK_INTERNAL_DOCUMENT_PATH, undefined);
+      assert.equal(options.env.MD_CONVERTERS_INTERNAL_DOCUMENT_PATH, undefined);
+      assert.equal(options.env.MD_CONVERTERS_LANGUAGE, undefined);
       return child;
     });
     assert.equal(detached, false);
     child.emit("spawn");
     assert.equal(detached, true);
   } finally {
-    if (original === undefined) delete process.env.LISTOK_INTERNAL_DOCUMENT_PATH;
-    else process.env.LISTOK_INTERNAL_DOCUMENT_PATH = original;
+    if (original === undefined) delete process.env.MD_CONVERTERS_INTERNAL_DOCUMENT_PATH;
+    else process.env.MD_CONVERTERS_INTERNAL_DOCUMENT_PATH = original;
+    if (language === undefined) delete process.env.MD_CONVERTERS_LANGUAGE;
+    else process.env.MD_CONVERTERS_LANGUAGE = language;
   }
 });
