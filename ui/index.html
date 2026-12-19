@@ -21,12 +21,12 @@
       <div id="drop">
         <div class="picture" aria-hidden="true"><!--ART--><img src="/icon-source.png" alt=""></div>
         <h1>Перетащите документы сюда</h1>
-        <p>Получите текст в формате Markdown без загрузки в интернет.</p>
+        <p>Листок преобразует документы в Markdown на вашем компьютере.</p>
         <div class="choose">
           <button class="primary" data-action="pickFiles" title="Ctrl+O"><i data-icon="filePlus"></i>Выбрать файлы</button>
           <button class="outline" data-action="pickFolder" title="Добавить файлы из папки без подпапок"><i data-icon="folder"></i>Добавить папку</button>
         </div>
-        <div class="formats">PDF, Word, Excel, PowerPoint, HTML <button class="link" data-action="formats">Все форматы<i data-icon="right"></i></button></div>
+        <div class="formats">PDF, DOCX, XLSX, PPTX, HTML <button class="link" data-action="formats">Все форматы<i data-icon="right"></i></button></div>
       </div>
       <div class="shortcuts">
         <button data-action="paste" class="shortcut">
@@ -35,7 +35,7 @@
         </button>
         <button data-action="example" class="shortcut">
           <span class="tile orange"><i data-icon="book"></i></span>
-          <span><b>Открыть пример</b><small>Попробуйте на плане занятия</small></span><i data-icon="right"></i>
+          <span><b>Открыть пример</b><small>План занятия по Rust</small></span><i data-icon="right"></i>
         </button>
       </div>
     </section>
@@ -85,7 +85,7 @@
         </div>
         <div id="placeholder" role="status"><i data-icon="document"></i><b id="waiting"></b><p id="details"></p>
           <div id="recovery" hidden><button class="outline" data-action="retry" id="retry"><i data-icon="undo"></i>Повторить</button>
-          <button class="link" data-action="formats">Форматы и ограничения</button></div>
+          <button class="link" id="errorHelp" data-action="errorHelp">Форматы и ограничения</button></div>
         </div>
       </div>
     </section>

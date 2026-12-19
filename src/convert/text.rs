@@ -33,57 +33,6 @@ pub(super) fn html(input: &str) -> Result<String> {
     htmd::convert(&safe).map_err(|_| "Не удалось преобразовать HTML.".into())
 }
 
-pub(super) fn delimited(input: &str, tsv: bool) -> Result<String> {
-    // У некоторых экспортов Excel первая строка задаёт разделитель.
-    // Обычные заголовки наподобие "sep=header" трогать нельзя.
-    let directive = input.split_once('\n').and_then(|(first, rest)| {
-        let line = first.trim_end_matches('\r').as_bytes();
-        (line.len() == 5
-            && line[..4].eq_ignore_ascii_case(b"sep=")
-            && matches!(line[4], b',' | b';' | b'\t' | b'|')
-            && !rest.trim().is_empty())
-        .then(|| (line[4], rest))
-    });
-    let (sep, input) = if tsv {
-        (b'\t', input)
-    } else if let Some(pair) = directive {
-        pair
-    } else {
-        let header = input.lines().next().unwrap_or_default();
-        let mut quotes = false;
-        let mut scores = [(b',', 0), (b';', 0), (b'\t', 0)];
-        for ch in header.bytes() {
-            if ch == b'"' {
-                quotes = !quotes;
-            }
-            if !quotes {
-                for (delim, n) in &mut scores {
-                    if *delim == ch {
-                        *n += 1;
-                    }
-                }
-            }
-        }
-        (scores.into_iter().max_by_key(|t| t.1).unwrap().0, input)
-    };
-    let mut reader = csv::ReaderBuilder::new()
-        .delimiter(sep)
-        .has_headers(false)
-        .flexible(true)
-        .from_reader(input.as_bytes());
-    let mut rows = Vec::new();
-    let mut cells = 0;
-    for record in reader.records() {
-        let row = record.map_err(|e| format!("Ошибка в таблице: {e}"))?;
-        cells += row.len();
-        if cells > MAX_CELLS {
-            return Err("В таблице больше 250 000 ячеек.".into());
-        }
-        rows.push(row.iter().map(str::to_owned).collect());
-    }
-    table(&rows)
-}
-
 fn code(text: &str, language: &str) -> String {
     let run = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let fence = "`".repeat((run + 1).max(3));
@@ -93,23 +42,8 @@ fn code(text: &str, language: &str) -> String {
     )
 }
 
-fn parse_json(input: &str, format: &str) -> Result<Value> {
-    serde_json::from_str(input).map_err(|e| {
-        let detail = if e.is_eof() {
-            "файл обрывается"
-        } else {
-            "нарушена структура"
-        };
-        format!(
-            "Ошибка {format}, {detail}. Проверьте строку {}, позицию {}.",
-            e.line(),
-            e.column().max(1)
-        )
-    })
-}
-
 pub(super) fn json(input: &str) -> Result<String> {
-    let value = parse_json(input, "JSON")?;
+    let value = super::json::parse(input, "JSON")?;
     if let Some(items) = value
         .as_array()
         .filter(|a| !a.is_empty() && a.iter().all(Value::is_object))
@@ -140,13 +74,14 @@ pub(super) fn json(input: &str) -> Result<String> {
         }
     }
     Ok(code(
-        &serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?,
+        &serde_json::to_string_pretty(&value)
+            .map_err(|_| "Не удалось преобразовать JSON в текст.")?,
         "json",
     ))
 }
 
 pub(super) fn notebook(input: &str) -> Result<String> {
-    let value = parse_json(input, "IPYNB")?;
+    let value = super::json::parse(input, "IPYNB")?;
     let cells = value["cells"]
         .as_array()
         .ok_or("В блокноте не найден список ячеек.")?;

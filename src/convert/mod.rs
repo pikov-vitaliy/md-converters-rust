@@ -1,10 +1,12 @@
 //! Из байтов документа получаем текст Markdown. Путей назначения здесь нет.
 mod archive;
+mod delimited;
+mod json;
 mod office;
 mod text;
 
 use serde::{Deserialize, Serialize};
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::Path;
 
 pub const FORMATS: &[&str] = &[
@@ -37,15 +39,27 @@ pub fn read_document(path: &Path) -> Result<Document> {
     if !FORMATS.contains(&ext.as_str()) {
         return Err("Формат файла не поддерживается. Список форматов есть в справке.".into());
     }
-    let file = std::fs::File::open(path).map_err(|e| format!("Не удалось открыть файл. {e}"))?;
-    let info = file.metadata().map_err(|e| e.to_string())?;
+    let file = std::fs::File::open(path).map_err(|e| match e.kind() {
+        ErrorKind::NotFound => {
+            "Не удалось открыть файл. Файл не найден. Проверьте его имя и расположение."
+        }
+        ErrorKind::PermissionDenied => {
+            "Не удалось открыть файл. Проверьте, есть ли у вас право на чтение."
+        }
+        _ => "Не удалось открыть файл. Проверьте доступ к нему и повторите попытку.",
+    })?;
+    let info = file
+        .metadata()
+        .map_err(|_| "Не удалось узнать размер файла. Проверьте доступ к нему.")?;
     if !info.is_file() || info.len() > MAX_INPUT as u64 {
         return Err("Выберите обычный файл размером до 48 МиБ.".into());
     }
     let mut bytes = Vec::new();
     file.take(MAX_INPUT as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
+        .map_err(
+            |_| "Не удалось прочитать файл до конца. Проверьте доступ к нему и повторите попытку.",
+        )?;
     convert(&ext, &bytes)
 }
 
@@ -74,7 +88,7 @@ pub fn convert(ext: &str, data: &[u8]) -> Result<Document> {
             let input = text::decode(data, &mut notices)?;
             match ext {
                 "html" | "htm" | "xhtml" => text::html(&input)?,
-                "csv" | "tsv" => text::delimited(&input, ext == "tsv")?,
+                "csv" | "tsv" => delimited::convert(&input, ext == "tsv", &mut notices)?,
                 "json" => text::json(&input)?,
                 "ipynb" => text::notebook(&input)?,
                 "xml" | "rss" | "atom" => text::xml(&input)?,

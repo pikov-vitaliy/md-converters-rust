@@ -121,10 +121,11 @@ function sync(){
   const display=current.status==="ready"&&loaded===current.id;
   $("views").hidden=$("tools").hidden=!display;
   $("placeholder").hidden=display;
-  $("waiting").textContent=current.status==="error"?"Не удалось прочитать файл":current.status==="queued"?"В очереди":"Обработка документа…";
+  $("waiting").textContent=current.status==="error"?"Не удалось обработать файл":current.status==="queued"?"В очереди":"Обработка документа…";
   $("details").textContent=current.message||"Можно добавлять другие файлы.";
   $("recovery").hidden=current.status!=="error";
   $("retry").hidden=!current.source;
+  $("errorHelp").textContent=helpFor(current)?"Как исправить":"Форматы и ограничения";
   $("placeholder").classList.toggle("failed",current.status==="error");
 }
 function updateQueue(){
@@ -157,6 +158,23 @@ function openGuide(page){
   }
   $("help").querySelector(".helpPage").scrollTop=0;
   if(page==="components"&&!$("libraries").childElementCount)send("components");
+}
+function helpFor(file){
+  if(file?.status!=="error")return null;
+  const reason=file.message||"";
+  if(/МиБ|250 000 ячеек|Таблица слишком велика/.test(reason))return $("limitsHelp");
+  if((file.ext==="csv"||file.ext==="tsv")&&/кавычк|непустых ячеек/.test(reason))return $("tableHelp");
+  if(/^(Ошибка в (JSON|IPYNB)\.|В блокноте не найден список ячеек)/.test(reason))return $("jsonHelp");
+  return null;
+}
+function openErrorHelp(){
+  const topic=helpFor(files.get(selected));
+  openGuide("formats");
+  for(const entry of document.querySelectorAll('[name="inputHelp"][open]'))entry.open=false;
+  if(!topic)return;
+  topic.open=true;
+  topic.querySelector("summary").focus({preventScroll:true});
+  topic.scrollIntoView({block:"start"});
 }
 function listLibraries({packages,texts}){
   const entries=document.createDocumentFragment();
@@ -231,6 +249,7 @@ function act(action){
   const id=selected;
   switch(action){
     case 'help':openGuide("start");break;
+    case 'errorHelp':openErrorHelp();break;
     case 'about':case 'formats':openGuide(action);break;
     case 'queue':queueChoice=$("queue").hidden;updateQueue();break;
     case 'paste':

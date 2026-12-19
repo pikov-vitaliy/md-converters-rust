@@ -139,6 +139,20 @@ fn archive_keeps_text_and_excludes_nested_archives() {
 }
 
 #[test]
+fn archive_skips_broken_tables_and_reports_both_sources() {
+    let data = package(&[
+        ("bad.csv", "A,B\n1,\"unfinished\n2,3"),
+        ("bad.json", r#"{"x":1,"x":2}"#),
+        ("good.txt", "Исходный текст"),
+    ]);
+    let doc = convert("zip", &data).unwrap();
+    assert_eq!(doc.markdown, "# good.txt\n\nИсходный текст\n");
+    assert!(doc.notices[0].contains("Пропущено: 2"));
+    assert!(doc.notices[1].contains("bad.csv") && doc.notices[1].contains("кавычк"));
+    assert!(doc.notices[2].contains("bad.json") && doc.notices[2].contains("повтор"));
+}
+
+#[test]
 fn binary_empty_and_unknown_are_refused() {
     assert!(convert("txt", b"one\0two").is_err());
     assert!(convert("txt", b" \n").is_err());

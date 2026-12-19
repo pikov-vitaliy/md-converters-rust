@@ -61,8 +61,10 @@ pub fn start(proxy: EventLoopProxy<Event>) -> mpsc::Sender<Task> {
 fn run(task: &Task) -> Reply {
     let mut info = ExtendedLimitInfo::new();
     info.limit_kill_on_job_close();
-    let job = Job::create_with_limit_info(&info).map_err(|e| e.to_string())?;
-    let executable = env::current_exe().map_err(|e| e.to_string())?;
+    let job = Job::create_with_limit_info(&info)
+        .map_err(|_| "Не удалось подготовить обработку. Перезапустите Листок.")?;
+    let executable =
+        env::current_exe().map_err(|_| "Не удалось найти программу. Снова откройте Листок.exe.")?;
     let mut child = Command::new(executable)
         .env(CHILD_INPUT, &task.path)
         .env_remove("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
@@ -71,7 +73,7 @@ fn run(task: &Task) -> Reply {
         .stderr(Stdio::null())
         .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
         .spawn()
-        .map_err(|e| format!("Не удалось открыть документ. {e}"))?;
+        .map_err(|_| "Не удалось запустить обработку документа. Перезапустите Листок.")?;
     let handle = child.as_raw_handle() as isize;
     if job.assign_process(handle).is_err() {
         let _ = child.kill();
@@ -90,7 +92,10 @@ fn run(task: &Task) -> Reply {
     });
     let started = Instant::now();
     loop {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|_| "Не удалось проверить ход обработки. Повторите попытку.")?
+        {
             if !status.success() {
                 return Err(
                     "Документ не удалось прочитать. Проверьте формат и целостность.".into(),
@@ -113,6 +118,6 @@ fn run(task: &Task) -> Reply {
     let bytes = reader
         .join()
         .map_err(|_| "Не удалось получить текст.")?
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| "Не удалось прочитать результат. Повторите попытку.")?;
     serde_json::from_slice(&bytes).map_err(|_| "Нет ответа от обработчика документа.".to_owned())?
 }

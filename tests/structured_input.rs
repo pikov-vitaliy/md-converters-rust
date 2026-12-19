@@ -1,0 +1,319 @@
+//! Маленькие примеры, на которых можно отличить потерю данных от верной таблицы.
+use listok::convert::convert;
+
+fn error(ext: &str, body: &str) -> String {
+    convert(ext, body.as_bytes()).unwrap_err()
+}
+
+fn markdown(ext: &str, body: &str) -> String {
+    convert(ext, body.as_bytes()).unwrap().markdown
+}
+
+#[test]
+fn missing_quote_reports_opening_line_instead_of_joining_rows() {
+    for (ext, body, line) in [
+        ("csv", "Имя;Город\nИван;\"Пермь\nАнна;Казань\n", 2),
+        ("csv", "sep=|\r\nА|Б\r\n1|\"один\r\nдва", 3),
+        ("tsv", "а\tб\r1\t\"текст\r2\tдальше", 2),
+        ("csv", "A,B\n1,\"две кавычки \"\"", 2),
+        ("csv", "\"Заголовок\nс переносом", 1),
+        ("csv", "A,B\r\n\"одно\r\nполе\",2\r\n3,\"", 4),
+    ] {
+        let message = error(ext, body);
+        assert!(
+            message.contains("кавычк") && message.contains(&format!("строке {line}")),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn inner_quote_pairs_do_not_replace_the_closing_quote() {
+    let msg = error("csv", "Имя;Место\nИван;\"Дом \"\"Маяк\"\"");
+    assert!(
+        msg.contains("строке 2") && msg.contains("закрывающую кавычку"),
+        "{msg}"
+    );
+    assert_eq!(
+        markdown("csv", "Имя;Место\nИван;\"Дом \"\"Маяк\"\"\""),
+        "| Имя | Место |\n| --- | --- |\n| Иван | Дом \"Маяк\" |\n"
+    );
+}
+
+#[test]
+fn quote_from_the_next_row_cannot_silently_finish_a_broken_cell() {
+    let msg = error("csv", "Имя;Город\nИван;\"Пермь\nАнна;\"Казань\"\n");
+    assert!(
+        msg.contains("строке 2") && msg.contains("После закрывающей кавычки в строке 3"),
+        "{msg}"
+    );
+    let msg = error("csv", "A,B\r\n1,\"a\"b\r\n");
+    assert!(msg.contains("кавычки в строке 2"), "{msg}");
+}
+
+#[test]
+fn plausible_row_inside_a_valid_cell_gets_a_hint_without_changing_the_data() {
+    for (ext, input) in [
+        ("csv", "A;B\n1;\"x\n2;15\"\n"),
+        ("csv", "sep=;\r\nA;B\r\n1;\"x\r\n2;15\"\r\n"),
+        ("tsv", "A\tB\r1\t\"x\r2\t15\"\r"),
+    ] {
+        let doc = convert(ext, input.as_bytes()).unwrap();
+        let sep = if ext == "tsv" { '\t' } else { ';' };
+        assert_eq!(
+            doc.markdown,
+            format!("| A | B |\n| --- | --- |\n| 1 | x<br>2{sep}15 |\n")
+        );
+        assert_eq!(doc.notices.len(), 1);
+        assert!(doc.notices[0].contains("кавычк"));
+    }
+    // Номер должен указывать на строку результата под заголовком.
+    // CSV пропускает пустую физическую строку, но сохраняет поле с пробелом.
+    for (prefix, number) in [
+        (" \nA;B\n", 2),
+        ("\nA;B\n", 1),
+        ("A;B\n;\n", 2),
+        (";\nA;B\n", 2),
+        ("sep=;\nA;B\n", 1),
+    ] {
+        let body = format!("{prefix}1;\"x\n2;15\"");
+        let doc = convert("csv", body.as_bytes()).unwrap();
+        assert_eq!(doc.notices.len(), 1);
+        assert!(doc.notices[0].contains(&format!("№{number}.")));
+        assert_eq!(
+            doc.markdown.lines().nth(number + 1),
+            Some("| 1 | x<br>2;15 |")
+        );
+    }
+    let conventional = "A;B\n1;\"обычный\nперенос\"\n2;\"ещё; текст\"";
+    assert!(
+        convert("csv", conventional.as_bytes())
+            .unwrap()
+            .notices
+            .is_empty()
+    );
+}
+
+#[test]
+fn empty_delimited_tables_are_rejected_after_decoding() {
+    for (ext, body) in [
+        ("csv", " \t\n"),
+        ("tsv", "\t \r\n\t\u{a0}\t"),
+        ("csv", "\u{feff}sep=;\r\n  ;\" \"\r\n;"),
+        ("csv", "sep=,\r\n"),
+        ("csv", "sep=;"),
+        ("csv", "\"\",\"\"\n\"  \",\"\n\""),
+        ("csv", "\n\r\n"),
+        ("csv", ",,\n,,"),
+    ] {
+        let message = error(ext, body);
+        assert!(message.contains("непуст"), "{message:?} для {body:?}");
+    }
+}
+
+#[test]
+fn multiline_and_escaped_quotes_keep_their_contents() {
+    assert_eq!(
+        markdown(
+            "csv",
+            "Имя;Заметка\nИван;\"строка 1\nстрока 2\"\nАнна;Казань\n"
+        ),
+        "| Имя | Заметка |\n| --- | --- |\n| Иван | строка 1<br>строка 2 |\n| Анна | Казань |\n"
+    );
+    for (ext, directive, sep) in [
+        ("csv", "", ","),
+        ("csv", "", ";"),
+        ("csv", "sEp=|\r\n", "|"),
+        ("tsv", "", "\t"),
+    ] {
+        let body = format!(
+            "{directive}\"План\r\nна день\"{sep}Текст\r\n1{sep}\"да, \"\"ещё\"\";\r\nраз\"\r\n2{sep}\"\"\"\""
+        );
+        assert_eq!(
+            markdown(ext, &body),
+            "| План<br>на день | Текст |\n| --- | --- |\n| 1 | да, \"ещё\";<br>раз |\n| 2 | \" |\n",
+            "{body:?}"
+        );
+    }
+}
+
+#[test]
+fn short_rows_and_whitespace_after_a_closing_quote_remain_usable() {
+    assert_eq!(
+        markdown("csv", "A,B\n1\n"),
+        "| A | B |\n| --- | --- |\n| 1 |  |\n"
+    );
+    for (ext, body) in [
+        ("csv", "A,B\n\"текст\" \t,2\n"),
+        ("csv", "A;B\n\"текст\"  ;2\n"),
+        ("tsv", "A\tB\n\"текст\" \t2\n"),
+    ] {
+        let row = markdown(ext, body);
+        assert!(
+            row.starts_with("| A | B |\n| --- | --- |\n| текст"),
+            "{row}"
+        );
+        assert!(row.ends_with("| 2 |\n"), "{row}");
+    }
+    let msg = error("csv", "A,B\n1,\"a\" \tx\n");
+    assert!(msg.contains("кавычки в строке 2"), "{msg}");
+}
+
+#[test]
+fn individual_blank_cells_zero_and_literal_quotes_are_kept() {
+    assert_eq!(
+        markdown("csv", ",\n,0"),
+        "|  |  |\n| --- | --- |\n|  | 0 |\n"
+    );
+    assert_eq!(markdown("tsv", "0"), "| 0 |\n| --- |\n");
+    assert_eq!(
+        markdown("csv", "Экран;Размер\nНоутбук;15\""),
+        "| Экран | Размер |\n| --- | --- |\n| Ноутбук | 15\" |\n"
+    );
+    assert_eq!(markdown("csv", "\"sep=;\""), "| sep=; |\n| --- |\n");
+    assert_eq!(
+        markdown("csv", "A;B;C\n1;;3\n2;\" \";0\n"),
+        "| A | B | C |\n| --- | --- | --- |\n| 1 |  | 3 |\n| 2 |   | 0 |\n"
+    );
+    assert_eq!(
+        markdown("tsv", "A\tB\n1\t15\"\n2\t\"\"\"цитата\"\"\""),
+        "| A | B |\n| --- | --- |\n| 1 | 15\" |\n| 2 | \"цитата\" |\n"
+    );
+}
+
+#[test]
+fn csv_delimiters_in_quoted_header_and_initial_blank_lines_are_ignored() {
+    let input = "\u{feff}\r\n\"Город, адрес, \"\"корпус\"\"\";Номер\r\n\"г. Уфа; центр\";0";
+    assert_eq!(
+        markdown("csv", input),
+        "| Город, адрес, \"корпус\" | Номер |\n| --- | --- |\n| г. Уфа; центр | 0 |\n"
+    );
+    assert_eq!(
+        markdown("csv", "Цена, руб.;Количество\n15;2"),
+        "| Цена, руб. | Количество |\n| --- | --- |\n| 15 | 2 |\n"
+    );
+}
+
+#[test]
+fn blank_first_record_does_not_hide_the_separator_or_shift_line_numbers() {
+    for body in ["   \n;;\n", " \n,\n", "\"\"\r\n;\"\"\r\n"] {
+        assert!(error("csv", body).contains("непуст"));
+    }
+    let msg = error("csv", "  \r\nИмя;Город\r\nИван;\"Пермь\r\nПетр;Алтай\r\n");
+    assert!(msg.contains("кавычк") && msg.contains("строке 3"), "{msg}");
+    assert_eq!(
+        markdown("csv", "\"одна, ячейка\"\r\nкод;название\r\n1;\"раз; два\""),
+        "| одна, ячейка |  |\n| --- | --- |\n| код | название |\n| 1 | раз; два |\n"
+    );
+}
+
+#[test]
+fn infer_separator_from_a_populated_row_without_discarding_the_first_one() {
+    assert_eq!(
+        markdown("csv", ",\nA;B\n1;2"),
+        "| , |  |\n| --- | --- |\n| A | B |\n| 1 | 2 |\n"
+    );
+    assert_eq!(
+        markdown("csv", ";\r\nA,B\r\n1,2\r\n"),
+        "| ; |  |\n| --- | --- |\n| A | B |\n| 1 | 2 |\n"
+    );
+    assert_eq!(
+        markdown("csv", ",\n1"),
+        "|  |  |\n| --- | --- |\n| 1 |  |\n"
+    );
+    assert_eq!(
+        markdown("csv", "sep=,\n,\nA;B\n1;2"),
+        "|  |  |\n| --- | --- |\n| A;B |  |\n| 1;2 |  |\n"
+    );
+    let message = error("csv", "  , \r\nA;B\r\n1;\"незакрыто\r\n2;15");
+    assert!(message.contains("строке 3"), "{message}");
+}
+
+#[test]
+fn duplicate_points_to_the_second_name_and_not_its_value() {
+    let body = "{\r\n  \"Код\":1,\r\n  \"Код\":2\r\n}";
+    let msg = error("json", body);
+    assert!(msg.contains("строку 3, позицию 7."), "{msg}");
+}
+
+#[test]
+fn repeated_json_names_are_rejected_in_their_own_object() {
+    // Указываем закрывающую кавычку второго имени в исходном тексте.
+    for (body, position) in [
+        (r#"[{"Код":1,"Код":2}]"#, 15),
+        (r#"{"Код":1,"\u041a\u043e\u0434":2}"#, 29),
+        (r#"{"вложено":[{"ключ":1,"к\u043bюч":2}]}"#, 33),
+        (r#"{"x":{"🙂":false,"\ud83d\ude42":true}}"#, 30),
+        (r#"{"":null,"":null}"#, 11),
+        (r#"{"a":{"b":1,"b":1}}"#, 15),
+    ] {
+        let msg = error("json", body);
+        assert!(
+            msg.contains("JSON")
+                && msg.contains("повтор")
+                && msg.contains(&format!("строку 1, позицию {position}.")),
+            "{msg}"
+        );
+    }
+}
+
+#[test]
+fn same_name_in_separate_objects_is_fine_and_column_order_stays_the_same() {
+    assert_eq!(
+        markdown("json", r#"[{"Код":1,"код":0},{"Код":2,"Вид":{"Код":3}}]"#),
+        "| Код | код | Вид |\n| --- | --- | --- |\n| 1 | 0 |  |\n| 2 |  | {\"Код\":3} |\n"
+    );
+}
+
+#[test]
+fn json_scalars_and_ranges_keep_their_meaning() {
+    let input = r#"[null,true,false,-42,18446744073709551615,1.25,1e2,"строка\n\",🙂"]"#;
+    let md = markdown("json", input);
+    let code = md
+        .strip_prefix("```json\n")
+        .unwrap()
+        .strip_suffix("\n```\n")
+        .unwrap();
+    assert_eq!(
+        code,
+        serde_json::to_string_pretty(&serde_json::from_str::<serde_json::Value>(input).unwrap())
+            .unwrap()
+    );
+    assert!(error("json", "{} {}").contains("структур"));
+    assert!(error("json", &"[".repeat(150)).contains("структур"));
+}
+
+#[test]
+fn notebook_uses_the_same_checks_and_preserves_valid_cells() {
+    let msg = error("ipynb", r#"{"cells":[{"source":"а","source":"б"}]}"#);
+    assert!(
+        msg.contains("IPYNB") && msg.contains("повтор") && msg.contains("строку 1, позицию 32."),
+        "{msg}"
+    );
+    assert_eq!(
+        markdown("ipynb", r#"{"cells":[{"source":"а"},{"source":"б"}]}"#),
+        "а\n\nб\n"
+    );
+}
+
+#[test]
+fn error_location_counts_characters_on_the_correct_line() {
+    for (ext, body, ln, col) in [
+        ("json", "{\"Test\":,}", 1, 9),
+        ("json", "{\"Тест\":,}", 1, 9),
+        ("json", "\u{feff}{\"Тест\":,}", 1, 9),
+        ("json", "{\"🙂\":,}", 1, 6),
+        ("json", "{\n   \"Сумма\":,}", 2, 12),
+        ("ipynb", "{\r\n   \"Сумма\":,}", 2, 12),
+        ("json", "{\"т\":й}", 1, 6),
+        ("json", "{\"я\":", 1, 6),
+        ("json", "{\r\n", 2, 1),
+        ("xml", "<текст></а>", 1, 8),
+    ] {
+        let msg = error(ext, body);
+        assert!(
+            msg.contains(&format!("строку {ln}, позицию {col}.")),
+            "{body:?}: {msg}"
+        );
+    }
+}

@@ -42,10 +42,9 @@ fn worker_preserves_unicode_and_original_bytes() {
 #[test]
 fn worker_reports_missing_and_unsupported_documents() {
     let dir = directory("ошибки");
-    assert!(
-        run(&dir.join("нет.txt"))
-            .unwrap_err()
-            .contains("Не удалось открыть")
+    assert_eq!(
+        run(&dir.join("нет.txt")).unwrap_err(),
+        "Не удалось открыть файл. Файл не найден. Проверьте его имя и расположение."
     );
     assert!(
         run(&dir.join("нет.xyz"))

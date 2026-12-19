@@ -616,8 +616,17 @@ impl App {
 
     fn write(&mut self, web: &WebView, id: u32, path: &Path) -> Result<PathBuf, String> {
         let body = self.content(id).ok_or("Документ ещё не готов.")?;
-        let actual =
-            save_new(path, &body).map_err(|e| format!("Не удалось сохранить файл. {e}"))?;
+        let actual = save_new(path, &body).map_err(|error| {
+            use std::io::ErrorKind;
+            let hint = match error.kind() {
+                ErrorKind::NotFound => "Папка не найдена. Выберите другую папку.",
+                ErrorKind::PermissionDenied => "Выберите папку, в которую можно записывать файлы.",
+                ErrorKind::StorageFull => "Освободите место на диске или выберите другой диск.",
+                ErrorKind::AlreadyExists | ErrorKind::InvalidInput => "Выберите другое имя.",
+                _ => "Проверьте свободное место и доступ к папке.",
+            };
+            format!("Не удалось сохранить файл. {hint}")
+        })?;
         if let Some(entry) = self.files.get_mut(&id) {
             entry.saved = Some(actual.clone());
             entry.edited = false;

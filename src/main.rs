@@ -58,11 +58,11 @@ fn main() {
         }
         return;
     }
-    if let Err(e) = desktop() {
+    if desktop().is_err() {
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
             .set_title("Листок")
-            .set_description(format!("Не удалось открыть окно. Закройте другие окна Листка, проверьте свободное место и доступ к папке %LOCALAPPDATA%\\Listok. Затем повторите запуск.\n\n{e}"))
+            .set_description("Не удалось открыть окно. Закройте другие окна Листка, проверьте свободное место и доступ к папке %LOCALAPPDATA%\\Listok. Затем повторите запуск.")
             .show();
     }
 }
