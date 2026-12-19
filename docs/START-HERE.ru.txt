@@ -14,7 +14,7 @@ MD Converters Desktop для Windows x64
 Evergreen Runtime с сайта Microsoft.
 https://developer.microsoft.com/microsoft-edge/webview2/#download
 
-Сборка без цифровой подписи. Сверьте SHA-256 архива с опубликованным файлом
+У EXE нет цифровой подписи. Сверьте SHA-256 архива с опубликованным файлом
 SHA256SUMS.txt. Контрольная сумма внутри ZIP относится к исполняемому файлу.
 https://github.com/pikov-vitaliy/md-converters-rust/releases
 

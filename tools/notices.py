@@ -77,6 +77,14 @@ for pkg in packages:
             )
         else:
             raise RuntimeError(f"Check the license and attribution for {name}")
+    # The PDF extractor's generated lookup table draws from several data sets.
+    if name == "pdf-extract":
+        if pkg["version"] != "0.12.1":
+            raise RuntimeError("Review pdf-extract glyph sources and notices")
+        sources["PDF glyph data notices"] = extra_text(
+            "PDF-glyphs-NOTICE.txt",
+            "7c32bc01b198ce1324be651227e3e5fee5264ebd0302ca061abae4134dc38cd1",
+        )
     refs = []
     for filename, text in sources.items():
         ref = texts.setdefault(text.strip(), len(texts) + 1)

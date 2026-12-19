@@ -30,6 +30,8 @@ The catalog reads license and notice files from the locked Cargo archives. The f
 - The [webview2-rs license](https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE) covers the three Rust binding crates.
 - [adobe-cmap-parser 0.4.1](https://docs.rs/crate/adobe-cmap-parser/0.4.1/source/Cargo.toml.orig), [pdf-extract 0.12.1](https://docs.rs/crate/pdf-extract/0.12.1/source/Cargo.toml.orig) and [type1-encoding-parser 0.1.1](https://docs.rs/crate/type1-encoding-parser/0.1.1/source/Cargo.toml.orig) declare MIT and list Jeff Muizelaar as author. Their archives have no separate license file. The catalog pairs that attribution with the [MIT terms](https://opensource.org/license/mit).
 
+The `pdf-extract` entry also includes [glyph data notices](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/tools/licenses/PDF-glyphs-NOTICE.txt) for the name-to-Unicode mappings. Its [generator](https://docs.rs/crate/pdf-extract/0.12.1/source/src/glyphlist-export.py) identifies the extended glyph list, TeX mappings and Apache PDFBox additions. Adobe and Apache notices appear both in the application and in `licenses/THIRD-PARTY.txt`.
+
 ## Microsoft WebView2
 
 The Windows executable links the x64 loader from [Microsoft.Web.WebView2 1.0.3800.47](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3800.47), as provided by `webview2-com-sys`. The Rust bindings and the Microsoft loader have separate notices. Microsoft Edge WebView2 Runtime is installed separately and is subject to Microsoft's terms.
@@ -42,6 +44,6 @@ The inventory describes packages selected by Cargo for Windows x64, including bu
 
 В обоих дистрибутивах папка `licenses` содержит тексты лицензий, уведомления Microsoft и сведения о стандартной библиотеке Rust. В `licenses/sources` лежат исходные архивы трёх перечисленных выше библиотек MPL 2.0 без изменений. Архив `.crate` можно открыть как `.tar.gz`.
 
-В разделе License sources приведены источники лицензий, которых нет в архивах Cargo. Три библиотеки чтения PDF указывают в описании пакета лицензию MIT и автора Jeff Muizelaar. В перечне приведены эти сведения и условия MIT.
+В разделе [License sources](#license-sources) указано, откуда взяты отсутствующие в архивах Cargo тексты лицензий. Три библиотеки чтения PDF указывают в описании пакета лицензию MIT и автора Jeff Muizelaar. В перечне приведены эти сведения и условия MIT. У записи `pdf-extract` есть отдельный раздел об источниках таблиц символов, включая уведомления Adobe и Apache. Найти его можно в программе и в файле `licenses/THIRD-PARTY.txt`.
 
 Файл `sbom.cdx.json` описывает зависимости Cargo для Windows x64, включая средства сборки, и встроенный загрузчик WebView2. Контрольные суммы относятся к исходным архивам Cargo, статической библиотеке загрузчика и файлу программы соответственно. Внутренние компоненты компилятора, системные библиотеки и отдельно установленная среда WebView2 в эту опись не входят.

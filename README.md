@@ -3,7 +3,7 @@
 **English** · [Русский](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/README.ru.md)
 
 [![Windows build](https://github.com/pikov-vitaliy/md-converters-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/pikov-vitaliy/md-converters-rust/actions/workflows/ci.yml)
-[![npm tarball](https://img.shields.io/badge/npm-download%20.tgz-bb302b.svg)](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.0/md-converters-rust-1.0.0.tgz)
+[![Download .tgz from GitHub](https://img.shields.io/badge/GitHub-download%20.tgz-bb302b.svg)](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.0/md-converters-rust-1.0.0.tgz)
 [![MIT](https://img.shields.io/badge/license-MIT-3765b7.svg)](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/LICENSE)
 
 Convert documents to Markdown in a Windows desktop window. Drop a folder of papers, check the text alongside the preview, and save one file per document or combine the queue into a single `.md`. Processing happens on your computer.
@@ -19,7 +19,7 @@ Convert documents to Markdown in a Windows desktop window. Drop a folder of pape
 3. Use **Split** to edit the Markdown while watching the preview. Check PDF columns and tables before saving.
 4. Choose **Save .md**. By default the result goes next to your original. If `Report.md` already exists, you get `Report (2).md`.
 
-Press **F1** for built-in help. **EN** and **RU** change the interface. New conversions use the selected language for generated labels. Already-open text stays intact.
+Press **F1** for built-in help. English is the default. The app remembers your choice, including a preference saved in Listok. Use **EN** or **RU** to switch languages. New conversions use the selected language for generated labels. Already-open text stays intact.
 
 The ZIP runs without Rust, Node.js, Python or Microsoft Office. The window needs [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download). If Windows cannot find it, install the Evergreen Runtime from Microsoft. This release is unsigned. Check the source and [verify the checksum](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/guide.md#verify-a-download) before running it.
 
@@ -58,7 +58,7 @@ No AI account or API key is needed. The app does not send documents to an AI ser
 
 ## Optional npm installation
 
-Use a **64-bit Node.js 22 or later** on Windows x64. The npm package includes the same executable as the ZIP. It has no install scripts, runtime npm dependencies or first-run binary download.
+On Windows x64 with **64-bit Node.js 22 or later**, run the commands below to install the `.tgz` from this GitHub release. The npm package includes the same executable as the ZIP. It has no install scripts, runtime npm dependencies or first-run binary download.
 
 ```powershell
 npm.cmd install --global --ignore-scripts "https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.0/md-converters-rust-1.0.0.tgz"
