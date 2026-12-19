@@ -65,7 +65,7 @@ npm.cmd install --global --ignore-scripts "https://github.com/pikov-vitaliy/md-c
 md-converters-rust.cmd
 ```
 
-The command above installs the archive from GitHub Releases. Once version 1.0.0 is listed in the npm registry under `pikov-vitaliy`, you can also use `npm.cmd install --global md-converters-rust@1.0.0`.
+The command above installs the archive from GitHub Releases. Once `pikov-vitaliy` publishes version 1.0.0 to the npm registry, you can also use `npm.cmd install --global md-converters-rust@1.0.0`.
 
 To open specific files or a folder, pass their paths.
 

@@ -48,7 +48,10 @@ def convert(executable: Path, root: Path):
     source = root / "Тест №1.html"
     raw = "<html><body><h1>Пример</h1><p>Hello, world!</p></body></html>".encode()
     source.write_bytes(raw)
-    for lang in ("en", "ru"):
+    email = root / "Message.eml"
+    message = b"Subject: Meeting\r\nFrom: teacher@example.org\r\n\r\nMinutes"
+    email.write_bytes(message)
+    for lang, label in (("en", "From"), ("ru", "От")):
         env = dict(os.environ, MD_CONVERTERS_INTERNAL_DOCUMENT_PATH=str(source),
                    MD_CONVERTERS_LANGUAGE=lang, LOCALAPPDATA=str(root))
         result = subprocess.run([str(executable)], cwd=root, env=env, check=True,
@@ -56,7 +59,14 @@ def convert(executable: Path, root: Path):
         markdown = json.loads(result.stdout)["Ok"]["markdown"]
         check(markdown.strip() == "# Пример\n\nHello, world!", "Unexpected HTML conversion")
         check(source.read_bytes() == raw, "Input changed")
-    print("Release EXE converted a Unicode path in both languages. Original bytes intact.")
+        env["MD_CONVERTERS_INTERNAL_DOCUMENT_PATH"] = str(email)
+        localized = subprocess.run([str(executable)], cwd=root, env=env, check=True,
+                                   capture_output=True, timeout=30)
+        markdown = json.loads(localized.stdout)["Ok"]["markdown"]
+        expected = f"# Meeting\n\n**{label}:** teacher@example.org\n\nMinutes"
+        check(markdown.strip() == expected, f"Unexpected {lang} sender label or content")
+        check(email.read_bytes() == message, "Email changed")
+    print("EXE verified HTML, Unicode path and distinct English/Russian sender labels. Inputs intact.")
 
 
 def smoke(directory: Path):

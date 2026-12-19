@@ -21,7 +21,7 @@ python tools/package.py --verify
 python tools/smoke.py
 ```
 
-The verification step rebuilds both archives from the same executable and compares the bytes. This check covers repeat packaging in the current environment. Separate Rust builds can produce different binaries. `smoke.py` compares the executable in both archives with the inventory and checks a temporary offline npm installation, launcher version and removal. It runs the packaged EXE on a sample HTML file in both languages and verifies that the input stays intact. The Windows workflow validates the inventory against CycloneDX 1.6.
+The verification step rebuilds both archives from the same executable and compares the bytes. This check covers repeat packaging in the current environment. Separate Rust builds can produce different binaries. `smoke.py` compares the executable in both archives with the inventory and checks a temporary offline npm installation, launcher version and removal. It runs the packaged EXE on HTML and email samples, verifies the English and Russian sender labels and checks that both inputs stay intact. The Windows workflow validates the inventory against CycloneDX 1.6.
 
 ## 3. Try the application
 
@@ -71,7 +71,7 @@ python tools/package.py --verify
 python tools/smoke.py
 ```
 
-Первая команда собирает EXE, вторая упаковывает его. Третья команда повторно создаёт архивы из того же EXE и побайтно сравнивает их с предыдущими. Независимые сборки Rust могут давать разные исполняемые файлы. Последняя команда сверяет EXE из двух архивов и описи, проверяет установку без сети и версию команды запуска, преобразует страницу HTML на обоих языках, сверяет исходник и удаляет временную установку. Сценарий GitHub проверяет опись по схеме CycloneDX 1.6.
+Первая команда собирает EXE, вторая упаковывает его. Третья команда повторно создаёт архивы из того же EXE и побайтно сравнивает их с предыдущими. Независимые сборки Rust могут давать разные исполняемые файлы. Последняя команда сверяет EXE из двух архивов и описи, проверяет установку без сети и версию команды запуска, преобразует HTML и письмо, проверяет английскую и русскую подписи отправителя, сверяет исходники и удаляет временную установку. Сценарий GitHub проверяет опись по схеме CycloneDX 1.6.
 
 ### Проверка окна
 
