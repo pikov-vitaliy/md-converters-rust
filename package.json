@@ -1,6 +1,6 @@
 {
   "name": "md-converters-rust",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "Convert PDF, Word, Excel, PowerPoint, HTML and email to Markdown on Windows. Preview, edit and combine documents locally in a Rust desktop app.",
   "author": "Vitaly Pikov",
@@ -61,7 +61,7 @@
     "sbom.cdx.json"
   ],
   "scripts": {
-    "test": "node --test tests/launcher.test.cjs",
+    "test": "node --test tests/launcher.test.cjs tests/batch.test.cjs",
     "prepack": "node tools/pack-guard.cjs"
   }
 }

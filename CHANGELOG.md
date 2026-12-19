@@ -1,5 +1,17 @@
 # Changes
 
+## 1.0.2
+
+- The highlighted button shows how many Markdown files are ready to save. Check the destination below it or click the folder to change it before writing.
+- Select the error count to visit each affected file. If an individual document fails to save, the message stays above its preview.
+- The startup instructions cover local and global npm installs, desktop shortcuts and the Start menu.
+
+### По-русски
+
+- На выделенной кнопке видно, сколько файлов Markdown можно сохранить. Под ней указана папка. Нажмите на неё, чтобы выбрать другую до записи.
+- По счётчику ошибок можно перейти к каждому проблемному файлу. Если не удалось сохранить отдельный документ, объяснение останется над текстом.
+- В инструкциях появился запуск после локальной и глобальной установки через npm, а также создание ярлыков на рабочем столе и в меню «Пуск».
+
 ## 1.0.1
 
 - The npm archive now has a single [README](README.md). English comes first, with the [Russian guide](README.md#русский) below. The package description and keywords identify the supported document formats.

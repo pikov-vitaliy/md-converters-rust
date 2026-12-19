@@ -46,9 +46,17 @@ pub fn save_new(requested: &Path, content: &str) -> io::Result<PathBuf> {
     ))
 }
 
-pub fn add_metadata(name: &str, body: &str) -> Option<String> {
+fn metadata_header(name: &str) -> String {
     let source = serde_json::to_string(name).expect("strings are valid JSON");
-    let mut result = format!("---\nsource: {source}\nconverter: MD Converters Desktop\n---\n\n");
+    format!("---\nsource: {source}\nconverter: MD Converters Desktop\n---\n\n")
+}
+
+pub fn metadata_fits(name: &str, body_len: usize) -> bool {
+    body_len.saturating_add(metadata_header(name).len()) <= MAX_MARKDOWN
+}
+
+pub fn add_metadata(name: &str, body: &str) -> Option<String> {
+    let mut result = metadata_header(name);
     if body.len().saturating_add(result.len()) > MAX_MARKDOWN {
         return None;
     }

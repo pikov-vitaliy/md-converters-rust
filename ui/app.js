@@ -81,6 +81,8 @@ function setLanguage(code) {
 
 const files = new Map();
 let readySent = false;
+let outputFolder = null;
+let saving = false;
 let selected = null,
   mode = "view",
   loaded = null,
@@ -119,8 +121,11 @@ const stage = () => ({
   error: t("Error", "Ошибка"),
   ready: t("Ready", "Готово"),
 });
-const status = (f) =>
-  f.saved ? t("Saved", "Сохранено") : f.edited ? t("Edited", "Изменён") : stage()[f.status];
+function status(f) {
+  if (f.saveError) return t("Save failed", "Ошибка записи");
+  if (f.saved) return t("Saved", "Сохранено");
+  return f.edited ? t("Edited", "Изменён") : stage()[f.status];
+}
 function makeRow(f) {
   const row = document.createElement("div");
   row.className = "file";
@@ -147,6 +152,80 @@ function makeRow(f) {
   $("files").append(row);
   return row;
 }
+function batchState(all) {
+  return queueActions(all, { language, folder: outputFolder, metadata: $("meta").checked, saving });
+}
+
+function updateBatch(all) {
+  const view = batchState(all);
+  const errors = view.errors.length;
+  const count = t("Errors: ", "Ошибок: ") + errors;
+  $("summary").textContent = view.counter;
+  $("nextError").hidden = !errors;
+  $("errorCount").textContent = count;
+  const jump = view.errors.some((file) => file.id === selected) && errors > 1
+    ? t("Show next error", "Показать следующую ошибку")
+    : t("Show file with error", "Показать файл с ошибкой");
+  $("nextError").title = jump + " (F8)";
+  $("nextError").setAttribute("aria-label", count + ". " + jump);
+  $("saveAll").disabled = !view.canSave;
+  $("saveAll").classList.toggle("recommended", view.highlight);
+  $("work").classList.toggle("batchReady", view.highlight);
+  $("batchLabel").textContent = view.label;
+  $("batchInfo").hidden = !view.location && !view.hint;
+  $("batchHint").textContent = view.hint;
+  $("batchHint").hidden = !view.hint;
+  const location = $("batchFolder");
+  $("batchDestination").hidden = !view.location;
+  const destination = t("Change output folder", "Изменить папку сохранения") + "\n" + view.location;
+  $("batchDestination").title = destination;
+  $("batchDestination").setAttribute("aria-label", destination);
+  location.title = view.location;
+  if (outputFolder && view.location) {
+    const name = outputFolder.split(/[\\/]/).filter(Boolean).pop() || outputFolder;
+    location.textContent = t("Folder: ", "В папку «") + name + t("", "»");
+  } else {
+    location.textContent = view.location;
+  }
+  const info = [view.label, view.location, view.hint];
+  if (view.location) {
+    info.push(t(
+      "Creates one .md per document. Adds a number if the name is taken.",
+      "Для каждого документа будет создан свой .md. Если имя занято, к нему добавится номер.",
+    ));
+  }
+  $("saveAll").title = info.filter(Boolean).join("\n");
+}
+
+function showNextError() {
+  const { errors } = batchState(Array.from(files.values()));
+  const next = nextFailed(errors, selected);
+  if (!next) return;
+  if ($("queue").hidden) {
+    queueChoice = true;
+    updateQueue();
+  }
+  next.row.querySelector(".fileEntry").click();
+  next.row.scrollIntoView({ block: "nearest" });
+  $("notes").scrollTop = 0;
+  $("nextError").focus({ preventScroll: true });
+}
+
+// The action area grows as the queue finishes. Keep a visible selection in view,
+// but leave the scroll position alone if the user browsed to a different row.
+let listHeight = 0;
+new ResizeObserver(([entry]) => {
+  const list = entry.target.getBoundingClientRect();
+  const active = files.get(selected)?.row;
+  if (active && list.height && list.height < listHeight) {
+    const row = active.getBoundingClientRect();
+    if (row.top >= list.top - 1 && row.bottom <= list.top + listHeight + 1 && row.bottom > list.bottom) {
+      active.scrollIntoView({ block: "nearest" });
+    }
+  }
+  listHeight = list.height;
+}).observe($("files"));
+
 function sync() {
   const all = Array.from(files.values());
   const current = files.get(selected);
@@ -155,12 +234,10 @@ function sync() {
   $("work").hidden = !all.length;
   $("count").textContent = all.length;
   let ready = 0,
-    failed = 0,
-    saved = 0;
+    failed = 0;
   for (const f of all) {
     if (f.status === "ready") ready++;
     if (f.status === "error") failed++;
-    if (f.saved) saved++;
     f.row.classList.toggle("active", f.id === selected);
     f.row.querySelector(".fileEntry").setAttribute("aria-pressed", f.id === selected);
     f.row.querySelector(".format").textContent = f.ext.slice(0, 5) || t("File", "Файл");
@@ -168,18 +245,11 @@ function sync() {
     remove.title = t("Remove from queue", "Убрать из списка");
     remove.setAttribute("aria-label", t("Remove ", "Убрать ") + f.name);
     const sub = f.row.querySelector("small");
-    sub.className = f.status === "error" ? "error" : f.status === "ready" ? "ok" : "";
+    sub.className = f.status === "error" || f.saveError ? "error" : f.status === "ready" ? "ok" : "";
     sub.textContent = formatSize(f.size) + " · " + status(f);
   }
   $("bar").style.width = (all.length ? ((ready + failed) * 100) / all.length : 0) + "%";
-  $("summary").textContent =
-    t("Ready ", "Готово ") +
-    ready +
-    t(" of ", " из ") +
-    all.length +
-    (failed ? t(" · Failed: ", " · Ошибок:\u00A0") + failed : "") +
-    (saved ? t(" · Saved: ", " · Сохранено:\u00A0") + saved : "");
-  $("saveAll").disabled = ready <= saved || ready + failed !== all.length;
+  updateBatch(all);
   const canCombine = all.length >= 2 && ready === all.length;
   $("combine").disabled = !canCombine;
   $("combine").title = $("combineHint").textContent = failed
@@ -194,13 +264,22 @@ function sync() {
           );
   if (!current) return;
   const notices = (current.notices || []).map((item) => item[language]);
-  if (current.partial)
+  const overLimit = $("meta").checked && current.tooLargeWithMetadata;
+  $("tools").querySelectorAll("button").forEach((button) => (button.disabled = !!overLimit));
+  if (overLimit) {
+    notices.unshift(t(
+      "Metadata would put this file over 6 MiB. Turn off Metadata to save or copy the full text.",
+      "С метаданными файл превысит 6 МиБ. Отключите метаданные, чтобы сохранить или скопировать весь текст.",
+    ));
+  } else if (current.partial) {
     notices.unshift(
       t(
         "Only the beginning is shown. Editing is disabled. Save or copy to get the full text.",
         "Показано только начало. Сохранение и копирование доступны для всего текста. Правка отключена.",
       ),
     );
+  }
+  if (current.saveError) notices.unshift(current.saveError[language]);
   $("notes").textContent = notices.join(" ");
   $("notes").hidden = !notices.length;
   $("docName").textContent = current.name;
@@ -228,6 +307,7 @@ function sync() {
   $("details").textContent =
     current.message?.[language] || t("You can keep adding files.", "Можно добавлять другие файлы.");
   $("recovery").hidden = current.status !== "error";
+  $("failureTip").hidden = current.status !== "error" || all.length < 2;
   $("retry").hidden = !current.source;
   $("errorHelp").textContent = helpFor(current)
     ? t("How to fix it", "Как исправить")
@@ -417,7 +497,7 @@ function act(action) {
       break;
     case "save":
     case "saveAs":
-      if (id !== null && loaded === id) send("save", { id, ask: action === "saveAs" });
+      if (id !== null && loaded === id && !$("save").disabled) send("save", { id, ask: action === "saveAs" });
       break;
     case "copy":
     case "reveal":
@@ -428,7 +508,24 @@ function act(action) {
       closeDialogs();
       send("example");
       break;
-    case "saveAll":
+    case "batchDestination":
+      send("pickOutput");
+      break;
+    case "nextError":
+      showNextError();
+      break;
+    case "saveAll": {
+      const view = batchState(Array.from(files.values()));
+      if (!view.canSave) return;
+      if (view.needsFolder) {
+        send("pickOutput");
+        return;
+      }
+      saving = true;
+      updateBatch(Array.from(files.values()));
+      send("saveAll");
+      break;
+    }
     case "combine":
     case "clear":
     case "pickFiles":
@@ -469,7 +566,10 @@ $("editor").addEventListener("input", () => {
     renderTimer = setTimeout(() => send("render", { id }), 130);
   }
 });
-$("meta").addEventListener("change", () => send("metadata", { enabled: $("meta").checked }));
+$("meta").addEventListener("change", () => {
+  files.forEach((f) => (f.saveError = null));
+  send("metadata", { enabled: $("meta").checked });
+});
 document.addEventListener("keydown", (event) => {
   if ($("paste").open && event.ctrlKey && event.key === "Enter") {
     event.preventDefault();
@@ -477,6 +577,11 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (document.querySelector("dialog[open]")) return;
+  if (event.key === "F8" && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+    event.preventDefault();
+    showNextError();
+    return;
+  }
   if (event.key === "F1") {
     event.preventDefault();
     act("help");
@@ -511,6 +616,8 @@ window.mdConverters = (message) => {
       $("theme").replaceChildren(icon(message.dark ? "sun" : "moon"));
       $("theme").title = label;
       $("theme").setAttribute("aria-label", label);
+      if (outputFolder !== (message.folder || null)) files.forEach((f) => (f.saveError = null));
+      outputFolder = message.folder || null;
       $("meta").checked = message.metadata;
       files.forEach((f, key) => (f.saved = message.saved[key] || null));
       $("folder").textContent =
@@ -581,6 +688,7 @@ window.mdConverters = (message) => {
     case "state":
       if (current) {
         current.status = message.status;
+        current.tooLargeWithMetadata = !!message.tooLargeWithMetadata;
         current.message = message.message;
         if (message.size !== undefined) current.size = message.size;
       }
@@ -611,10 +719,20 @@ window.mdConverters = (message) => {
       if (current) {
         current.saved = message.path || null;
         current.edited = message.dirty;
+        if (message.tooLargeWithMetadata !== undefined) {
+          current.tooLargeWithMetadata = message.tooLargeWithMetadata;
+        }
       }
+      break;
+    case "batchFinished":
+      saving = false;
+      break;
+    case "saveFailed":
+      if (current) current.saveError = message.message;
       break;
     case "saved":
       if (current) {
+        current.saveError = null;
         current.saved = message.path;
         current.edited = false;
       }

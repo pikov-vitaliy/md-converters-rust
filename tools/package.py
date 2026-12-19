@@ -131,6 +131,9 @@ def check_npm_readme(files: dict[str, bytes]) -> None:
           "Missing Russian translation or English navigation")
     check(all(f"npm.cmd install --global {NAME}" in section for section in (english, russian)),
           "Both languages must document installation by name")
+    local = rf".\node_modules\.bin\{NAME}.cmd"
+    check(all(local in section and f"\n{NAME}.cmd\n" in section for section in (english, russian)),
+          "Both languages must show how to launch local and global installs")
 
 
 def manifest() -> dict:

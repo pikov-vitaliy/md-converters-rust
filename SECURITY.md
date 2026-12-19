@@ -10,7 +10,7 @@ Include the app version, Windows version, installation method, file type and the
 
 ## Working with documents
 
-- Use the latest release and keep Windows and [WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution) updated. The 1.0.1 Windows executable is unsigned. [Verify the download](docs/guide.md#verify-a-download).
+- Use the latest release and keep Windows and [WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution) updated. The 1.0.2 Windows executable is unsigned. [Verify the download](docs/guide.md#verify-a-download).
 - Conversion runs locally. The app does not upload documents or call an AI service. A conversion process has time and memory limits and runs with your user permissions. Use files from sources you trust.
 - The restricted preview does not load external images or open document links. Other viewers can interpret saved Markdown differently. Inspect links, HTML, instructions, file names and metadata before sharing or using output with an AI tool.
 - Settings and WebView2 data are stored under `%LOCALAPPDATA%\Listok`. Check the [user guide](docs/guide.md) before clearing shared preferences. Windows clipboard history and synced folders have their own settings.
@@ -20,7 +20,7 @@ Include the app version, Windows version, installation method, file type and the
 
 Об уязвимости в приложении или средстве запуска npm сообщите [через закрытую форму GitHub](https://github.com/pikov-vitaliy/md-converters-rust/security/advisories/new). Укажите версии программы и Windows, способ установки, формат файла и шаги для воспроизведения. Подготовьте вымышленный пример. Уберите имена, пути, заголовки писем, данные учётных записей и закрытые ссылки. Если форма недоступна, попросите автора включить её. Не публикуйте подробности в открытом обсуждении.
 
-Для версии 1.0.1 нет цифровой подписи. [Сверьте контрольную сумму](docs/guide.ru.md#проверка-архива). Обновляйте Windows и WebView2. Программа обрабатывает файлы на этом компьютере с правами текущего пользователя. Она не загружает документы на сервер и не обращается к сервисам ИИ. Ограничения времени и памяти не изолируют процесс от системы. Открывайте документы из проверенных источников.
+Для версии 1.0.2 нет цифровой подписи. [Сверьте контрольную сумму](docs/guide.ru.md#проверка-архива). Обновляйте Windows и WebView2. Программа обрабатывает файлы на этом компьютере с правами текущего пользователя. Она не загружает документы на сервер и не обращается к сервисам ИИ. Ограничения времени и памяти не изолируют процесс от системы. Открывайте документы из проверенных источников.
 
 Встроенный просмотр не загружает внешние изображения и не открывает ссылки из документа. Внешняя программа может иначе показать сохранённый Markdown. Проверьте ссылки, разметку, инструкции в тексте и имена файлов перед передачей другим людям или сервисам ИИ. Настройки и данные WebView2 находятся в `%LOCALAPPDATA%\Listok`. У истории буфера обмена Windows и синхронизируемых папок собственные настройки. Перед сбросом общих настроек прочитайте [руководство](docs/guide.ru.md#проверка-архива).
 

@@ -1,4 +1,4 @@
-use md_converters_rust::output::{add_metadata, save_new, suggested_name};
+use md_converters_rust::output::{add_metadata, metadata_fits, save_new, suggested_name};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Barrier};
@@ -77,8 +77,13 @@ fn metadata_cannot_create_extra_fields_from_filename() {
 #[test]
 fn single_file_limit_includes_metadata() {
     use md_converters_rust::convert::MAX_MARKDOWN;
-    let size = add_metadata("test.txt", "").unwrap().len();
-    let body = "a".repeat(MAX_MARKDOWN - size);
-    assert_eq!(add_metadata("test.txt", &body).unwrap().len(), MAX_MARKDOWN);
-    assert!(add_metadata("test.txt", &(body + "b")).is_none());
+    for name in ["test.txt", "Отчёт \"Бета\"\n.pdf"] {
+        let header = add_metadata(name, "").unwrap().len();
+        let body = "a".repeat(MAX_MARKDOWN - header);
+        assert!(metadata_fits(name, body.len()));
+        assert_eq!(add_metadata(name, &body).unwrap().len(), MAX_MARKDOWN);
+        assert!(!metadata_fits(name, body.len() + 1));
+        assert!(add_metadata(name, &(body + "b")).is_none());
+        assert!(!metadata_fits(name, usize::MAX));
+    }
 }

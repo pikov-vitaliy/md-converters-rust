@@ -56,12 +56,25 @@
         <div id="files" aria-label="Document queue" data-ru-aria-label="Список документов"></div>
         <div class="queueBottom">
           <div class="progress" aria-hidden="true"><span id="bar"></span></div>
-          <p id="summary" aria-live="polite"></p>
+          <div class="summaryRow">
+            <span id="summary" aria-live="polite"></span>
+            <button type="button" id="nextError" data-action="nextError" aria-keyshortcuts="F8" hidden>
+              <span id="errorCount"></span><i data-icon="right"></i>
+            </button>
+          </div>
+          <button class="outline" id="saveAll" data-action="saveAll" aria-describedby="batchInfo" disabled>
+            <i data-icon="stack"></i><span id="batchLabel">Save separately</span>
+          </button>
+          <div id="batchInfo" role="status" hidden>
+            <button type="button" id="batchDestination" data-action="batchDestination">
+              <i data-icon="folder"></i><span id="batchFolder" dir="auto"></span>
+            </button>
+            <span id="batchHint"></span>
+          </div>
           <button class="outline" id="combine" data-action="combine" aria-describedby="combineHint" disabled>
             <i data-icon="combine"></i><span data-ru="В один файл…">Combine into one…</span>
           </button>
           <span class="sr-only" id="combineHint"></span>
-          <button class="outline" id="saveAll" data-action="saveAll"><i data-icon="stack"></i><span data-ru="Сохранить отдельно">Save separately</span></button>
         </div>
       </aside>
       <div class="paper">
@@ -85,13 +98,14 @@
             </div>
             <button class="link" data-action="reveal" id="reveal" title="Open containing folder" data-ru-title="Открыть папку результата" aria-label="Open containing folder" data-ru-aria-label="Открыть папку результата" hidden><i data-icon="folder"></i><span data-ru="В папку">Folder</span></button>
           </div>
-          <div id="notes" hidden></div>
+          <div id="notes" role="status" hidden></div>
           <div id="panes">
             <textarea id="editor" aria-label="Markdown source" data-ru-aria-label="Текст Markdown" spellcheck="false" hidden></textarea>
             <article id="render" tabindex="0" aria-label="Document preview" data-ru-aria-label="Просмотр документа"></article>
           </div>
         </div>
         <div id="placeholder" role="status"><i data-icon="document"></i><b id="waiting"></b><p id="details"></p>
+          <p id="failureTip" hidden data-ru="Для объединения исправьте файл и нажмите «Повторить» или уберите его из списка.">To combine the documents, fix this file and choose Retry or remove it from the queue.</p>
           <div id="recovery" hidden><button class="outline" data-action="retry" id="retry"><i data-icon="undo"></i><span data-ru="Повторить">Retry</span></button>
           <button class="link" id="errorHelp" data-action="errorHelp">Formats and limits</button></div>
         </div>

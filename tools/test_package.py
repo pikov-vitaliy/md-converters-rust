@@ -114,6 +114,16 @@ class PackageTests(unittest.TestCase):
         self.assertEqual([n for n in release.manifest()["files"] if n.lower().startswith("readme")],
                          ["README.md"])
 
+    def test_launch_commands_for_both_install_modes_and_languages(self):
+        text = (release.ROOT / "README.md").read_text(encoding="utf-8")
+        sections = text.split("\n## Русский\n")
+        for index in (0, 1):
+            for command in (r".\node_modules\.bin\md-converters-rust.cmd", "\nmd-converters-rust.cmd\n"):
+                with self.subTest(section=index, command=command), self.assertRaisesRegex(ValueError, "launch"):
+                    changed = sections.copy()
+                    changed[index] = changed[index].replace(command, "")
+                    release.check_npm_readme({"README.md": "\n## Русский\n".join(changed).encode()})
+
     def test_missing_or_competing_package_readme_fails(self):
         body = (release.ROOT / "README.md").read_bytes()
         for files in ({}, {"README.ru.md": body}, {"README.md": body, "README.ru.md": body},

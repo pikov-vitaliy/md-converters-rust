@@ -2,6 +2,30 @@
 
 **English** · [Русский](guide.ru.md) · [Home](../README.md)
 
+## Start the app
+
+For a portable copy, [download the Windows x64 ZIP](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.2/md-converters-rust-1.0.2-windows-x64.zip), choose **Extract All** and double-click `md-converters-rust.exe` in the extracted folder. Keep the folder in a stable location if you want to use shortcuts.
+
+### If you used npm
+
+Use 64-bit Node.js 22 or later on Windows x64. Pick the instructions for the command you ran.
+
+- **`npm i md-converters-rust`** installs the app in the project. In File Explorer, open the project folder and double-click `node_modules\md-converters-rust\native\md-converters-rust.exe`. You can also use PowerShell in the project folder. The short name alone may give a “not recognized” error. Run this instead.
+
+```powershell
+.\node_modules\.bin\md-converters-rust.cmd
+```
+
+- **`npm.cmd install --global md-converters-rust`** installs a command for use from any folder. Run `md-converters-rust.cmd`. If PowerShell cannot find it, run `npm.cmd prefix -g` and open the `md-converters-rust.cmd` file in the folder that command prints.
+
+### Desktop and Start menu shortcuts
+
+1. Find `md-converters-rust.exe`. For a ZIP, open the extracted folder. For a local npm install, open `node_modules\md-converters-rust\native` in the project. For a global install, run `npm.cmd root -g` and open `md-converters-rust\native` inside the folder it prints.
+2. Right-click the EXE. Choose **Show more options**, **Send to**, **Desktop (create shortcut)**. Rename the shortcut **MD Converters Desktop**.
+3. To add it to Start, copy the new shortcut. Press **Win+R**, type `shell:Programs` and press Enter. Paste the shortcut in that folder. Open Start and search for **MD Converters Desktop**.
+
+The npm package creates no shortcuts. If you move the app, recreate shortcuts using its new location. Removing the npm package also removes its executable.
+
 ![Start screen with the original MD Converters logo, file picker and sample](screenshots/welcome-en.png)
 
 ## From a document to a note
@@ -15,8 +39,10 @@ The same steps work with your own documents. Drag them from File Explorer or use
 ## Choose a destination
 
 - **Save .md** saves the current item next to its source, or in the folder selected at the bottom. For a note or an example without a destination, pick a location.
-- **Save separately** saves ready items that have not yet been saved. A failed file remains in the queue. **Change** sets a common destination and makes the items available for export there. Choosing a common folder when saving a note has the same effect.
-- **Combine into one…** opens a Save dialog for a new file. It includes the current text of every item in order, even items already saved separately. A failed or pending entry blocks the export. Combining does not mark individual notes or edits as saved.
+- **One file per document.** After processing, check the destination. By default each result goes next to its source. **Change** sets a common folder. The highlighted button shows how many files are still to save. Click the destination below it to change folders. For a pasted note without a destination, choose a folder and review the new count before saving.
+- **Example.** If 34 of 38 PDFs convert successfully, **Save 34 .md files** creates 34 files. The four failed PDFs stay in the queue. Select **Errors: 4** or press **F8** to see why each one failed. Correct the source and choose **Retry**. If one more PDF converts, you can save that one without duplicating the first 34.
+- **If an individual document fails to save**, the converted text stays available. Check the message above the preview. Fix the problem and save again. A new destination makes previous results available to save there too.
+- **Combine into one…** opens a Save dialog for a new file. It includes the current text of every item in order, even items already saved separately. A failed or pending entry blocks the export. Combining does not mark individual notes or edits as saved. If the combined file fails to save, a notification appears briefly.
 
 If the name exists, the app appends a number, including when you select an existing name in the Windows dialog. Use **Folder** to see where the current document was saved. **Metadata** adds a single header with source names and the converter name. Check these names before sharing the file. The app does not add source directories to this header. Paths already present in the text may remain. The app remembers separate copies with and without metadata for the current text and destination.
 
@@ -54,16 +80,17 @@ If the name exists, the app appends a number, including when you select an exist
 | Ctrl+1, Ctrl+2, Ctrl+3 | Preview, Markdown, Split |
 | Ctrl+S | Save the current document |
 | Ctrl+Shift+S | Choose a new name or location |
+| F8 | Show the next error |
 | F1, Esc | Open Help, close a dialog |
 
 The panel button next to the file name shows or hides the queue. **EN** and **RU** change labels, notices and help. Existing Markdown is left intact. Windows controls use the system language.
 
 ## Verify a download
 
-Download the Windows ZIP and `SHA256SUMS.txt` from the same [release](https://github.com/pikov-vitaliy/md-converters-rust/releases). In PowerShell, from the download folder, run the following for version 1.0.1.
+Download the Windows ZIP and `SHA256SUMS.txt` from the same [release](https://github.com/pikov-vitaliy/md-converters-rust/releases). In PowerShell, from the download folder, run the following for version 1.0.2.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\md-converters-rust-1.0.1-windows-x64.zip
+Get-FileHash -Algorithm SHA256 .\md-converters-rust-1.0.2-windows-x64.zip
 Get-Content .\SHA256SUMS.txt
 ```
 

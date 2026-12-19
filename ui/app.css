@@ -369,8 +369,7 @@ main {
   display: block;
   margin-bottom: 3px;
 }
-small,
-.queueBottom p {
+small {
   display: block;
   color: var(--sub);
   font-size: 13px;
@@ -679,9 +678,6 @@ h2 {
 }
 .queueBottom button {
   width: 100%;
-}
-.queueBottom p {
-  margin: 7px 0 12px;
 }
 .progress {
   background: var(--mild);
@@ -1411,8 +1407,102 @@ dialog ol {
 .queueBottom button {
   padding-inline: 7px;
 }
-#saveAll {
-  margin-top: 7px;
+.queueBottom {
+  flex: none;
+  padding: 12px 15px 14px;
+}
+.summaryRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  margin: 8px 0;
+  color: var(--sub);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+#nextError {
+  width: auto;
+  min-height: 26px;
+  padding: 2px 6px 2px 9px;
+  gap: 3px;
+  font-size: 13px;
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 9%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--panel));
+  border-radius: 7px;
+}
+#nextError:hover {
+  background: color-mix(in srgb, var(--danger) 16%, var(--panel));
+  border-color: var(--danger);
+}
+#nextError i {
+  width: 15px;
+  height: 15px;
+}
+#saveAll.recommended {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on);
+}
+#saveAll.recommended:hover {
+  background: var(--hover);
+  border-color: var(--hover);
+}
+.batchReady:not(.compact) .tools .primary {
+  background: var(--selected);
+  color: var(--accent);
+  border-color: var(--line);
+}
+.batchReady:not(.compact) .tools .primary:hover {
+  border-color: var(--accent);
+}
+#batchInfo {
+  margin: 6px 1px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.35;
+}
+#batchDestination {
+  width: fit-content;
+  max-width: 100%;
+  min-height: 22px;
+  padding: 0;
+  gap: 5px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent);
+  font-size: inherit;
+  font-weight: 500;
+  text-align: left;
+}
+#batchDestination i {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+#batchDestination:hover #batchFolder {
+  text-decoration: underline;
+}
+#batchFolder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#batchHint {
+  overflow-wrap: anywhere;
+}
+#failureTip {
+  font-size: 14px;
+  max-width: 46ch;
+}
+#combine {
+  margin-top: 8px;
 }
 #combine:not(:disabled) {
   color: var(--accent);
@@ -1449,8 +1539,20 @@ dialog ol {
   .queueBottom button {
     min-height: 32px;
   }
-  .queueBottom p {
-    margin: 5px 0 7px;
+  .summaryRow {
+    font-size: 12px;
+    margin: 5px 0;
+  }
+  #nextError {
+    font-size: 12px;
+    min-height: 23px;
+  }
+  #batchInfo {
+    margin-top: 4px;
+    font-size: 12px;
+  }
+  #combine {
+    margin-top: 5px;
   }
   #notes {
     max-height: 64px;
@@ -1472,6 +1574,14 @@ dialog ol {
   }
   .queueBottom button {
     font-size: 13px;
+  }
+  #saveAll {
+    padding-inline: 3px;
+    gap: 5px;
+  }
+  #saveAll i {
+    width: 15px;
+    height: 15px;
   }
   .tools .primary {
     padding: 0 9px;

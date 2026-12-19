@@ -27,7 +27,10 @@
           <p>Each section includes its number, file name and current text in queue order. Folder paths are omitted from the headings. The whole file, including headings and metadata, must fit in 6 MiB. Combining leaves individual notes and edits marked as unsaved. Save them separately if you want individual copies.</p>
         </details>
         <details><summary>Save a separate file for each document</summary>
-          <p>Wait for processing to finish, then choose <b>Save separately</b>. This skips failed files and saved results. Choose a folder at the bottom of the window to put all copies in one place. Changing the folder lets you save them again.</p>
+          <p>After conversion, the highlighted button shows how many files you can save. For example, <b>Save 34 .md files</b> writes 34 separate files. The <b>Save .md</b> button above the preview saves only the open document.</p>
+          <p>Check the destination below the highlighted button. By default, each file goes next to its original. Click the destination to change it. For a pasted note, choose a folder first, then check the count and click Save.</p>
+          <p>The app skips documents that failed to convert and results you already saved. Changing the folder lets you save the results there too. Existing files keep their names and contents.</p>
+          <p>Select the error count or press <b>F8</b> to see each problem. Fix the source and choose <b>Retry</b> if conversion failed. If writing failed, check the message above the preview, correct the problem and save again.</p>
         </details>
         <details><summary>What if the file already exists?</summary>
           <p>You get a new copy such as <code>Report (2).md</code>. The existing file stays intact. Press Ctrl+Shift+S to choose another name.</p>
@@ -71,6 +74,7 @@
           <dt><kbd>Ctrl+3</kbd></dt><dd>Split view</dd>
           <dt><kbd>Ctrl+S</kbd></dt><dd>Save the current document</dd>
           <dt><kbd>Ctrl+Shift+S</kbd></dt><dd>Save a copy under another name</dd>
+          <dt><kbd>F8</kbd></dt><dd>Show the next error</dd>
           <dt><kbd>F1</kbd></dt><dd>Open Help</dd>
           <dt><kbd>Esc</kbd></dt><dd>Close a dialog</dd>
         </dl>
@@ -78,6 +82,10 @@
       <section id="guide-launch" hidden>
         <h3>Run on another computer</h3>
         <p>Download the Windows ZIP from Releases in the pikov-vitaliy/md-converters-rust GitHub repository. Extract it and double-click <b>md-converters-rust.exe</b>. Share the complete ZIP to include the license files.</p>
+        <h4>Start after an npm install</h4>
+        <p>After <code>npm i md-converters-rust</code>, open PowerShell in the project folder containing <code>node_modules</code> and run <code>.\node_modules\.bin\md-converters-rust.cmd</code>. After a global install, run <code>md-converters-rust.cmd</code>.</p>
+        <h4>Create a shortcut</h4>
+        <p>Right-click the EXE in the extracted folder. Choose <b>Show more options</b>, <b>Send to</b>, then <b>Desktop (create shortcut)</b>. To add it to Start, copy the shortcut, press <b>Win+R</b>, type <code>shell:Programs</code>, press Enter and paste it into the folder that opens.</p>
         <p>The app targets Windows 11 x64. The window uses <b>Microsoft Edge WebView2 Runtime</b>. The ZIP runs without Rust, Office, Python or Node.js. Conversion works offline.</p>
         <p>The executable is unsigned. If Windows shows a warning, check the source and SHA-256 checksum. If in doubt, leave the file closed.</p>
         <h4>The app will not open or the window stays blank</h4>

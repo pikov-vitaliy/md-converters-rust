@@ -1,9 +1,19 @@
-MD Converters Desktop for Windows x64
+MD Converters Desktop 1.0.2 for Windows x64
 
 1. Extract the complete ZIP to a folder you can write to.
 2. Double-click md-converters-rust.exe.
 3. Drop a document into the window or choose Try an example.
 4. Check the preview and select Save .md.
+
+Saving a folder
+Check the highlighted button for the number of .md files to save. Click the
+folder below it to change the destination. If 34 of 38 files are ready, the
+other four stay in the queue. Select the error count or press F8 for details.
+Save .md above the preview saves just the open document.
+
+For a shortcut, right-click the EXE, choose Show more options, Send to, then
+Desktop (create shortcut). To add it to Start, copy the shortcut, press Win+R,
+enter shell:Programs and paste it into the folder that opens.
 
 Switch between English and Russian with EN and RU. Press F1 for the full guide.
 To combine several documents, wait for the queue to finish and choose Combine
@@ -14,11 +24,12 @@ If the window cannot open because WebView2 Runtime is missing, install the
 Evergreen Runtime from Microsoft.
 https://developer.microsoft.com/microsoft-edge/webview2/#download
 
-The executable is unsigned. Verify the download against the published
-SHA256SUMS.txt on the release page. The checksum inside this ZIP covers the EXE.
+The executable is unsigned. Check the ZIP against SHA256SUMS.txt supplied
+alongside that ZIP. The checksum inside the ZIP covers the EXE.
 https://github.com/pikov-vitaliy/md-converters-rust/releases
 
-Keep the entire ZIP when sharing the app. It includes licenses and source notices.
+For distribution, use the complete ZIP from the public release. It includes
+licenses and source notices.
 The queue is not restored after closing. Save notes before you exit.
 Preferences and WebView2 data are stored in %LOCALAPPDATA%\Listok. Earlier
 Listok builds use the same folder. To remove the app, close it and delete

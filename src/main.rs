@@ -122,7 +122,12 @@ fn desktop(data: PathBuf, settings: Preferences) -> Result<(), Box<dyn std::erro
                     .header("Content-Type", "text/javascript; charset=utf-8")
                     .header("Cache-Control", "no-store")
                     .body(std::borrow::Cow::Borrowed(
-                        &include_bytes!("../ui/app.js")[..],
+                        concat!(
+                            include_str!("../ui/batch.js"),
+                            "\n",
+                            include_str!("../ui/app.js")
+                        )
+                        .as_bytes(),
                     ))
                     .unwrap();
             }

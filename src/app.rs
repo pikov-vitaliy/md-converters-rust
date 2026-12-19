@@ -410,6 +410,7 @@ impl App {
                         emit(
                             web,
                             json!({"event":"edited","id":id,"dirty":entry.edited,
+                            "tooLargeWithMetadata":!output::metadata_fits(&entry.name, doc.markdown.len()),
                             "path":entry.saved.path(self.metadata).map(|p|p.to_string_lossy())}),
                         );
                     }
@@ -484,7 +485,10 @@ impl App {
                 }
             },
             Request::Save { id, ask } => self.save_one(web, window, id, ask),
-            Request::SaveAll => self.save_all(web, window),
+            Request::SaveAll => {
+                self.save_all(web, window);
+                emit(web, json!({"event": "batchFinished"}));
+            }
             Request::Combine => self.combine(web, window),
             Request::Reveal { id } => {
                 if let Some(file) = self
@@ -771,8 +775,12 @@ impl App {
         entry.failed = result.is_err();
         match result {
             Ok(doc) => {
+                let fits = output::metadata_fits(&entry.name, doc.markdown.len());
                 entry.result = Some(doc);
-                emit(web, json!({"event":"state","id":id,"status":"ready"}));
+                emit(
+                    web,
+                    json!({"event":"state","id":id,"status":"ready","tooLargeWithMetadata":!fits}),
+                );
                 if self.selected == Some(id) {
                     self.preview(web, id);
                 }
@@ -827,33 +835,33 @@ impl App {
         }
     }
 
-    fn write_file(&self, path: &Path, body: &str) -> Result<PathBuf, String> {
+    fn write_file(path: &Path, body: &str) -> Result<PathBuf, Message> {
         save_new(path, body).map_err(|error| {
             use std::io::ErrorKind;
-            let hint = match error.kind() {
-                ErrorKind::NotFound => self.language.pick(
+            let (en, ru) = match error.kind() {
+                ErrorKind::NotFound => (
                     "Folder not found. Choose another folder.",
                     "Папка не найдена. Выберите другую папку.",
                 ),
-                ErrorKind::PermissionDenied => self.language.pick(
+                ErrorKind::PermissionDenied => (
                     "Choose a folder where you can write files.",
                     "Выберите папку, в которую можно записывать файлы.",
                 ),
-                ErrorKind::StorageFull => self.language.pick(
+                ErrorKind::StorageFull => (
                     "Free up some space or choose another drive.",
                     "Освободите место на диске или выберите другой диск.",
                 ),
-                ErrorKind::AlreadyExists | ErrorKind::InvalidInput => self
-                    .language
-                    .pick("Choose a different file name.", "Выберите другое имя."),
-                _ => self.language.pick(
+                ErrorKind::AlreadyExists | ErrorKind::InvalidInput => {
+                    ("Choose a different file name.", "Выберите другое имя.")
+                }
+                _ => (
                     "Check the available space and your access to this folder.",
                     "Проверьте свободное место и доступ к папке.",
                 ),
             };
-            self.language.pick(
-                format!("Could not save this file. {hint}"),
-                format!("Не удалось сохранить файл. {hint}"),
+            Message::new(
+                format!("Could not save this file. {en}"),
+                format!("Не удалось сохранить файл. {ru}"),
             )
         })
     }
@@ -896,15 +904,19 @@ impl App {
         let Some(path) = dialog.save_file() else {
             return;
         };
-        match self.write_file(&path, &body) {
+        match Self::write_file(&path, &body) {
             Ok(actual) => toast(web, self.saved_message(&actual)),
-            Err(error) => toast(web, error),
+            Err(error) => toast(web, error.for_language(self.language)),
         }
     }
 
     fn write(&mut self, web: &WebView, id: u32, path: &Path) -> Result<PathBuf, String> {
         let body = self.content(id)?;
-        let actual = self.write_file(path, &body)?;
+        let actual = Self::write_file(path, &body).map_err(|why| {
+            // Keep the reason on this row after the temporary notification disappears.
+            emit(web, json!({"event":"saveFailed","id":id,"message":why}));
+            why.for_language(self.language).to_owned()
+        })?;
         if let Some(entry) = self.files.get_mut(&id) {
             entry.saved.remember(self.metadata, actual.clone());
             entry.edited = false;
@@ -968,13 +980,18 @@ impl App {
     fn pending_exports(&self) -> Vec<u32> {
         self.files
             .iter()
-            .filter(|(_, e)| e.result.is_some() && e.saved.path(self.metadata).is_none())
+            .filter(|(_, e)| {
+                e.saved.path(self.metadata).is_none()
+                    && e.result.as_ref().is_some_and(|doc| {
+                        !self.metadata || output::metadata_fits(&e.name, doc.markdown.len())
+                    })
+            })
             .map(|(&id, _)| id)
             .collect()
     }
 
     fn save_all(&mut self, web: &WebView, window: &Window) {
-        let mut pending = self.pending_exports();
+        let pending = self.pending_exports();
         if pending.is_empty() {
             toast(
                 web,
@@ -990,9 +1007,10 @@ impl App {
             let Some(folder) = self.output_dialog(window) else {
                 return;
             };
-            // Choosing a new folder has the same effect as Change in the footer.
+            // Changing the destination can bring back previously saved files.
+            // Show the revised count before a second, explicit save.
             self.change_destination(web, Some(folder));
-            pending = self.pending_exports();
+            return;
         }
         let mut done = 0;
         let mut errors = Vec::new();
