@@ -4,11 +4,11 @@
 
 ## Start the app
 
-For a portable copy, [download the Windows x64 ZIP](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.2/md-converters-rust-1.0.2-windows-x64.zip), choose **Extract All** and double-click `md-converters-rust.exe` in the extracted folder. Keep the folder in a stable location if you want to use shortcuts.
+For a portable copy, [download the Windows 11 x64 ZIP](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.2/md-converters-rust-1.0.2-windows-x64.zip), choose **Extract All** and double-click `md-converters-rust.exe` in the extracted folder. Keep the folder in a stable location if you want to use shortcuts.
 
 ### If you used npm
 
-Use 64-bit Node.js 22 or later on Windows x64. Pick the instructions for the command you ran.
+Use 64-bit Node.js 22 or later on Windows 11 x64. Pick the instructions for the command you ran.
 
 - **`npm i md-converters-rust`** installs the app in the project. In File Explorer, open the project folder and double-click `node_modules\md-converters-rust\native\md-converters-rust.exe`. You can also use PowerShell in the project folder. The short name alone may give a “not recognized” error. Run this instead.
 

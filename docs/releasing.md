@@ -2,7 +2,7 @@
 
 **English** · [Русский](#выпуск) · [Build and test](development.md)
 
-The maintainer publishes two copies of the same Windows x64 application. GitHub Releases hosts the portable ZIP and the prepared npm archive. After the maintainer publishes the archive to the npm registry, users can also install the launcher by name. The command name is `md-converters-rust`. Keep `md-converters` and its release process separate.
+The maintainer publishes two copies of the same Windows 11 x64 application. GitHub Releases hosts the portable ZIP and the prepared npm archive. After the maintainer publishes the archive to the npm registry, users can also install the launcher by name. The command name is `md-converters-rust`. Keep `md-converters` and its release process separate.
 
 ## 1. Prepare the version
 
@@ -54,7 +54,7 @@ If npm reports that it is processing the upload, wait for the registry to update
 
 ## Выпуск
 
-На GitHub размещаются ZIP и архив для установки через npm с одним и тем же приложением для Windows x64. После публикации владельцем пакета `md-converters-rust` в реестре npm станет доступна установка по имени. Прежняя команда `md-converters` выпускается отдельно.
+На GitHub размещаются ZIP и архив для установки через npm с одним и тем же приложением для Windows 11 x64. После публикации владельцем пакета `md-converters-rust` в реестре npm станет доступна установка по имени. Прежняя команда `md-converters` выпускается отдельно.
 
 ### Подготовка версии
 

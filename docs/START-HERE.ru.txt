@@ -1,4 +1,4 @@
-MD Converters Desktop 1.0.2 для Windows x64
+MD Converters Desktop 1.0.2 для Windows 11 x64
 
 1. Распакуйте весь ZIP в папку, куда можно записывать файлы.
 2. Дважды щёлкните по md-converters-rust.exe. Нажмите RU вверху справа.

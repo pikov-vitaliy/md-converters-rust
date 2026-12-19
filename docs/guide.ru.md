@@ -4,11 +4,11 @@
 
 ## Как запустить программу
 
-[Скачайте ZIP для Windows x64](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.2/md-converters-rust-1.0.2-windows-x64.zip), выберите **Извлечь все** и дважды щёлкните по `md-converters-rust.exe` в распакованной папке. Если нужны ярлыки, сначала выберите для этой папки постоянное место.
+[Скачайте ZIP для Windows 11 x64](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.2/md-converters-rust-1.0.2-windows-x64.zip), выберите **Извлечь все** и дважды щёлкните по `md-converters-rust.exe` в распакованной папке. Если нужны ярлыки, сначала выберите для этой папки постоянное место.
 
 ### Если вы установили программу через npm
 
-Понадобится 64-разрядный Node.js 22 или новее в Windows x64. Способ запуска зависит от команды установки.
+Понадобится 64-разрядный Node.js 22 или новее в Windows 11 x64. Способ запуска зависит от команды установки.
 
 - **`npm i md-converters-rust`** устанавливает программу в проект. Откройте папку проекта в Проводнике и дважды щёлкните по `node_modules\md-converters-rust\native\md-converters-rust.exe`. Можно также открыть PowerShell в папке проекта. Если PowerShell не распознаёт короткое имя программы, укажите путь.
 

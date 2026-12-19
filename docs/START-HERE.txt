@@ -1,4 +1,4 @@
-MD Converters Desktop 1.0.2 for Windows x64
+MD Converters Desktop 1.0.2 for Windows 11 x64
 
 1. Extract the complete ZIP to a folder you can write to.
 2. Double-click md-converters-rust.exe.

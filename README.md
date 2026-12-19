@@ -26,13 +26,13 @@ Use the result in Obsidian, check it into Git or give an AI assistant a referenc
 
 ## Run the portable app
 
-You can copy the extracted folder to another Windows x64 PC. You don't need Rust, Node.js, Python or Microsoft Office for the portable app.
+You can copy the extracted folder to another Windows 11 x64 PC. You don't need Rust, Node.js, Python or Microsoft Office for the portable app.
 
 The window uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download). If Windows reports it missing, install the Evergreen Runtime. The executable is unsigned. [Verify your download](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/guide.md#verify-a-download) against the [release checksums](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.2/SHA256SUMS.txt).
 
 ## Install in two commands
 
-If you use npm, open PowerShell on Windows x64 with [64-bit Node.js 22 or later](https://nodejs.org/).
+If you use npm, open PowerShell on Windows 11 x64 with [64-bit Node.js 22 or later](https://nodejs.org/).
 
 ```powershell
 npm.cmd install --global md-converters-rust
@@ -151,13 +151,13 @@ Save any work before closing. The queue lasts for the current session. Preferenc
 
 ## Запуск из ZIP
 
-Распакованную папку можно перенести на другой компьютер с Windows x64. Устанавливать Rust, Node.js, Python или Microsoft Office для этой версии не нужно.
+Распакованную папку можно перенести на другой компьютер с Windows 11 x64. Устанавливать Rust, Node.js, Python или Microsoft Office для этой версии не нужно.
 
 Для окна нужна среда [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download). Если Windows сообщает, что её нет, установите Evergreen Runtime. У EXE нет цифровой подписи. [Сверьте контрольную сумму](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/guide.ru.md#проверка-архива) с [файлом из выпуска](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.2/SHA256SUMS.txt).
 
 ## Установка за две команды
 
-Для установки через npm откройте PowerShell в Windows x64 с [64-разрядным Node.js 22 или новее](https://nodejs.org/).
+Для установки через npm откройте PowerShell в Windows 11 x64 с [64-разрядным Node.js 22 или новее](https://nodejs.org/).
 
 ```powershell
 npm.cmd install --global md-converters-rust
