@@ -41,18 +41,49 @@ python tools/notices.py
 git diff --exit-code -- assets/components.json
 ```
 
-If a dependency changed intentionally, review its license, regenerated entries and [notices](../THIRD-PARTY-NOTICES.md) before committing them. The [Windows workflow](../.github/workflows/ci.yml) also creates the ZIP and npm package and checks offline installation. It does not publish releases.
+If a dependency changed intentionally, review its license, regenerated entries and [notices](../THIRD-PARTY-NOTICES.md) before committing them. The [Windows workflow](../.github/workflows/ci.yml) also creates the ZIP and npm package and checks offline installation and file conversion. It does not publish releases.
 
 Cargo keeps intermediates in `target` by default. They can take several gigabytes. To keep them outside the checkout, set `$env:CARGO_TARGET_DIR = Join-Path $env:LOCALAPPDATA 'md-converters-rust-build'` before running Cargo. Use a directory dedicated to this project. After copying the release, `cargo clean` removes the active build cache. Keep your own files out of that directory.
 
 ## Разработка
 
-Для работы с документами достаточно [скачать ZIP](https://github.com/pikov-vitaliy/md-converters-rust/releases). Если хотите изменить исходный код, подготовьте Windows 11 x64, Visual Studio Build Tools с компонентами C++ и Windows SDK, rustup для MSVC x64, Git и WebView2 Runtime. Для проверки команды запуска понадобится 64-разрядный Node.js 22 или новее с npm, для упаковки Python 3.11 или новее.
+Для работы с документами достаточно [скачать ZIP](https://github.com/pikov-vitaliy/md-converters-rust/releases). Чтобы изменить программу, подготовьте Windows 11 x64, [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio) с компонентами C++ и Windows SDK, [rustup](https://rustup.rs/) для MSVC x64, Git и [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download). Для проверки команды запуска понадобится 64-разрядный Node.js 22 или новее с npm, для упаковки Python 3.11 или новее. Устанавливать библиотеки npm отдельно не нужно.
 
-Выполните первый блок команд в PowerShell. Если репозиторий уже есть, перейдите в его папку и начните с `cargo fetch`. При первой сборке rustup установит нужную версию Rust, а Cargo загрузит библиотеки. В окне программы нажмите **RU**, **Открыть пример** и **Рядом**. Попробуйте [изменить программу](rust.ru.md).
+Откройте PowerShell. Если репозиторий уже есть, перейдите в его папку и начните с `cargo fetch`. Первая сборка может занять несколько минут. Rustup установит версию компилятора из [rust-toolchain.toml](../rust-toolchain.toml), а Cargo загрузит библиотеки.
 
-В `src/main.rs` создаётся окно. За интерфейс и справку отвечает `ui`, за очередь и сохранение правок `src/app.rs`. Преобразование файлов идёт в отдельном процессе. Чтение форматов находится в `src/convert`, вывод в `src/output.rs`, предварительный просмотр в `src/preview.rs`.
+```powershell
+git clone https://github.com/pikov-vitaliy/md-converters-rust.git
+Set-Location md-converters-rust
+cargo fetch --locked --target x86_64-pc-windows-msvc
+cargo run --locked --offline
+```
 
-Перед отправкой изменений выполните второй блок команд по порядку. Если изменились библиотеки, проверьте лицензии и обновлённый список компонентов. При сборке Cargo создаёт несколько гигабайт временных файлов. Для них можно выделить отдельную папку через `CARGO_TARGET_DIR`, как показано выше. Команда `cargo clean` очищает выбранный каталог сборки. Храните там только временные файлы Cargo.
+В окне нажмите **RU**, **Открыть пример** и **Рядом**. Закройте окно, чтобы вернуться в PowerShell. Попробуйте [изменить программу](rust.ru.md).
+
+### Что происходит при открытии файла
+
+1. В [main.rs](../src/main.rs) создаётся окно Windows. В [ui](../ui/) находятся HTML, CSS, JavaScript и справка. Запускать веб-сервер не нужно.
+2. За очередь, изменения текста, настройки и сохранение отвечает [app.rs](../src/app.rs). В [locale.rs](../src/locale.rs) собраны сообщения на двух языках.
+3. [worker.rs](../src/worker.rs) запускает преобразование в отдельном процессе. Чтение форматов находится в [src/convert](../src/convert/).
+4. [preview.rs](../src/preview.rs) отвечает за предварительный просмотр, [output.rs](../src/output.rs) за сохранение Markdown. Для [тестов](../tests/) используются вымышленные данные.
+
+### Проверка изменений
+
+Выполните команды по порядку из корня проекта. При ошибке остановитесь и разберитесь в причине. Для подготовки выпуска используйте то же окно PowerShell.
+
+```powershell
+cargo fmt --all --check
+cargo clippy --locked --offline --all-targets -- -D warnings
+cargo test --locked --offline --all-targets
+node --check ui/app.js
+npm.cmd test
+python tools/test_package.py -v
+python tools/notices.py
+git diff --exit-code -- assets/components.json
+```
+
+Если изменились библиотеки, проверьте лицензии, обновлённый список компонентов и [уведомления](../THIRD-PARTY-NOTICES.md). [Проверка GitHub](../.github/workflows/ci.yml) также собирает ZIP и пакет npm, проверяет преобразование документа и установку без интернета. Публикация в этот процесс не входит.
+
+По умолчанию Cargo создаёт несколько гигабайт временных файлов в `target`. Для них можно выделить отдельную папку. До запуска Cargo выполните `$env:CARGO_TARGET_DIR = Join-Path $env:LOCALAPPDATA 'md-converters-rust-build'`. После копирования готовой программы команда `cargo clean` очищает выбранный каталог сборки. Храните там только временные файлы Cargo.
 
 [Как подготовить выпуск](releasing.md#выпуск) · [Главная страница](../README.ru.md)

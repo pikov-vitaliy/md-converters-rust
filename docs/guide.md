@@ -28,7 +28,8 @@ If the name exists, the app appends a number, including when you select an exist
 | --- | --- |
 | Queue | 100 entries and 96 MiB of converted text |
 | One input | 48 MiB |
-| One export | 6 MiB including the final newline, if added, and any generated metadata. Combined exports also count headings and separators. |
+| One conversion | 6 MiB of Markdown, including the final newline if added. |
+| One export | 6 MiB in total, including any generated metadata. Combined exports also count headings and separators. |
 | Editor and preview | Up to 160,000 UTF-8 bytes. Larger results are read-only excerpts. Saving and copying use the full text. |
 | Tables | Up to 250,000 cells. Wide, sparse sheets may reach this limit. |
 | ZIP, TAR, 7Z | Up to 200 files and 120 MiB of uncompressed data. Nested archives are skipped. Check the skipped count. |

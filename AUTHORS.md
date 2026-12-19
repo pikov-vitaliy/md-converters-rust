@@ -8,7 +8,7 @@ The application code is distributed under the [MIT license](LICENSE). See [third
 
 ## Авторы
 
-**Виталий Пиков** создал программу и сопровождает проект. **OpenAI Codex** указан как соавтор.
+**Виталий Пиков** создал программу и сопровождает проект. Соавтор проекта **OpenAI Codex**.
 
 Значок и логотип Виталия Пикова взяты из [md-converters](https://github.com/pikov-vitaliy/md-converters). Настольное приложение написано на Rust отдельно.
 

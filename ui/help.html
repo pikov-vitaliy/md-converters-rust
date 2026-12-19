@@ -55,7 +55,7 @@
           <p>If the <code>cells</code> array is missing, export the notebook from Jupyter as IPYNB again. Save the corrected file and select <b>Retry</b>.</p>
         </details>
         <details id="limitsHelp" name="inputHelp"><summary>Size limits</summary>
-          <p>Split oversized documents into smaller files. The queue holds up to 100 files. Each input can be up to 48 MiB and each converted result up to 6 MiB, with up to 96 MiB of results in the queue. Metadata counts toward the 6 MiB export limit. Turn it off if the header would exceed the limit. A file has about one minute to finish.</p>
+          <p>Split oversized documents into smaller files. The queue holds up to 100 files and 96 MiB of converted text. Each input can be up to 48 MiB. Each conversion can produce up to 6 MiB of Markdown, including the final newline if added. When saving, metadata counts toward the 6 MiB export limit. Turn it off if the header would exceed the limit. A file has about one minute to finish.</p>
           <p>Tables support up to 250,000 cells. Archives allow 200 files and 120 MiB of uncompressed data.</p>
           <p>Editing is available for up to 160,000 UTF-8 bytes. A new note includes a final newline, added automatically if needed. For larger results, the preview shows only the beginning. Save or copy to get the full text.</p>
         </details>
