@@ -1,5 +1,17 @@
 # Changes
 
+## 1.0.1
+
+- The npm archive now has a single [README](README.md). English comes first, with the [Russian guide](README.md#русский) below. The package description and keywords identify the supported document formats.
+- The guide shows the Windows app, how to install by package name, how to open the ZIP and how to check a conversion against a sample. For npm 12, install the downloaded archive locally if installing by URL fails.
+- The release checks reject competing README files and verify the language order. Document conversion is unchanged.
+
+### Изменения в 1.0.1
+
+- В архиве npm остался один [README](README.md). Сначала идёт английское описание, затем [русское](README.md#русский). В описание пакета и ключевые слова добавлены названия форматов.
+- В инструкции есть снимки окна, установка по имени пакета, запуск из ZIP и учебный пример. Для npm 12 описана установка из скачанного архива на случай ошибки при установке по ссылке.
+- При сборке проверяются количество файлов README и порядок языков. Логика преобразования документов осталась прежней.
+
 ## 1.0.0
 
 First public Windows x64 release of MD Converters Desktop, developed from the Listok prototype.

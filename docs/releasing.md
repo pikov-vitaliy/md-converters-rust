@@ -10,6 +10,8 @@ The maintainer publishes two copies of the same Windows x64 application. GitHub 
 - Start from a clean checkout of the intended commit. Run [all checks](development.md#check-a-change). Review the resolved dependencies and advisories, including maintenance warnings. When changing the loader or compiler, check the original terms and notice files.
 - Keep the npm source manifest private. The packaged manifest is generated in a temporary directory after the EXE, notices and versions pass validation.
 
+Keep the English overview and the Russian translation in a single root `README.md` in the npm archive. `README.ru.md` is a navigation page for existing GitHub links only. Check the first paragraph, npm description, keywords, screenshots and links in the packed file.
+
 ## 2. Package from PowerShell
 
 Use the Windows toolchain in the repository. Close any copy of the app running from `dist`. Run one step at a time and stop on error.
@@ -44,11 +46,11 @@ For npm, use the account authorized to maintain this package. In a separate fold
 
 ```powershell
 npm.cmd whoami --registry=https://registry.npmjs.org/
-npm.cmd publish .\md-converters-rust-1.0.0.tgz --dry-run --ignore-scripts --access public --registry=https://registry.npmjs.org/
-npm.cmd publish .\md-converters-rust-1.0.0.tgz --ignore-scripts --access public --registry=https://registry.npmjs.org/
+npm.cmd publish .\md-converters-rust-1.0.1.tgz --dry-run --ignore-scripts --access public --registry=https://registry.npmjs.org/
+npm.cmd publish .\md-converters-rust-1.0.1.tgz --ignore-scripts --access public --registry=https://registry.npmjs.org/
 ```
 
-Read back the version and `dist.integrity` with `npm.cmd view md-converters-rust@1.0.0 version dist.integrity`. Verify that the registry archive matches the one from GitHub. Try a fresh installation and launch. Use a new version for corrections. See [npm publish](https://docs.npmjs.com/cli/v11/commands/npm-publish/) for publication rules.
+If npm reports that it is processing the upload, wait for the registry to update before taking any action. A temporary `0.0.0-stage` entry or the previous version can still be visible. Do not send the same archive again. Check `npm.cmd view md-converters-rust@1.0.1 version dist.integrity` and `npm.cmd view md-converters-rust readmeFilename`. Open the [package page](https://www.npmjs.com/package/md-converters-rust) and confirm that the English text appears first. Verify that the registry archive matches the one from GitHub. Try a fresh installation and launch. Use a new version for corrections. See [npm publish](https://docs.npmjs.com/cli/v11/commands/npm-publish/) for publication rules.
 
 ## Выпуск
 
@@ -59,6 +61,8 @@ Read back the version and `dist.integrity` with `npm.cmd view md-converters-rust
 - Обновите `Cargo.toml`, `Cargo.lock`, `package.json`, ссылки на загрузку в обеих версиях README, примеры с номером версии, журнал изменений и описание выпуска. Проверьте справку на двух языках, свойства программы и сведения об авторах.
 - Выполните [проверки](development.md#проверка-изменений) в чистой копии нужного коммита. Проверьте предупреждения об уязвимостях и прекращении поддержки библиотек. При замене загрузчика или компилятора сверьте исходные лицензии и уведомления.
 - Оставьте `private` в корневом `package.json`. Манифест для публикации создаётся во временной папке после проверки EXE, лицензий и версий.
+
+В корне архива npm должен быть один `README.md`. Сначала идёт английское описание, затем русское. `README.ru.md` служит для перехода по старым ссылкам на GitHub. Проверьте начало текста, описание, ключевые слова, снимки и ссылки в самом пакете.
 
 ### Сборка
 
@@ -89,8 +93,8 @@ python tools/smoke.py
 
 ```powershell
 npm.cmd whoami --registry=https://registry.npmjs.org/
-npm.cmd publish .\md-converters-rust-1.0.0.tgz --dry-run --ignore-scripts --access public --registry=https://registry.npmjs.org/
-npm.cmd publish .\md-converters-rust-1.0.0.tgz --ignore-scripts --access public --registry=https://registry.npmjs.org/
+npm.cmd publish .\md-converters-rust-1.0.1.tgz --dry-run --ignore-scripts --access public --registry=https://registry.npmjs.org/
+npm.cmd publish .\md-converters-rust-1.0.1.tgz --ignore-scripts --access public --registry=https://registry.npmjs.org/
 ```
 
-Выполните `npm.cmd view md-converters-rust@1.0.0 version dist.integrity`. Сравните версию и контрольную сумму архива из реестра с файлом из GitHub. Проверьте установку и запуск в чистой папке. Для исправлений выпускайте новую версию. [Правила публикации npm](https://docs.npmjs.com/cli/v11/commands/npm-publish/).
+Если npm принял архив в обработку, дождитесь обновления реестра. До этого момента может отображаться временная запись `0.0.0-stage` или предыдущая версия. Не отправляйте тот же архив повторно. Выполните `npm.cmd view md-converters-rust@1.0.1 version dist.integrity` и `npm.cmd view md-converters-rust readmeFilename`. Откройте [страницу пакета](https://www.npmjs.com/package/md-converters-rust) и убедитесь, что первым виден английский текст. Сравните версию и контрольную сумму архива из реестра с файлом из GitHub. Проверьте установку и запуск в чистой папке. Для исправлений выпускайте новую версию. [Правила публикации npm](https://docs.npmjs.com/cli/v11/commands/npm-publish/).

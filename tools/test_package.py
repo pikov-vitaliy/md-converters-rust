@@ -108,6 +108,32 @@ class PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "MPL"):
             check_mpl_sources(files, note.replace("1.0", "1.1"))
 
+    def test_single_english_first_readme(self):
+        text = (release.ROOT / "README.md").read_bytes()
+        release.check_npm_readme({"README.md": text, "LICENSE": b"license"})
+        self.assertEqual([n for n in release.manifest()["files"] if n.lower().startswith("readme")],
+                         ["README.md"])
+
+    def test_missing_or_competing_package_readme_fails(self):
+        body = (release.ROOT / "README.md").read_bytes()
+        for files in ({}, {"README.ru.md": body}, {"README.md": body, "README.ru.md": body},
+                      {"README.md": body, "ReadMe": body}, {"README.md": body, "readme.rst": body}):
+            with self.subTest(files=list(files)), self.assertRaisesRegex(ValueError, "root README"):
+                release.check_npm_readme(files)
+
+    def test_empty_reversed_and_incomplete_translations_fail(self):
+        body = (release.ROOT / "README.md").read_text(encoding="utf-8")
+        before, content = body.split("\n## English\n", 1)
+        en, ru = content.split("\n## Русский\n", 1)
+        for text in ("", before, before + "\n## English\n" + en,
+                     before + "\n## Русский\n" + ru + "\n## English\n" + en,
+                     before + "\n## English\n" + ru + "\n## Русский\n" + en,
+                     before + "\n## English\nСначала русский\n" + en + "\n## Русский\n" + ru,
+                     before + "\n## English\n" + en + "\n## Русский\n",
+                     body.replace("npm.cmd install --global md-converters-rust", "", 1)):
+            with self.subTest(length=len(text)), self.assertRaises(ValueError):
+                release.check_npm_readme({"README.md": text.encode("utf-8")})
+
     def test_only_staged_manifest_is_installable(self):
         source = json.loads((release.ROOT / "package.json").read_bytes())
         staged = release.manifest()
@@ -122,6 +148,7 @@ class PackageTests(unittest.TestCase):
         for field, value in (
             ("name", "md-converters"), ("version", "0.0.0"), ("private", False),
             ("os", ["linux"]), ("cpu", ["arm64"]), ("engines", {"node": ">=10"}),
+            ("description", ""), ("description", "Русский Markdown Windows"), ("keywords", []),
             ("license", "ISC"), ("author", ""), ("bin", {}), ("dependencies", {"extra": "*"}),
         ):
             with self.subTest(field=field), patch.object(

@@ -111,6 +111,28 @@ def verify_npm(data: bytes, expected: dict[str, bytes]) -> None:
                 check(stream.read() == expected[name], f"npm mismatch for {name}")
 
 
+def check_npm_readme(files: dict[str, bytes]) -> None:
+    # npm selected README.ru.md when both language files were at the package root.
+    candidates = [n for n in files if re.fullmatch(r"readme(?:\..*)?", n, re.IGNORECASE)]
+    check(candidates == ["README.md"], "Expected exactly one root README.md")
+    text = files["README.md"].decode("utf-8").replace("\r\n", "\n")
+    check(text.count("\n## English\n") == text.count("\n## Русский\n") == 1,
+          "Expected one heading per language")
+    preface, en, rest = text.partition("\n## English\n")
+    english, ru, russian = rest.partition("\n## Русский\n")
+    check(bool(en and ru and english.strip() and russian.strip()), "Expected English before Russian")
+    check(preface.startswith("# md-converters-rust ") and "[Русский](#русский)" in preface,
+          "Missing package title or Russian navigation")
+    first = preface.replace("[Русский](#русский)", "") + english
+    check(not re.search(r"[А-Яа-яЁё]", first) and "Markdown" in english and "Windows" in english,
+          "Expected an English introduction")
+    translation = russian.replace("[English](#english) · **Русский**", "")
+    check("[English](#english)" in russian and bool(re.search(r"[А-Яа-яЁё]", translation)),
+          "Missing Russian translation or English navigation")
+    check(all(f"npm.cmd install --global {NAME}" in section for section in (english, russian)),
+          "Both languages must document installation by name")
+
+
 def manifest() -> dict:
     pkg = json.loads((ROOT / "package.json").read_bytes())
     cargo = read_toml("Cargo.toml")["package"]
@@ -119,6 +141,11 @@ def manifest() -> dict:
     check(pkg["name"] == cargo["name"] == NAME, "Wrong package name")
     check(pkg["version"] == cargo["version"] and
           re.fullmatch(r"\d+\.\d+\.\d+", pkg["version"]), "Version mismatch")
+    description = pkg.get("description", "")
+    check("Markdown" in description and "Windows" in description and
+          not re.search(r"[А-Яа-яЁё]", description), "Missing English npm description")
+    check({"pdf-to-markdown", "docx-to-markdown", "markdown", "windows"} <= set(pkg.get("keywords", [])),
+          "Missing npm search keywords")
     check(pkg["license"] == cargo["license"] == "MIT", "License mismatch")
     check([pkg["author"], *pkg["contributors"]] == cargo["authors"], "Author mismatch")
     check(pkg["os"] == ["win32"] and pkg["cpu"] == ["x64"], "Check the supported platform")
@@ -150,9 +177,9 @@ def build() -> tuple[dict[str, bytes], dict[str, bytes]]:
         "package.json": json_bytes(pkg),
         LAUNCHER: (ROOT / LAUNCHER).read_bytes(),
         "README.md": (ROOT / "README.md").read_bytes(),
-        "README.ru.md": (ROOT / "README.ru.md").read_bytes(),
     }
 
+    check_npm_readme(npm_files)
     portable_zip = zip_bytes(portable)
     verify_zip(portable_zip, portable)
     tgz = npm_bytes(npm_files, version)

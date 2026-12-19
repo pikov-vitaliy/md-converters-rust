@@ -1,92 +1,211 @@
-# MD Converters Desktop
+# md-converters-rust · PDF, Word, Excel and PowerPoint to Markdown for Windows
 
-**English** · [Русский](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/README.ru.md)
+**English** · [Русский](#русский)
 
+[![npm version](https://img.shields.io/npm/v/md-converters-rust.svg)](https://www.npmjs.com/package/md-converters-rust)
 [![Windows build](https://github.com/pikov-vitaliy/md-converters-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/pikov-vitaliy/md-converters-rust/actions/workflows/ci.yml)
-[![Download .tgz from GitHub](https://img.shields.io/badge/GitHub-download%20.tgz-bb302b.svg)](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.0/md-converters-rust-1.0.0.tgz)
-[![MIT](https://img.shields.io/badge/license-MIT-3765b7.svg)](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/LICENSE)
+[![License MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/LICENSE)
 
-Convert documents to Markdown in a Windows desktop window. Drop a folder of papers, check the text alongside the preview, and save one file per document or combine the queue into a single `.md`. Processing happens on your computer.
+## English
 
-**[Download the Windows x64 ZIP](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.0/md-converters-rust-1.0.0-windows-x64.zip)** · [All releases and checksums](https://github.com/pikov-vitaliy/md-converters-rust/releases) · [User guide](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/guide.md)
+**MD Converters Desktop** converts documents to Markdown on your Windows PC. Drop in a PDF, a Word document or a folder of course materials. Edit the Markdown beside a live preview, then save one `.md` file per document or combine everything into a single file.
 
-![Three files in the queue, the Markdown editor and a live preview of a lesson plan](https://raw.githubusercontent.com/pikov-vitaliy/md-converters-rust/main/docs/screenshots/workspace-en.png)
+Use the result in Obsidian, check it into Git or give an AI assistant the sources for a question. Conversion runs locally. You can try it offline with the built-in lesson plan.
 
-## Open your first document
+**[Download the Windows x64 ZIP](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.1/md-converters-rust-1.0.1-windows-x64.zip)** · [Install with npm](#install-in-two-commands) · [User guide](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/guide.md) · [Release files and checksums](https://github.com/pikov-vitaliy/md-converters-rust/releases/tag/v1.0.1)
 
-1. On **Windows 11 x64**, extract the ZIP and double-click **`md-converters-rust.exe`**. You can pin the executable or create a shortcut.
-2. Select **Try an example** or drop files into the window. A folder adds supported files from its top level.
-3. Use **Split** to edit the Markdown while watching the preview. Check PDF columns and tables before saving.
-4. Choose **Save .md**. By default the result goes next to your original. If `Report.md` already exists, you get `Report (2).md`.
+![MD Converters Desktop with three documents in the queue, a Markdown editor and a preview of the lesson plan](https://raw.githubusercontent.com/pikov-vitaliy/md-converters-rust/main/docs/screenshots/workspace-en.png)
 
-Press **F1** for built-in help. English is the default. The app remembers your choice, including a preference saved in Listok. Use **EN** or **RU** to switch languages. New conversions use the selected language for generated labels. Already-open text stays intact.
+## Run the portable app
 
-The ZIP runs without Rust, Node.js, Python or Microsoft Office. The window needs [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download). If Windows cannot find it, install the Evergreen Runtime from Microsoft. This release is unsigned. Check the source and [verify the checksum](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/guide.md#verify-a-download) before running it.
+On **Windows 11 x64**, extract the ZIP and double-click **`md-converters-rust.exe`**. You can copy the extracted folder to another Windows x64 PC. You don't need Rust, Node.js, Python or Microsoft Office for the portable app.
 
-## Prepare a set of sources for an AI assistant
+The window uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download). If Windows reports it missing, install the Evergreen Runtime. The executable is unsigned. [Verify your download](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/guide.md#verify-a-download) against the [release checksums](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.1/SHA256SUMS.txt).
 
-Add the reports, notes or slides you want to use together. Review each conversion, then choose **Combine into one…**. The app numbers the sections in queue order, uses file names as headings and includes your edits. Two files with the same name still get distinct numbers.
+## Install in two commands
 
-```markdown
-## 1. Agenda.txt
-
-Discuss the indexing experiment.
-
----
-
-## 2. Results.txt
-
-The second run processed 18 documents.
-```
-
-The combined export requires at least two ready documents. Retry or remove any failed file first. Use **Save separately** to keep individual copies. Combining leaves individual edits marked as unsaved.
-
-No AI account or API key is needed. The app does not send documents to an AI service. Review sensitive content, file names and links before sharing your output.
-
-## Supported inputs
-
-| Group | Extensions |
-| --- | --- |
-| Documents and slides | PDF, DOCX, ODT, PPTX |
-| Spreadsheets and tables | XLSX, XLSM, XLS, XLSB, ODS, CSV, TSV |
-| Web files and books | HTML, HTM, XHTML, EPUB |
-| Text, data and notebooks | TXT, MD, MARKDOWN, JSON, IPYNB, XML, RSS, ATOM |
-| Email | EML, MSG |
-| Archives | ZIP, TAR, 7Z |
-
-**Paste text** accepts a note or existing Markdown. PDFs need a text layer. Use OCR first for scans. Images, email attachments and macros are skipped. Formulas are not recalculated. Nested archives are skipped. The [format notes and limits](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/guide.md#limits) explain what to check.
-
-## Optional npm installation
-
-On Windows x64 with **64-bit Node.js 22 or later**, run the commands below to install the `.tgz` from this GitHub release. The npm package includes the same executable as the ZIP. It has no install scripts, runtime npm dependencies or first-run binary download.
+If you use npm, open PowerShell on Windows x64 with [64-bit Node.js 22 or later](https://nodejs.org/).
 
 ```powershell
-npm.cmd install --global --ignore-scripts "https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.0/md-converters-rust-1.0.0.tgz"
+npm.cmd install --global md-converters-rust
 md-converters-rust.cmd
 ```
 
-The command above installs the archive from GitHub Releases. Once `pikov-vitaliy` publishes version 1.0.0 to the npm registry, you can also use `npm.cmd install --global md-converters-rust@1.0.0`.
+The second command opens the desktop app. The [npm package](https://www.npmjs.com/package/md-converters-rust) includes the executable. It has no install scripts, runtime npm dependencies or first-run download of the app.
 
-To open specific files or a folder, pass their paths.
+To open a file or folder directly, pass its path. Quote paths that contain spaces.
 
 ```powershell
 md-converters-rust.cmd ".\Course notes" ".\Report.pdf"
 ```
 
-The command opens the desktop window. For terminal conversion, see [md-converters](https://github.com/pikov-vitaliy/md-converters). The two packages have different command names and can coexist.
+For terminal conversion or a browser window, see [md-converters](https://github.com/pikov-vitaliy/md-converters). You can install both packages on the same PC. They use different command names.
 
-To update, close the app and install the archive from a newer release. To remove the launcher and executable, run `npm.cmd uninstall --global md-converters-rust`. For a portable copy, close the app and remove the extracted files. Keep any documents you saved there.
+## Try a conversion
 
-## Local data
+1. Choose **Try an example**. Press **Ctrl+3** for **Split**. The Markdown is on the left and the rendered document is on the right.
+2. Change the first line to `# My first document`. Watch the heading change in the preview.
+3. Press **Ctrl+Shift+S** and save a copy. For a file you dropped in, **Save .md** writes next to the original by default. If `Report.md` exists, the app creates `Report (2).md`.
 
-- The queue and unsaved edits last for the current session. Save your changes before closing the window.
-- Language, theme and metadata choices live in `%LOCALAPPDATA%\Listok\settings.json`. WebView2 uses the `View` subfolder. Earlier Listok builds share this location.
-- The preview does not load external images or open document links. Saved Markdown may still contain links or markup. Clipboard history and synced folders follow your Windows settings.
+The [sample HTML](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/examples/practice.html) produces this [Markdown](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/practice.md). Here is the table before any edits.
 
-## Project
+```markdown
+## Lesson plan
+
+| Activity     | Task               | Time   |
+| ------------ | ------------------ | ------ |
+| Introduction | Open a document    | 5 min  |
+| Practice     | Edit the heading   | 15 min |
+| Review       | Compare both views | 10 min |
+```
+
+Press **F1** for help. English is the default. **RU** switches to Russian and **EN** switches back. The app remembers your choice, including preferences saved in Listok. Changing the language leaves open documents and edits intact.
+
+![Markdown and the rendered lesson plan side by side in the dark theme](https://raw.githubusercontent.com/pikov-vitaliy/md-converters-rust/main/docs/screenshots/dark-en.png)
+
+## Supported inputs
+
+The app recognizes 28 file extensions. **Paste text** also accepts a note or existing Markdown.
+
+| File type | Extensions |
+| --- | --- |
+| Documents and presentations | PDF, DOCX, ODT, PPTX |
+| Spreadsheets and tables | XLSX, XLSM, XLS, XLSB, ODS, CSV, TSV |
+| Saved web pages and books | HTML, HTM, XHTML, EPUB |
+| Text, data and notebooks | TXT, MD, MARKDOWN, JSON, IPYNB, XML, RSS, ATOM |
+| Email | EML, MSG |
+| Archives | ZIP, TAR, 7Z |
+
+**PDF to Markdown** requires selectable text. Run OCR on scans first. Check columns and tables in the preview. The app reads saved spreadsheet values without recalculating formulas. It skips nested archives, images and email attachments. It does not run macros or fetch web pages by URL.
+
+## Combine documents for an AI assistant
+
+Drop a folder containing a report, slides and notes into the window. The app reads supported files at the top level. Review each conversion, then choose **Combine into one…**. Each section starts with a number and the source file name. The export follows queue order and includes your edits.
+
+At least two documents must be ready. If a file fails, correct it and choose **Retry**, or remove it from the queue. Choose **Save separately** to keep individual copies. Combining leaves unsaved edits marked on the individual documents.
+
+The queue holds up to 100 items and 96 MiB of converted text. Each input can be up to 48 MiB. A single export, including headings and metadata, can be up to 6 MiB. See [format notes and limits](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/guide.md#limits).
+
+## Local data and privacy
+
+No AI account or API key is required. The app does not upload documents to an AI service. Preview blocks external images and document links. Review saved text, links and file names before sharing. Windows clipboard history and synced folders follow your system settings.
+
+Save any work before closing. The queue lasts for the current session. Preferences live in `%LOCALAPPDATA%\Listok\settings.json`. WebView2 uses the `View` subfolder. Earlier Listok builds share this location.
+
+## Troubleshooting and removal
+
+- **An excerpt appears in the editor.** Results over 160,000 UTF-8 bytes open as read-only excerpts. Saving and copying use the full text.
+- **npm 12 reports `EALLOWREMOTE` for a URL.** Install by name above, or download the [1.0.1 package](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.1/md-converters-rust-1.0.1.tgz) without unpacking it. Compare its SHA-256 with [SHA256SUMS.txt](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.1/SHA256SUMS.txt). In the download folder, run `npm.cmd install --global --ignore-scripts ".\md-converters-rust-1.0.1.tgz"`.
+- **Update or remove.** Close the window. Run the install command again to get the current npm release, or run `npm.cmd uninstall --global md-converters-rust`. For a portable copy, keep your saved documents and remove the extracted app files.
+
+## Author and project
+
+**Vitaly Pikov** is the author and maintainer. **OpenAI Codex** is the co-author. The Windows application is written in Rust and uses Vitaly Pikov’s original MD Converters icon and logo.
 
 [Build and test](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/development.md) · [Release process](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/releasing.md) · [Contributing](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/CONTRIBUTING.md) · [Report a security issue](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/SECURITY.md) · [Changes](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/CHANGELOG.md)
 
-**Vitaly Pikov** is the author and maintainer. **OpenAI Codex** is the co-author. The application uses Vitaly Pikov’s original MD Converters icon and logo. The desktop implementation is written in Rust.
+[MIT license](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/LICENSE) · [Third-party notices](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/THIRD-PARTY-NOTICES.md) · [CycloneDX software bill of materials](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.1/sbom.cdx.json)
 
-Application code is available under the [MIT license](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/LICENSE). [Third-party notices](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/THIRD-PARTY-NOTICES.md) cover dependencies and the WebView2 loader.
+---
+
+## Русский
+
+[English](#english) · **Русский**
+
+**MD Converters Desktop** превращает документы в Markdown на вашем компьютере. Перетащите в окно PDF, документ Word или папку с материалами занятия. Правьте разметку и сразу смотрите результат в соседней панели. Каждый документ можно сохранить отдельно или собрать весь список в один файл `.md`.
+
+Готовый текст можно открыть в Obsidian, добавить в Git или передать ИИ вместе с вопросом по материалам. Встроенный план занятия поможет попробовать программу без подключения к сети.
+
+**[Скачать ZIP для Windows x64](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.1/md-converters-rust-1.0.1-windows-x64.zip)** · [Установка через npm](#установка-за-две-команды) · [Руководство](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/guide.ru.md) · [Файлы выпуска и контрольные суммы](https://github.com/pikov-vitaliy/md-converters-rust/releases/tag/v1.0.1)
+
+![В окне MD Converters Desktop три документа в очереди, редактор Markdown и предварительный просмотр плана занятия](https://raw.githubusercontent.com/pikov-vitaliy/md-converters-rust/main/docs/screenshots/workspace-ru.png)
+
+## Запуск из ZIP
+
+В **Windows 11 x64** распакуйте ZIP и дважды щёлкните по **`md-converters-rust.exe`**. Распакованную папку можно перенести на другой компьютер с Windows x64. Устанавливать Rust, Node.js, Python или Microsoft Office для этой версии не нужно.
+
+Для окна нужна среда [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download). Если Windows сообщает, что её нет, установите Evergreen Runtime. У EXE нет цифровой подписи. [Сверьте контрольную сумму](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/guide.ru.md#проверка-архива) с [файлом из выпуска](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.1/SHA256SUMS.txt).
+
+## Установка за две команды
+
+Для установки через npm откройте PowerShell в Windows x64 с [64-разрядным Node.js 22 или новее](https://nodejs.org/).
+
+```powershell
+npm.cmd install --global md-converters-rust
+md-converters-rust.cmd
+```
+
+Вторая команда открывает окно программы. В [пакет npm](https://www.npmjs.com/package/md-converters-rust) уже входит EXE. Скриптов установки и зависимостей npm нет. При первом запуске скачивать программу заново не потребуется.
+
+Можно сразу указать путь к папке или файлу. Заключите пути с пробелами в кавычки.
+
+```powershell
+md-converters-rust.cmd ".\Материалы курса" ".\Отчёт.pdf"
+```
+
+Для конвертации из командной строки или в окне браузера есть [md-converters](https://github.com/pikov-vitaliy/md-converters). Оба пакета можно установить на одном компьютере. У них разные команды запуска.
+
+## Первый документ
+
+1. Нажмите **RU**, затем **Открыть пример**. Нажмите **Ctrl+3**, чтобы включить режим **Рядом**. Слева появится Markdown, справа предварительный просмотр.
+2. Замените первую строку на `# Мой первый документ`. Посмотрите, как изменился заголовок справа.
+3. Нажмите **Ctrl+Shift+S** и сохраните копию. Для файла, который вы перетащили в окно, кнопка **Сохранить .md** по умолчанию создаёт файл рядом с исходником. Если `Отчёт.md` уже есть, программа создаст `Отчёт (2).md`.
+
+Вот как выглядит таблица из [учебного примера HTML](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/examples/practice.ru.html) после преобразования в [Markdown](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/practice.ru.md).
+
+```markdown
+## План занятия
+
+| Этап       | Действие                 | Время  |
+| ---------- | ------------------------ | ------ |
+| Знакомство | Открыть файл             | 5 мин  |
+| Практика   | Изменить заголовок       | 15 мин |
+| Разбор     | Сравнить два вида текста | 10 мин |
+```
+
+**F1** открывает справку. По умолчанию выбран английский язык. Кнопки **RU** и **EN** переключают язык. Программа запоминает выбор, в том числе сделанный в «Листке». Уже открытые документы и ваши правки сохраняют исходный язык.
+
+![Редактор Markdown и предварительный просмотр плана занятия в тёмной теме](https://raw.githubusercontent.com/pikov-vitaliy/md-converters-rust/main/docs/screenshots/dark-ru.png)
+
+## Поддерживаемые форматы
+
+Программа распознаёт 28 расширений. Кнопка **Вставить текст** позволяет добавить заметку или готовую разметку Markdown.
+
+| Тип файла | Расширения |
+| --- | --- |
+| Документы и презентации | PDF, DOCX, ODT, PPTX |
+| Таблицы | XLSX, XLSM, XLS, XLSB, ODS, CSV, TSV |
+| Сохранённые веб-страницы и книги | HTML, HTM, XHTML, EPUB |
+| Текст, данные и блокноты | TXT, MD, MARKDOWN, JSON, IPYNB, XML, RSS, ATOM |
+| Почта | EML, MSG |
+| Архивы | ZIP, TAR, 7Z |
+
+**Для PDF нужен текстовый слой.** Сначала распознайте текст на сканах. Проверьте колонки и таблицы в предварительном просмотре. Из электронных таблиц программа берёт сохранённые значения без пересчёта формул. Она пропускает вложенные архивы, изображения и вложения писем, не запускает макросы и не скачивает страницы по ссылкам.
+
+## Как собрать материалы для ИИ
+
+Перетащите папку с отчётом, слайдами и заметками в окно. Программа возьмёт поддерживаемые файлы верхнего уровня. Проверьте результат для каждого документа и нажмите **В один файл…**. Разделы идут в порядке очереди. В начале каждого раздела будут номер и имя исходного файла. В общий файл попадут и ваши правки.
+
+Для объединения нужны хотя бы два готовых документа. Если файл не открылся, исправьте его и нажмите **Повторить** или уберите его из списка. Чтобы сохранить отдельные копии, нажмите **Сохранить отдельно**. После объединения у отдельных документов остаются отметки о несохранённых изменениях.
+
+В очереди помещается до 100 элементов и до 96 МиБ преобразованного текста. Один исходный файл может занимать до 48 МиБ. На один результат вместе с заголовками и метаданными отводится до 6 МиБ. Подробнее в [описании ограничений](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/guide.ru.md#ограничения).
+
+## Где хранятся данные
+
+Для работы не нужны учётная запись сервиса ИИ и ключ API. Программа не отправляет документы в сервисы ИИ. Предварительный просмотр не загружает внешние изображения и не открывает ссылки. Перед передачей результата проверьте текст, ссылки и имена файлов. История буфера обмена и синхронизируемые папки зависят от настроек Windows.
+
+Сохраните работу перед закрытием окна. Очередь действует в пределах текущего сеанса. Настройки хранятся в `%LOCALAPPDATA%\Listok\settings.json`. Для данных WebView2 служит подпапка `View`. Каталог общий с прежними версиями «Листка».
+
+## Если что-то пошло не так
+
+- **В редакторе видно только начало документа.** Результаты больше 160 000 байт в UTF-8 открываются в сокращённом виде только для чтения. Сохранить и скопировать можно весь текст.
+- **npm 12 выдаёт `EALLOWREMOTE` при установке по ссылке.** Установите программу по имени пакета, как показано выше, или скачайте [пакет 1.0.1](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.1/md-converters-rust-1.0.1.tgz) без распаковки. Сверьте SHA-256 с [SHA256SUMS.txt](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.1/SHA256SUMS.txt). В папке загрузки выполните `npm.cmd install --global --ignore-scripts ".\md-converters-rust-1.0.1.tgz"`.
+- **Обновление и удаление.** Закройте окно. Для обновления повторите команду установки из npm. Для удаления выполните `npm.cmd uninstall --global md-converters-rust`. Если вы распаковали ZIP, сохраните свои документы и удалите файлы программы.
+
+## Автор и проект
+
+Автор и сопровождающий проекта **Виталий Пиков**. Соавтор **OpenAI Codex**. Программа для Windows написана на Rust. В оформлении использованы оригинальные значок и логотип Виталия Пикова из MD Converters.
+
+[Сборка и тестирование](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/development.md#разработка) · [Выпуск](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/releasing.md#выпуск) · [Участие](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/CONTRIBUTING.md) · [Безопасность](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/SECURITY.md) · [Изменения](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/CHANGELOG.md)
+
+[Лицензия MIT](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/LICENSE) · [Условия сторонних компонентов](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/THIRD-PARTY-NOTICES.md) · [Перечень компонентов CycloneDX](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.1/sbom.cdx.json)

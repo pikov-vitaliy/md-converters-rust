@@ -60,10 +60,10 @@ The panel button next to the file name shows or hides the queue. **EN** and **RU
 
 ## Verify a download
 
-Download the Windows ZIP and `SHA256SUMS.txt` from the same [release](https://github.com/pikov-vitaliy/md-converters-rust/releases). In PowerShell, from the download folder, run the following for version 1.0.0.
+Download the Windows ZIP and `SHA256SUMS.txt` from the same [release](https://github.com/pikov-vitaliy/md-converters-rust/releases). In PowerShell, from the download folder, run the following for version 1.0.1.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\md-converters-rust-1.0.0-windows-x64.zip
+Get-FileHash -Algorithm SHA256 .\md-converters-rust-1.0.1-windows-x64.zip
 Get-Content .\SHA256SUMS.txt
 ```
 

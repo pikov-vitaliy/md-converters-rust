@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from package import DIST, EXE, NAME, check, manifest
+from package import DIST, EXE, NAME, check, check_npm_readme, manifest
 
 
 def checksums(directory: Path, filenames: set[str]):
@@ -98,6 +98,10 @@ def smoke(directory: Path):
         check((installed / "native" / EXE).read_bytes() == binary, "npm executable differs")
         check((installed / "sbom.cdx.json").read_bytes() == sbom, "npm inventory")
         check(json.loads((installed / "package.json").read_bytes()) == manifest(), "npm manifest")
+        readmes = {p.name: p.read_bytes() for p in installed.iterdir()
+                   if p.is_file() and p.name.lower().split(".")[0] == "readme"}
+        check_npm_readme(readmes)
+        print("Verified a single installed README.md with English first and Russian second.")
         shims = [prefix / (NAME + end) for end in (".cmd", ".ps1")]
         check(all(p.is_file() for p in shims), "No Windows launcher")
         output = subprocess.check_output([str(shims[0]), "--version"], cwd=root, env=env)

@@ -1,8 +1,8 @@
 {
   "name": "md-converters-rust",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
-  "description": "MD Converters Desktop for Windows x64. Convert documents to Markdown locally, edit the results and combine files in a desktop window.",
+  "description": "Convert PDF, Word, Excel, PowerPoint, HTML and email to Markdown on Windows. Preview, edit and combine documents locally in a Rust desktop app.",
   "author": "Vitaly Pikov",
   "contributors": [
     "OpenAI Codex"
@@ -18,16 +18,25 @@
   },
   "keywords": [
     "markdown",
-    "converter",
-    "windows",
-    "desktop",
-    "rust",
+    "markdown-converter",
+    "document-converter",
+    "pdf-to-markdown",
+    "word-to-markdown",
+    "docx-to-markdown",
+    "xlsx-to-markdown",
+    "pptx-to-markdown",
+    "html-to-markdown",
+    "epub-to-markdown",
     "pdf",
     "docx",
     "xlsx",
     "pptx",
     "epub",
-    "offline"
+    "email",
+    "offline",
+    "windows",
+    "desktop",
+    "rust"
   ],
   "bin": {
     "md-converters-rust": "bin/md-converters-rust.cjs"
@@ -45,7 +54,6 @@
     "bin/md-converters-rust.cjs",
     "native/md-converters-rust.exe",
     "README.md",
-    "README.ru.md",
     "LICENSE",
     "AUTHORS.md",
     "THIRD-PARTY-NOTICES.md",

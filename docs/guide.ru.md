@@ -60,10 +60,10 @@
 
 ## Проверка архива
 
-Скачайте ZIP и `SHA256SUMS.txt` со страницы одного [выпуска](https://github.com/pikov-vitaliy/md-converters-rust/releases). Для версии 1.0.0 выполните в PowerShell из папки загрузки следующие команды.
+Скачайте ZIP и `SHA256SUMS.txt` со страницы одного [выпуска](https://github.com/pikov-vitaliy/md-converters-rust/releases). Для версии 1.0.1 выполните в PowerShell из папки загрузки следующие команды.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\md-converters-rust-1.0.0-windows-x64.zip
+Get-FileHash -Algorithm SHA256 .\md-converters-rust-1.0.1-windows-x64.zip
 Get-Content .\SHA256SUMS.txt
 ```
 
