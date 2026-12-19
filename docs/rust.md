@@ -1,79 +1,39 @@
-# Первая программа на Rust с окном Windows
+# Your first edit in Rust
 
-## Что вы уже можете сделать
+**English** · [Русский](rust.ru.md) · [Build instructions](development.md)
 
-Дважды щёлкните по `Листок.exe` и выберите **Открыть пример**. Нажмите **Рядом** или Ctrl+3. Слева появится текст с разметкой, справа вы увидите результат. Начните с первой строки.
+The [sample handout](../examples/practice.html) and its [Markdown output](practice.md) make a small experiment. You can try the first part with just the Windows app.
 
-```markdown
-# Практикум по Rust
-```
+## 1. See what the converter does
 
-Сотрите знак `#` вместе со следующим пробелом и посмотрите направо. Заголовок станет обычным абзацем. Поставьте в начале строки два знака `##` и пробел. Теперь это подзаголовок. Нажмите **Сохранить .md**. На диске появится обычный текстовый файл. Эту разметку можно читать и без Листка.
+Select **EN**, then **Try an example** and **Split**. Change `# Rust workshop` to `## My lesson`. Two hash marks make a second-level heading. Save the document under a new name. That changes your copy. Reopening the example loads the original again.
 
-## Что лежит в папках
+## 2. Change the embedded example
 
-`V:\rust` содержит исходники самого языка и компилятора. Чтобы написать приложение, достаточно установленного набора инструментов Rust. Своя программа находится в `V:\rust-test`.
+Use a local copy of the repository and the [development tools](development.md). In `examples/practice.html`, replace only `<h1>Rust workshop</h1>` with `<h1>My lesson</h1>`. Save the HTML. From the project root, run `cargo run --locked`. Open the English example again. You should now see `# My lesson` in the Markdown editor. Close the app.
 
-| Где искать | Что там происходит |
-| --- | --- |
-| [Cargo.toml](../Cargo.toml) | Имя программы, версия, список библиотек |
-| [Cargo.lock](../Cargo.lock) | Зафиксированные версии библиотек для сборки |
-| [src/main.rs](../src/main.rs) | Windows открывает окно. Программа связывает его с кнопками |
-| [ui/index.html](../ui/index.html) | Расположение элементов и подписи |
-| [ui/help.html](../ui/help.html) | Справка, которая открывается по F1 |
-| [build.rs](../build.rs) | Как версия и авторский значок попадают внутрь EXE |
-| [ui/app.css](../ui/app.css) | Размеры, цвета, оформление светлой и тёмной тем |
-| [ui/app.js](../ui/app.js) | Реакция кнопок и вкладок на действия пользователя |
-| [src/app.rs](../src/app.rs) | Очередь файлов, их выбор, редактирование и сохранение |
-| [src/worker.rs](../src/worker.rs) | Чтение документов в фоновом процессе |
-| [src/convert/mod.rs](../src/convert/mod.rs) | Выбор обработчика по типу файла |
-| [src/preview.rs](../src/preview.rs) | Оформление текста в окне просмотра |
-| [src/output.rs](../src/output.rs) | Подбор свободного имени и запись нового файла |
+Cargo reads `Cargo.toml`, the project’s build manifest. It uses `Cargo.lock` to pick the same dependency versions. The compiler embeds the sample in the executable, so running an older ZIP will still show the old heading.
 
-## Что происходит после нажатия кнопки
+## 3. Check one rule with Rust
 
-Возьмём документ `Лекция.docx`. В окне вы видите его имя, а Rust хранит полный путь к оригиналу. Рабочий процесс открывает документ и читает текст и таблицы. Внутри DOCX они хранятся в XML. Листок переводит заголовки, абзацы и строки таблиц в Markdown и отдаёт их окну.
-
-Когда вы нажимаете **Сохранить .md**, приложение предлагает имя `Лекция.md`. При совпадении имён оно добавляет номер. Исходный `Лекция.docx` остаётся доступен, даже если вы переписали весь текст в редакторе.
-
-## Как читать небольшой фрагмент Rust
-
-Откройте [src/output.rs](../src/output.rs) и найдите функцию `suggested_name`. Прочитайте её в таком порядке.
-
-1. `fn` объявляет функцию. `suggested_name` задаёт её имя.
-2. `path: &Path` означает, что функция получает путь и может прочитать его. Знак `&` позволяет взять ссылку без передачи владения путём.
-3. `-> String` говорит, что функция вернёт новую строку.
-4. `file_stem()` оставляет имя без последнего расширения. Из `Лекция.часть-1.docx` получится `Лекция.часть-1`.
-5. `format!("{stem}.md")` собирает имя. У последнего выражения нет точки с запятой, поэтому его значение становится результатом функции.
-
-Путь к файлу может оказаться недоступен. Поэтому функция записи `save_new` возвращает `io::Result<PathBuf>`. При успехе программа получает путь, при неудаче получает описание ошибки и может вывести его в окне.
-
-## Ваша первая правка
-
-Измените одну строку в `src/output.rs`. В функции `suggested_name` замените
+Create `tests/first_heading.rs` in your local copy with this content.
 
 ```rust
-format!("{stem}.md")
+use md_converters_rust::convert::convert;
+
+#[test]
+fn heading_survives_conversion() {
+    let source = b"<h1>My lesson</h1>";
+    let document = convert("html", source).expect("valid HTML");
+    assert_eq!(document.markdown.trim(), "# My lesson");
+}
 ```
 
-на
+Run `cargo test --locked --test first_heading`. One test should pass. Now try `<h2>My lesson</h2>`. The test fails and shows the actual heading with two hash marks. Update the expected text to `## My lesson` and run the test again.
 
-```rust
-format!("{stem} - конспект.md")
-```
+- `use` brings the conversion function into this file. Cargo turns the hyphens in the package name into underscores for Rust imports.
+- `let` names a value. The prefix `b` makes the HTML a sequence of bytes like the contents of a file.
+- `convert` returns either a document or an error. In this test `expect` stops immediately if a valid sample fails to convert.
+- `assert_eq!` compares the result with your expectation. `trim()` ignores surrounding whitespace.
 
-Сохраните исходник. В редакторе откройте папку `V:\rust-test`. Для пересборки вызовите во встроенном терминале одну команду.
-
-```powershell
-cargo build --release --locked
-```
-
-Откройте двойным щелчком `V:\rust-test\target\release\listok.exe` и выберите документ. Теперь для файла `Лекция.docx` программа предложит имя `Лекция - конспект.md`. Ранее скопированный в корень `Листок.exe` остаётся прежней версией. Чтобы вернуть исходное поведение, замените строку обратно и повторите сборку.
-
-Если Windows не находит `cargo`, откройте новый PowerShell после установки Rust или вызовите `& "$HOME\.cargo\bin\cargo.exe" build --release --locked`. Для обычной работы с файлами эта команда не нужна.
-
-## Как начать следующий проект
-
-Для новой программы выберите отдельную папку. Команда `cargo new V:\second-rust-app` создаст её с минимальным исходником. Выберите одно понятное действие пользователя. Опишите вход, ожидаемый результат и случай, когда действие выполнить нельзя. Затем напишите отдельную функцию и свяжите её с кнопкой. В Листке это можно проследить на примере `Request::Save` в `src/app.rs`.
-
-Основы работы с проектами изложены в [главе о Cargo](https://doc.rust-lang.org/book/ch01-03-hello-cargo.html). Различие между описанием зависимостей и их точными версиями разобрано в [руководстве Cargo](https://doc.rust-lang.org/cargo/guide/cargo-toml-vs-cargo-lock.html).
+The test supplies its own short input. It will keep working if you change the embedded example. To finish the exercise, restore the original heading in the handout. For more cases see [conversion tests](../tests/conversion.rs).

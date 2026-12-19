@@ -1,0 +1,59 @@
+{
+  "name": "md-converters-rust",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MD Converters Desktop for Windows x64. Convert documents to Markdown locally, edit the results and combine files in a desktop window.",
+  "author": "Vitaly Pikov",
+  "contributors": [
+    "OpenAI Codex"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/pikov-vitaliy/md-converters-rust#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pikov-vitaliy/md-converters-rust.git"
+  },
+  "bugs": {
+    "url": "https://github.com/pikov-vitaliy/md-converters-rust/issues"
+  },
+  "keywords": [
+    "markdown",
+    "converter",
+    "windows",
+    "desktop",
+    "rust",
+    "pdf",
+    "docx",
+    "xlsx",
+    "pptx",
+    "epub",
+    "offline"
+  ],
+  "bin": {
+    "md-converters-rust": "bin/md-converters-rust.cjs"
+  },
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "bin/md-converters-rust.cjs",
+    "native/md-converters-rust.exe",
+    "README.md",
+    "README.ru.md",
+    "LICENSE",
+    "AUTHORS.md",
+    "THIRD-PARTY-NOTICES.md",
+    "licenses/",
+    "sbom.cdx.json"
+  ],
+  "scripts": {
+    "test": "node --test tests/launcher.test.cjs",
+    "prepack": "node tools/pack-guard.cjs"
+  }
+}

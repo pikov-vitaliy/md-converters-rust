@@ -1,19 +1,19 @@
-# Практикум по Rust
+# Rust workshop
 
-Сегодня разберём, как программа превращает **обычный документ** в текст с разметкой Markdown.
+Turn a **course handout** into Markdown that you can edit, share or use as context for an AI assistant.
 
-## План занятия
+## Lesson plan
 
-| Этап       | Действие                 | Время  |
-| ---------- | ------------------------ | ------ |
-| Знакомство | Открыть файл             | 5 мин  |
-| Практика   | Изменить заголовок       | 15 мин |
-| Разбор     | Сравнить два вида текста | 10 мин |
+| Activity     | Task               | Time   |
+| ------------ | ------------------ | ------ |
+| Introduction | Open a document    | 5 min  |
+| Practice     | Edit the heading   | 15 min |
+| Review       | Compare both views | 10 min |
 
-## Попробуйте сами
+## Try it yourself
 
-1.  Перейдите на вкладку «Markdown».
-2.  Замените первую строку на `# Мой первый документ`.
-3.  Вернитесь в «Просмотр» и сохраните файл.
+1.  Select the Markdown tab.
+2.  Change the first line to `# My first document`.
+3.  Switch back to Preview and save your work.
 
-> Знак # в начале строки задаёт заголовок первого уровня.
+> A single # followed by a space creates a top-level heading.

@@ -1,0 +1,25 @@
+# Changes
+
+## 1.0.0
+
+First public Windows x64 release of MD Converters Desktop, developed from the Listok prototype.
+
+- Convert files from the desktop, paste a note or open a sample lesson. The [format list](README.md#supported-inputs) covers 28 file extensions.
+- Edit Markdown beside its preview. Save documents separately or combine the queue into one numbered Markdown file. Existing file names get a numeric suffix.
+- Start in English or select Russian. The app remembers the language, theme and metadata choice. Older Listok preferences still work.
+- Review conversion errors, retry files after a correction and read the built-in guide with F1.
+- Choose the portable ZIP or the separate `md-converters-rust` npm launcher. Both include the same executable, license texts and a CycloneDX component inventory. Version 1.0.0 is unsigned.
+
+See [known limits](docs/guide.md#limits), including text-only PDF conversion, preview size and export limits.
+
+### Изменения в 1.0.0
+
+Первый публичный выпуск MD Converters Desktop для Windows x64 на основе прототипа «Листок».
+
+- Поддерживаются файлы с [28 расширениями](README.ru.md), текст из буфера обмена и учебный пример.
+- Markdown можно редактировать рядом с предпросмотром. Результаты сохраняются отдельно или в общем файле с нумерацией. При совпадении имён программа добавляет номер.
+- При первом запуске выбран английский язык. Кнопка **RU** включает русский. Настройки языка, темы и метаданных сохраняются. Прежние настройки «Листка» совместимы.
+- После исправления файла можно повторить преобразование. Справка открывается по F1.
+- В ZIP и npm-пакете `md-converters-rust` один и тот же EXE, тексты лицензий и перечень компонентов CycloneDX. Исполняемый файл версии 1.0.0 без цифровой подписи.
+
+[Ограничения и проверка результата](docs/guide.ru.md)

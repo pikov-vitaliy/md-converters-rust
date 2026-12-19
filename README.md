@@ -1,97 +1,92 @@
-# Листок 0.2.1
+# MD Converters Desktop
 
-Приложение для Windows, которое переводит документы в Markdown. Откройте **Листок.exe** двойным щелчком. Выберите файлы или перетащите их из Проводника. Программа работает в собственном окне. Регистрироваться, запускать сервер и открывать терминал не нужно.
+**English** · [Русский](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/README.ru.md)
 
-![Главное окно Листка](docs/window.png)
+[![Windows build](https://github.com/pikov-vitaliy/md-converters-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/pikov-vitaliy/md-converters-rust/actions/workflows/ci.yml)
+[![npm tarball](https://img.shields.io/badge/npm-download%20.tgz-bb302b.svg)](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.0/md-converters-rust-1.0.0.tgz)
+[![MIT](https://img.shields.io/badge/license-MIT-3765b7.svg)](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/LICENSE)
 
-## Как передать программу
+Convert documents to Markdown in a Windows desktop window. Drop a folder of papers, check the text alongside the preview, and save one file per document or combine the queue into a single `.md`. Processing happens on your computer.
 
-Сборку проверили на Windows 11 x64. На Windows 10 её не проверяли. В архиве **Листок-0.2.1-Windows-x64.zip** лежат **Листок.exe** и **Как запустить.txt**. [Текст инструкции](docs/Запуск.txt) также есть в репозитории. Распакуйте оба файла в обычную папку, затем дважды щёлкните по значку Листка. Папки с исходниками и `target` для запуска не нужны.
+**[Download the Windows x64 ZIP](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.0/md-converters-rust-1.0.0-windows-x64.zip)** · [All releases and checksums](https://github.com/pikov-vitaliy/md-converters-rust/releases) · [User guide](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/guide.md)
 
-Для окна требуется [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download). Если его нет, установите Evergreen с сайта Microsoft. Для компьютера без сети есть полный установщик Evergreen Standalone Installer x64. Отдельно ставить Rust, Python или Office не требуется. Эта сборка не подписана цифровой подписью.
+![Three files in the queue, the Markdown editor and a live preview of a lesson plan](https://raw.githubusercontent.com/pikov-vitaliy/md-converters-rust/main/docs/screenshots/workspace-en.png)
 
-**F1** открывает встроенную справку с инструкцией, списком форматов, клавишами, подсказками по запуску и сведениями о программе. Последний раздел позволяет найти библиотеку и открыть текст лицензии без интернета.
+## Open your first document
 
-## Первый документ за минуту
+1. On **Windows 11 x64**, extract the ZIP and double-click **`md-converters-rust.exe`**. You can pin the executable or create a shortcut.
+2. Select **Try an example** or drop files into the window. A folder adds supported files from its top level.
+3. Use **Split** to edit the Markdown while watching the preview. Check PDF columns and tables before saving.
+4. Choose **Save .md**. By default the result goes next to your original. If `Report.md` already exists, you get `Report (2).md`.
 
-1. Нажмите **Открыть пример**. В окне появится план занятия.
-2. Нажмите **Рядом** или Ctrl+3. Слева откроется редактор, справа появится оформленный текст.
-3. Замените первую строку на `# Мой первый документ`. Справа сразу изменится заголовок.
-4. Нажмите **Сохранить .md** и выберите папку. Получившийся файл можно открыть в Блокноте, редакторе кода или Obsidian.
+Press **F1** for built-in help. **EN** and **RU** change the interface. New conversions use the selected language for generated labels. Already-open text stays intact.
 
-![Редактор и оформленный документ в одном окне](docs/split.png)
+The ZIP runs without Rust, Node.js, Python or Microsoft Office. The window needs [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download). If Windows cannot find it, install the Evergreen Runtime from Microsoft. This release is unsigned. Check the source and [verify the checksum](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/guide.md#verify-a-download) before running it.
 
-Для сравнения в проекте есть [исходный пример](examples/practice.html) и [его текст в Markdown](docs/practice.md).
+## Prepare a set of sources for an AI assistant
 
-## Как работать со своими файлами
+Add the reports, notes or slides you want to use together. Review each conversion, then choose **Combine into one…**. The app numbers the sections in queue order, uses file names as headings and includes your edits. Two files with the same name still get distinct numbers.
 
-- **Выбрать файлы** открывает Проводник. Сочетание Ctrl+O делает то же самое. Можно выбрать сразу несколько документов.
-- **Добавить папку** берёт подходящие файлы на первом уровне. Вложенные папки остаются за пределами очереди.
-- **Вставить текст** создаёт заметку из текста, который вы введёте или вставите. Здесь можно сразу писать Markdown.
-- **Просмотр** (Ctrl+1) показывает оформление. На вкладке **Markdown** (Ctrl+2) можно редактировать текст. В режиме **Рядом** (Ctrl+3) видны обе панели. Если список файлов скрылся, нажмите значок слева от названия документа. Кнопка с двумя листами копирует разметку.
-- Закрыли окно вставки раньше времени? Нажмите **Вставить текст** ещё раз, и черновик вернётся. Ctrl+Enter добавляет заметку. Перед закрытием программы с несохранёнными заметками или правками появится вопрос. После выхода очередь и черновики не восстанавливаются.
-- Если чтение прервалось, поправьте исходный документ и нажмите **Повторить** в карточке ошибки. Если у ошибки есть отдельная подсказка, нажмите **Как исправить**. Например, она появится при незакрытой кавычке в CSV или повторе ключа в JSON. В остальных случаях доступен общий раздел **Форматы и ограничения**.
-- **Куда сохранить** задаёт общую папку. По умолчанию результат появляется рядом с исходником. У примера и вставленной заметки нет своей папки, поэтому программа спросит, куда их сохранить.
-- **Метаданные** добавляют имя источника и название конвертера в начало сохранённого или скопированного текста. Изначально выключены.
-- **Сохранить .md** сохраняет выбранный результат. Ctrl+S работает так же. Нажмите кнопку с тремя точками или Ctrl+Shift+S, чтобы выбрать другое имя.
-- **Сохранить всё** записывает готовые файлы, ещё не сохранённые в этой очереди. Ошибка одного документа не мешает сохранить остальные.
-- **В папку** открывает место, где появился результат. Крестик рядом с документом убирает его из списка. Оригинал остаётся на диске.
+```markdown
+## 1. Agenda.txt
 
-Если рядом уже есть `Лекция.md`, Листок создаст `Лекция (2).md`. Даже при выборе существующего имени в диалоге сохранения приложение создаёт отдельную копию.
+Discuss the indexing experiment.
 
-Значок луны меняет тему. Тема и выбор метаданных сохраняются в `%LOCALAPPDATA%\Listok\settings.json`. Папка назначения действует до закрытия окна.
+---
 
-## Какие документы можно открыть
+## 2. Results.txt
 
-| Источник | Расширения | Что переносится |
-| --- | --- | --- |
-| Документы | PDF, DOCX, ODT | Текст. Из DOCX также основные заголовки, начертания, списки и простые таблицы |
-| Таблицы | XLSX, XLSM, XLS, XLSB, ODS, CSV, TSV | Листы и значения ячеек. Первая строка становится шапкой таблицы |
-| Презентации | PPTX | Текст и таблицы по порядку слайдов |
-| Веб-страницы и книги | HTML, HTM, XHTML, EPUB | Текст, заголовки, списки и таблицы из локальных файлов |
-| Текст и данные | TXT, MD, MARKDOWN, JSON, IPYNB, XML, RSS, ATOM | Текст, таблица для массива объектов JSON, блоки кода и записи лент |
-| Почта | EML, MSG | Основной текст и доступные поля письма. Для MSG нужен текстовый вариант тела |
-| Архивы | ZIP, TAR, 7Z | Один общий документ из поддерживаемых файлов. Вложенные архивы пропускаются |
-
-## Что учитывать при конвертации
-
-- При чтении DOCX сохраняются ссылки на веб-страницы. В PPTX используются слайды в порядке презентации. Разделы не дублируют слайды. Учитываются явные пробелы в ODT и кириллица в именах глав EPUB.
-- Строка вида `sep=;` перед данными CSV задаёт разделитель Excel. Если это значение ячейки, запишите его в двойных кавычках. Для автоматического выбора Листок ищет первую запись с данными и разделителями вне кавычек. Если в ней смешаны запятые, точки с запятой и табуляция, укажите разделитель явно.
-- В CSV и TSV нужна хотя бы одна непустая ячейка. В кавычках можно писать несколько строк и удваивать внутренние кавычки. При незакрытой кавычке Листок покажет строку, где началась ячейка. Если конец последней ячейки после переноса похож на отдельную строку той же ширины, в просмотре появится подсказка. Листок оставит текст в одной ячейке. Номер в подсказке относится к готовой таблице. Её первая строка служит заголовком, даже если его ячейки пусты. Ниже строки данных нумеруются с единицы, включая строки с пустыми ячейками.
-- Если в одном объекте JSON или IPYNB встречаются два поля с одинаковым именем, Листок остановит обработку этого файла. В разных объектах имена могут повторяться. Позиция ошибки отсчитывается с единицы по символам Unicode. Исправьте оригинал в редакторе, сохраните его и нажмите **Повторить**.
-- Для PDF нужен текстовый слой. Распознавания сканов нет. При многоколоночной вёрстке и в таблицах порядок строк может отличаться.
-- Сложное оформление, рисунки, макросы и вложения не переносятся. Excel-формулы не пересчитываются. Их результат зависит от сохранённых в книге значений.
-- Для веб-страницы сначала сохраните локальный HTML. Ввод адреса сайта не предусмотрен. Для текста предпочтителен UTF-8. Если он не подходит, Листок пробует Windows-1251.
-- В очереди помещается до 100 файлов. На один исходник отведено 48 МиБ, на один результат 6 МиБ, на общий текст очереди 96 МиБ. Для архива предел составляет 200 файлов и 120 МиБ распакованных данных. Таблица ограничена 250 000 ячеек.
-- При размере Markdown свыше 160 000 байт окно показывает начало без редактирования. В лимит новой заметки входит завершающий перенос строки. Копирование и сохранение работают с полным результатом. Для чтения одного документа отведена минута.
-- Встроенный просмотр не загружает изображения и не открывает ссылки. В сохранённом Markdown могут остаться ссылки и исходная разметка. При открытии в другом редакторе действуют настройки того редактора.
-
-## Как устроен проект
-
-[Урок для первого знакомства с Rust](docs/rust.md) объясняет путь от нажатия кнопки до нового файла. В нём есть небольшое упражнение с именем результата.
-
-Для запуска готового приложения нужен Microsoft Edge WebView2 Runtime. В локальной папке Windows исполняемый файл находится рядом с этим README. В Git хранятся исходники, ресурсы и Cargo.lock. Собранный файл в коммит не входит.
-
-Для сборки из исходников нужны Rust stable с целевой платформой Windows MSVC, Visual Studio Build Tools с C++ и Windows SDK. В каталоге проекта выполните `cargo build --release --locked`. Получившийся `target\release\listok.exe` можно скопировать в удобную папку под именем `Листок.exe`. В приложении нет зависимости от установленного Python, Node.js или Microsoft Office. Для первой сборки Cargo получает библиотеки из реестра.
-
-### Как собрать файл для передачи
-
-Для проверки изменений и сборки в PowerShell из папки проекта выполните следующие команды.
-
-```powershell
-cargo fmt --all --check
-cargo test --locked --all-targets
-cargo clippy --locked --all-targets -- -D warnings
-.\tools\release.ps1
-python -B tools\package.py .\target\dist
+The second run processed 18 documents.
 ```
 
-Сценарий сборки заменяет локальные пути в диагностике компилятора. Параметр `-Offline` подходит, когда зависимости уже загружены. Архиватор требует Python 3.11 или новее только на компьютере разработчика и оставляет существующие архивы без изменений. Для повторной упаковки выберите новую выходную папку. После изменения библиотек обновите встроенный перечень командой `python -B tools\notices.py` до сборки.
+The combined export requires at least two ready documents. Retry or remove any failed file first. Use **Save separately** to keep individual copies. Combining leaves individual edits marked as unsaved.
 
-Файлы в `target` создаёт Cargo. В этой папке накапливаются библиотеки, файлы для отладки и разные варианты программы. Git её игнорирует. Готовые EXE и ZIP, которые нужно сохранить, держите за её пределами.
+No AI account or API key is needed. The app does not send documents to an AI service. Review sensitive content, file names and links before sharing your output.
 
-### Значки
+## Supported inputs
 
-Из проекта md-converters взяты авторские [значок Windows](assets/listok.ico), [PNG](assets/icon-source.png) и [векторный логотип](assets/mark.svg). Это копии исходных файлов convert.ico, icon-source.png и gui_static/logo.svg с теми же байтами. Код конвертера написан отдельно.
+| Group | Extensions |
+| --- | --- |
+| Documents and slides | PDF, DOCX, ODT, PPTX |
+| Spreadsheets and tables | XLSX, XLSM, XLS, XLSB, ODS, CSV, TSV |
+| Web files and books | HTML, HTM, XHTML, EPUB |
+| Text, data and notebooks | TXT, MD, MARKDOWN, JSON, IPYNB, XML, RSS, ATOM |
+| Email | EML, MSG |
+| Archives | ZIP, TAR, 7Z |
 
-Справочные материалы включают [Cargo](https://doc.rust-lang.org/book/ch01-03-hello-cargo.html), [Wry](https://docs.rs/wry/), [Microsoft WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+**Paste text** accepts a note or existing Markdown. PDFs need a text layer. Use OCR first for scans. Images, email attachments and macros are skipped. Formulas are not recalculated. Nested archives are skipped. The [format notes and limits](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/guide.md#limits) explain what to check.
+
+## Optional npm installation
+
+Use a **64-bit Node.js 22 or later** on Windows x64. The npm package includes the same executable as the ZIP. It has no install scripts, runtime npm dependencies or first-run binary download.
+
+```powershell
+npm.cmd install --global --ignore-scripts "https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.0/md-converters-rust-1.0.0.tgz"
+md-converters-rust.cmd
+```
+
+The command above installs the archive from GitHub Releases. Once version 1.0.0 is listed in the npm registry under `pikov-vitaliy`, you can also use `npm.cmd install --global md-converters-rust@1.0.0`.
+
+To open specific files or a folder, pass their paths.
+
+```powershell
+md-converters-rust.cmd ".\Course notes" ".\Report.pdf"
+```
+
+The command opens the desktop window. For terminal conversion, see [md-converters](https://github.com/pikov-vitaliy/md-converters). The two packages have different command names and can coexist.
+
+To update, close the app and install the archive from a newer release. To remove the launcher and executable, run `npm.cmd uninstall --global md-converters-rust`. For a portable copy, close the app and remove the extracted files. Keep any documents you saved there.
+
+## Local data
+
+- The queue and unsaved edits last for the current session. Save your changes before closing the window.
+- Language, theme and metadata choices live in `%LOCALAPPDATA%\Listok\settings.json`. WebView2 uses the `View` subfolder. Earlier Listok builds share this location.
+- The preview does not load external images or open document links. Saved Markdown may still contain links or markup. Clipboard history and synced folders follow your Windows settings.
+
+## Project
+
+[Build and test](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/development.md) · [Release process](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/releasing.md) · [Contributing](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/CONTRIBUTING.md) · [Report a security issue](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/SECURITY.md) · [Changes](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/CHANGELOG.md)
+
+**Vitaly Pikov** is the author and maintainer. **OpenAI Codex** is the co-author. The application uses Vitaly Pikov’s original MD Converters icon and logo. The desktop implementation is written in Rust.
+
+Application code is available under the [MIT license](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/LICENSE). [Third-party notices](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/THIRD-PARTY-NOTICES.md) cover dependencies and the WebView2 loader.

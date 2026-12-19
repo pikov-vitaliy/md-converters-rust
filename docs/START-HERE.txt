@@ -1,0 +1,31 @@
+MD Converters Desktop for Windows x64
+
+1. Extract the complete ZIP to a folder you can write to.
+2. Double-click md-converters-rust.exe.
+3. Drop a document into the window or choose Try an example.
+4. Check the preview and select Save .md.
+
+Switch between English and Russian with EN and RU. Press F1 for the full guide.
+To combine several documents, wait for the queue to finish and choose Combine
+into one. Review the text and file names before sharing it with another service.
+
+This build targets Windows 11 x64. No Rust, Node.js, Python or Office is needed.
+If the window cannot open because WebView2 Runtime is missing, install the
+Evergreen Runtime from Microsoft.
+https://developer.microsoft.com/microsoft-edge/webview2/#download
+
+The executable is unsigned. Verify the download against the published
+SHA256SUMS.txt on the release page. The checksum inside this ZIP covers the EXE.
+https://github.com/pikov-vitaliy/md-converters-rust/releases
+
+Keep the entire ZIP when sharing the app. It includes licenses and source notices.
+The queue is not restored after closing. Save notes before you exit.
+Preferences and WebView2 data are stored in %LOCALAPPDATA%\Listok. Earlier
+Listok builds use the same folder. To remove the app, close it and delete
+the extracted application files. Keep any converted documents.
+
+Author: Vitaly Pikov
+Co-author: OpenAI Codex
+Application license: MIT
+
+По-русски читайте START-HERE.ru.txt.

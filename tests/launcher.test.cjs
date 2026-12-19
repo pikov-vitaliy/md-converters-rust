@@ -1,0 +1,94 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
+const { spawnSync } = require("node:child_process");
+const path = require("node:path");
+const test = require("node:test");
+const cli = require.resolve("../bin/md-converters-rust.cjs");
+const { launch, argumentsForApp, requirePlatform } = require(cli);
+const metadata = require("../package.json");
+
+test("package targets Windows x64 only and leaves md-converters alone", () => {
+  assert.deepEqual(metadata.os, ["win32"]);
+  assert.deepEqual(metadata.cpu, ["x64"]);
+  assert.deepEqual(Object.keys(metadata.bin), ["md-converters-rust"]);
+  assert.equal(metadata.private, true);
+  assert.equal(metadata.dependencies, undefined);
+  assert.equal(metadata.scripts.postinstall, undefined);
+  assert.equal(metadata.scripts.install, undefined);
+});
+
+test("paths are resolved without shell expansion or loss of Unicode", () => {
+  const files = ["lecture notes.docx", "данные & отчёты", "file (2).md", "%USERPROFILE%.csv"];
+  const before = [...files];
+  assert.deepEqual(
+    argumentsForApp(files),
+    files.map((file) => path.resolve(file)),
+  );
+  assert.deepEqual(files, before);
+  assert.deepEqual(argumentsForApp([]), []);
+});
+
+test("invalid arguments and a literal option separator", () => {
+  for (const arg of ["--unknown", "-i", "", "\0", "x\0y"]) {
+    assert.throws(() => argumentsForApp([arg]), /Invalid argument/);
+  }
+  assert.deepEqual(argumentsForApp(["--", "--version"]), [path.resolve("--version")]);
+});
+
+test("help and version never open a GUI", () => {
+  for (const flag of ["-v", "--version", "-h", "--help"]) {
+    const run = spawnSync(process.execPath, [cli, flag], { encoding: "utf8", timeout: 5000 });
+    assert.equal(run.status, 0);
+    assert.ok(run.stdout.includes(metadata.version));
+    if (flag.includes("h")) {
+      assert.match(run.stdout, /Windows/);
+      assert.match(run.stdout, /Справка/);
+    } else assert.equal(run.stdout.trim(), metadata.version);
+  }
+});
+
+test("rejects other platforms, CPUs and unsupported Node versions", () => {
+  assert.throws(() => requirePlatform("darwin", "x64", "22.0"), /Windows/);
+  assert.throws(() => requirePlatform("win32", "ia32", "22.0"), /64-bit/);
+  assert.throws(() => requirePlatform("win32", "x64", "20.0"), /22/);
+  requirePlatform("win32", "x64", "22.0.0");
+});
+
+const windowsOnly = { skip: process.platform !== "win32" || process.arch !== "x64" };
+test("fails before starting when the program is missing or is a directory", windowsOnly, () => {
+  assert.throws(() => launch([], __dirname), /Missing/);
+  const run = spawnSync(process.execPath, [cli, "--bogus"], { encoding: "utf8" });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /Invalid argument/);
+  assert.throws(() => launch([], path.join(__dirname, "missing.exe")), /Missing/);
+});
+
+test("uses a detached, shell-free process and strips internal worker state", windowsOnly, () => {
+  const child = new EventEmitter();
+  let detached = false;
+  child.unref = () => {
+    detached = true;
+  };
+  const source = "Идеи & articles.txt";
+  const original = process.env.LISTOK_INTERNAL_DOCUMENT_PATH;
+  try {
+    process.env.LISTOK_INTERNAL_DOCUMENT_PATH = source;
+    launch([source], process.execPath, (program, args, options) => {
+      assert.equal(program, process.execPath);
+      assert.deepEqual(args, [path.resolve(source)]);
+      assert.equal(options.detached, true);
+      assert.equal(options.shell, false);
+      assert.equal(options.stdio, "ignore");
+      assert.equal(options.env.LISTOK_INTERNAL_DOCUMENT_PATH, undefined);
+      return child;
+    });
+    assert.equal(detached, false);
+    child.emit("spawn");
+    assert.equal(detached, true);
+  } finally {
+    if (original === undefined) delete process.env.LISTOK_INTERNAL_DOCUMENT_PATH;
+    else process.env.LISTOK_INTERNAL_DOCUMENT_PATH = original;
+  }
+});
