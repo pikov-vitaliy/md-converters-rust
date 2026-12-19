@@ -114,6 +114,17 @@ class PackageTests(unittest.TestCase):
         self.assertEqual([n for n in release.manifest()["files"] if n.lower().startswith("readme")],
                          ["README.md"])
 
+    def test_local_npm_launch_instructions_include_the_exe(self):
+        path = r"node_modules\md-converters-rust\native\md-converters-rust.exe"
+        readme = (release.ROOT / "README.md").read_text(encoding="utf-8")
+        en, ru = readme.split("\n## Русский\n")
+        for lang, section in (("en", en), ("ru", ru)):
+            with self.subTest(readme=lang):
+                self.assertIn(path, section)
+        for file in ("README.ru.md", "docs/guide.md", "docs/guide.ru.md", "ui/help.html", "ui/help.ru.html"):
+            with self.subTest(file=file):
+                self.assertIn(path, (release.ROOT / file).read_text(encoding="utf-8"))
+
     def test_launch_commands_for_both_install_modes_and_languages(self):
         text = (release.ROOT / "README.md").read_text(encoding="utf-8")
         sections = text.split("\n## Русский\n")

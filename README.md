@@ -68,7 +68,7 @@ Choose **Add folder**, wait for the queue to finish and check **Save to**. Use *
 2. Change the first line to `# My first document`. Watch the heading change in the preview.
 3. Press **Ctrl+Shift+S** and save a copy. For a file you dropped in, **Save .md** writes next to the original by default. If `Report.md` exists, the app creates `Report (2).md`.
 
-The [sample HTML](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/examples/practice.html) produces this [Markdown](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/practice.md). Here is the table before any edits.
+The [sample HTML](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/examples/practice.html) produces this [Markdown](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/practice.md). The table below shows the result before editing.
 
 ```markdown
 ## Lesson plan
@@ -193,7 +193,7 @@ md-converters-rust.cmd ".\Материалы курса" ".\Отчёт.pdf"
 2. Замените первую строку на `# Мой первый документ`. Посмотрите, как изменился заголовок справа.
 3. Нажмите **Ctrl+Shift+S** и сохраните копию. Для файла, который вы перетащили в окно, кнопка **Сохранить .md** по умолчанию создаёт файл рядом с исходником. Если `Отчёт.md` уже есть, программа создаст `Отчёт (2).md`.
 
-Вот как выглядит таблица из [учебного примера HTML](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/examples/practice.ru.html) после преобразования в [Markdown](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/practice.ru.md).
+Таблица из [учебного примера HTML](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/examples/practice.ru.html) после преобразования в [Markdown](https://github.com/pikov-vitaliy/md-converters-rust/blob/main/docs/practice.ru.md).
 
 ```markdown
 ## План занятия
@@ -205,7 +205,7 @@ md-converters-rust.cmd ".\Материалы курса" ".\Отчёт.pdf"
 | Разбор     | Сравнить два вида текста | 10 мин |
 ```
 
-**F1** открывает справку. По умолчанию выбран английский язык. Кнопки **RU** и **EN** переключают язык. Программа запоминает выбор, в том числе сделанный в «Листке». Уже открытые документы и ваши правки сохраняют исходный язык.
+**F1** открывает справку. По умолчанию выбран английский язык. Кнопки **RU** и **EN** переключают язык. Программа запоминает выбор, в том числе сделанный в «Листке». При смене языка текст открытых документов и ваши правки останутся без изменений.
 
 ![Редактор Markdown и предварительный просмотр плана занятия в тёмной теме](https://raw.githubusercontent.com/pikov-vitaliy/md-converters-rust/main/docs/screenshots/dark-ru.png)
 

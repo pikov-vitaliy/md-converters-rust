@@ -5,7 +5,7 @@ MD Converters Desktop 1.0.2 for Windows x64
 3. Drop a document into the window or choose Try an example.
 4. Check the preview and select Save .md.
 
-Saving a folder
+Save a separate Markdown file for each document
 Check the highlighted button for the number of .md files to save. Click the
 folder below it to change the destination. If 34 of 38 files are ready, the
 other four stay in the queue. Select the error count or press F8 for details.
