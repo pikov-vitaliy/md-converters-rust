@@ -670,8 +670,8 @@ impl App {
                 toast(
                     web,
                     self.language.pick(
-                        "The queue holds up to 100 files.",
-                        "За один раз можно добавить до 100 файлов.",
+                        "The queue holds up to 100 entries, including notes and examples.",
+                        "В очереди может быть до 100 элементов, включая заметки и примеры.",
                     ),
                 );
                 return;

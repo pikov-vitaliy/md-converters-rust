@@ -8,11 +8,16 @@ To use the app, [download the ZIP](https://github.com/pikov-vitaliy/md-converter
 
 Use Windows 11 x64 with [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio) (Desktop development with C++ and Windows SDK), [rustup](https://rustup.rs/) for the MSVC x64 target, Git and [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download). Use 64-bit Node.js 22 or later with npm for launcher tests and Python 3.11 or later for packaging. No npm dependency installation is needed.
 
-In PowerShell, clone the source once and run the following commands. The first Cargo command can take several minutes while rustup installs the toolchain from [rust-toolchain.toml](../rust-toolchain.toml) and Cargo downloads libraries.
+For a new checkout, open PowerShell in the parent folder and run the two commands below. If you already have the repository, open PowerShell in its root and skip this block.
 
 ```powershell
 git clone https://github.com/pikov-vitaliy/md-converters-rust.git
 Set-Location md-converters-rust
+```
+
+From the repository root, fetch the locked dependencies, then build and open the app. Rustup installs the toolchain selected in [rust-toolchain.toml](../rust-toolchain.toml). The first build can take several minutes.
+
+```powershell
 cargo fetch --locked --target x86_64-pc-windows-msvc
 cargo run --locked --offline
 ```
@@ -49,11 +54,16 @@ Cargo keeps intermediates in `target` by default. They can take several gigabyte
 
 Для работы с документами достаточно [скачать ZIP](https://github.com/pikov-vitaliy/md-converters-rust/releases). Чтобы изменить программу, подготовьте Windows 11 x64, [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio) с компонентами C++ и Windows SDK, [rustup](https://rustup.rs/) для MSVC x64, Git и [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download). Для проверки команды запуска понадобится 64-разрядный Node.js 22 или новее с npm, для упаковки Python 3.11 или новее. Устанавливать библиотеки npm отдельно не нужно.
 
-Откройте PowerShell. Если репозиторий уже есть, перейдите в его папку и начните с `cargo fetch`. Первая сборка может занять несколько минут. Rustup установит версию компилятора из [rust-toolchain.toml](../rust-toolchain.toml), а Cargo загрузит библиотеки.
+Если у вас уже есть копия проекта, откройте PowerShell в её корневой папке и пропустите первый блок. Для новой копии откройте PowerShell в папке, где хотите разместить проект, и выполните две команды.
 
 ```powershell
 git clone https://github.com/pikov-vitaliy/md-converters-rust.git
 Set-Location md-converters-rust
+```
+
+В корневой папке проекта выполните следующий блок. Команда `cargo fetch` загрузит библиотеки, а `cargo run` соберёт и запустит приложение. Rustup установит версию компилятора из [rust-toolchain.toml](../rust-toolchain.toml). Первая сборка может занять несколько минут.
+
+```powershell
 cargo fetch --locked --target x86_64-pc-windows-msvc
 cargo run --locked --offline
 ```

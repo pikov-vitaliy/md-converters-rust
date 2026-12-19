@@ -13,14 +13,18 @@ const help = [
   "Use --version to print the version. Press F1 in the app for help.",
   "",
   "Запуск приложения Windows. Можно указать файлы или папки.",
-  "Перед именами с дефисом укажите --. Справка в приложении открывается клавишей F1.",
+  "Перед именами с дефисом укажите --. Параметр --version выводит версию.",
+  "Справка в приложении открывается клавишей F1.",
 ].join("\n");
 
 function argumentsForApp(args, cwd = process.cwd()) {
   const literal = args[0] === "--";
   return (literal ? args.slice(1) : args).map((arg) => {
     if (!arg || arg.includes("\0") || (!literal && arg.startsWith("-"))) {
-      throw new Error("Invalid argument. Use md-converters-rust --help for usage.");
+      throw new Error(
+        "Invalid argument. Use md-converters-rust --help for usage.\n" +
+        "Неверный аргумент. Справка по запуску доступна по команде md-converters-rust --help.",
+      );
     }
     return path.resolve(cwd, arg);
   });
@@ -28,11 +32,15 @@ function argumentsForApp(args, cwd = process.cwd()) {
 
 function requirePlatform(platform, arch, node) {
   if (platform !== "win32" || arch !== "x64") {
-    throw new Error("This edition requires Windows x64 and a 64-bit Node.js process.");
+    throw new Error(
+      "This edition requires Windows x64 and a 64-bit Node.js process.\n" +
+      "Для этой версии нужны Windows x64 и 64-разрядный Node.js.",
+    );
   }
   if (Number(node.split(".")[0]) < 22) {
     throw new Error(
-      "The npm launcher requires Node.js 22 or later. You can also use the portable ZIP.",
+      "The npm launcher requires Node.js 22 or later. You can also use the portable ZIP.\n" +
+      "Для запуска через npm нужен Node.js 22 или новее. Можно также скачать ZIP и открыть EXE.",
     );
   }
 }
@@ -53,7 +61,10 @@ function launch(
   requirePlatform(process.platform, process.arch, process.versions.node);
   const documents = argumentsForApp(args);
   if (!fs.statSync(executable, { throwIfNoEntry: false })?.isFile()) {
-    throw new Error("Missing md-converters-rust.exe. Reinstall the package or use the portable ZIP.");
+    throw new Error(
+      "Missing md-converters-rust.exe. Reinstall the package or use the portable ZIP.\n" +
+      "Файл md-converters-rust.exe не найден. Переустановите пакет или скачайте ZIP.",
+    );
   }
 
   // Open the GUI directly. A file name is always one argument, never a shell command.

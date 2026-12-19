@@ -26,7 +26,7 @@ If the name exists, the app appends a number, including when you select an exist
 
 | Item | Limit or behavior |
 | --- | --- |
-| Queue | 100 entries and 96 MiB of converted text |
+| Queue | 100 entries (files, notes and examples) and 96 MiB of converted text |
 | One input | 48 MiB |
 | One conversion | 6 MiB of Markdown, including the final newline if added. |
 | One export | 6 MiB in total, including any generated metadata. Combined exports also count headings and separators. |

@@ -32,7 +32,7 @@ test("paths are resolved without shell expansion or loss of Unicode", () => {
 
 test("invalid arguments and a literal option separator", () => {
   for (const arg of ["--unknown", "-i", "", "\0", "x\0y"]) {
-    assert.throws(() => argumentsForApp([arg]), /Invalid argument/);
+    assert.throws(() => argumentsForApp([arg]), /Invalid argument[^\n]*\nНеверный аргумент/);
   }
   assert.deepEqual(argumentsForApp(["--", "--version"]), [path.resolve("--version")]);
 });
@@ -50,9 +50,9 @@ test("help and version never open a GUI", () => {
 });
 
 test("rejects other platforms, CPUs and unsupported Node versions", () => {
-  assert.throws(() => requirePlatform("darwin", "x64", "22.0"), /Windows/);
-  assert.throws(() => requirePlatform("win32", "ia32", "22.0"), /64-bit/);
-  assert.throws(() => requirePlatform("win32", "x64", "20.0"), /22/);
+  assert.throws(() => requirePlatform("darwin", "x64", "22.0"), /Windows x64[^\n]*\nДля этой версии нужны Windows x64/);
+  assert.throws(() => requirePlatform("win32", "ia32", "22.0"), /64-bit[^\n]*\n.*64-разрядный/);
+  assert.throws(() => requirePlatform("win32", "x64", "20.0"), /22 or later[^\n]*\n.*22 или новее/);
   requirePlatform("win32", "x64", "22.0.0");
 });
 
@@ -62,7 +62,8 @@ test("fails before starting when the program is missing or is a directory", wind
   const run = spawnSync(process.execPath, [cli, "--bogus"], { encoding: "utf8" });
   assert.equal(run.status, 1);
   assert.match(run.stderr, /Invalid argument/);
-  assert.throws(() => launch([], path.join(__dirname, "missing.exe")), /Missing/);
+  assert.match(run.stderr, /Неверный аргумент/);
+  assert.throws(() => launch([], path.join(__dirname, "missing.exe")), /Missing[^\n]*\nФайл .*не найден/);
 });
 
 test("uses a detached, shell-free process and strips internal worker state", windowsOnly, () => {
