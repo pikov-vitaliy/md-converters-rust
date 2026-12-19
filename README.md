@@ -60,7 +60,8 @@ For terminal conversion or a browser window, see [md-converters](https://github.
 Choose **Add folder**, wait for the queue to finish and check **Save to**. Use **Change** to put all results in one folder. Otherwise each file goes next to its original.
 
 - The highlighted button shows how many files are still to save. If 34 of 38 PDFs are ready, **Save 34 .md files** creates one file per ready document. The other four stay in the queue.
-- Select **Errors: 4** or press **F8** to see why each document failed. Fix a source file and choose **Retry**. You can then save just the new result.
+- Select **Errors: 4** or press **F8** to see what happened to each file. If conversion failed, fix the source and choose **Retry**. With the same folder and settings, you can save just the new result.
+- If a file failed to save, the converted text stays in the app. Follow the message above the preview and save again. If you choose a different folder, check the button count first. You can save the earlier results there too.
 
 ### Try one document
 
@@ -185,7 +186,8 @@ md-converters-rust.cmd ".\Материалы курса" ".\Отчёт.pdf"
 Нажмите **Добавить папку**, дождитесь окончания обработки и посмотрите, что указано в разделе **Куда сохранить**. Чтобы собрать результаты в одной папке, нажмите **Изменить**. По умолчанию каждый файл появится рядом с исходным документом.
 
 - На выделенной кнопке видно, сколько файлов осталось сохранить. Если из 38 PDF готовы 34, кнопка **Сохранить 34 файла .md** создаст отдельный файл для каждого готового документа. Остальные четыре останутся в списке.
-- Нажмите **Ошибок: 4** или **F8**, чтобы по очереди увидеть причины ошибок. Исправьте документ и выберите **Повторить**. После этого можно сохранить только новый результат.
+- Нажмите **Ошибок: 4** или **F8**, чтобы по очереди увидеть причины ошибок. Если программа не смогла преобразовать документ, исправьте исходный файл и нажмите **Повторить**. Если папка и настройки остались прежними, можно сохранить только новый результат.
+- Если файл не удалось записать, готовый текст останется в программе. Посмотрите пояснение над текстом, устраните причину и снова нажмите кнопку сохранения. При смене папки проверьте число на кнопке. В новую папку можно записать и предыдущие результаты.
 
 ### Встроенный пример
 
