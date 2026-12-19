@@ -25,6 +25,7 @@
         <details><summary>Combine documents into one file</summary>
           <p>Add at least two documents. Wait for every file to finish. Retry or remove any failed files, then select <b>Combine into one…</b> and choose a name.</p>
           <p>Each section includes its number, file name and current text in queue order. Folder paths are omitted from the headings. The whole file, including headings and metadata, must fit in 6 MiB. Combining leaves individual notes and edits marked as unsaved. Save them separately if you want individual copies.</p>
+          <p>If combining fails, the reason stays above the document name even when the file list is hidden. For a file over 6 MiB, save your edits first, then combine fewer documents at a time. If the folder is unavailable, choose <b>Combine into one…</b> again and pick a different folder.</p>
         </details>
         <details><summary>Save a separate file for each document</summary>
           <p>After conversion, the highlighted button shows how many files you can save. For example, <b>Save 34 .md files</b> writes 34 separate files. The <b>Save .md</b> button above the preview saves only the open document.</p>
@@ -107,7 +108,7 @@
         <h4>Where your data goes</h4>
         <p>Files are processed locally. Originals stay intact. The preview does not open links or fetch images. Saved Markdown may still contain links or markup. Check it before sharing it with another app or an AI service.</p>
         <p>Language, theme and metadata preferences are stored in <code>%LOCALAPPDATA%\Listok\settings.json</code>.</p>
-        <p>Closing the window clears the queue. Windows clipboard history may keep copied text. To reset preferences, close the app and delete only <code>settings.json</code> from that folder. Earlier Listok builds share these preferences.</p>
+        <p>Closing the window clears the queue. Windows clipboard history may keep copied text. To reset preferences, close the app and delete only <code>settings.json</code> from that folder. Earlier versions of this app were called Listok and share these preferences.</p>
         <p id="runtime"></p>
       </section>
       <section id="guide-components" hidden>

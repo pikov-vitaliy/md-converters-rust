@@ -4,7 +4,17 @@
 
 ## Start the app
 
-For a portable copy, [download the Windows 11 x64 ZIP](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.2/md-converters-rust-1.0.2-windows-x64.zip), choose **Extract All** and double-click `md-converters-rust.exe` in the extracted folder. Keep the folder in a stable location if you want to use shortcuts.
+### Windows installer
+
+1. [Download Setup for Windows 11 x64](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.3/md-converters-rust-1.0.3-setup-x64.exe). The app and installer are unsigned. [Check the file](#verify-a-download) before you run it.
+2. Open the installer, choose your language and select **Next**. The Start menu shortcut is selected by default. You can also choose the desktop, both locations or neither. Setup adds a number if a shortcut name is taken.
+3. Choose **Next**, **Install**, then **Finish**. Leave **Open MD Converters Desktop** selected to launch it now. Next time, use your shortcut. If you skipped both, press **Win+R** and enter `%LOCALAPPDATA%\Programs\MD Converters Desktop`. Double-click `md-converters-rust.exe`.
+
+Close the app and run Setup again to update it or change the shortcuts. To uninstall, open **Settings**, **Apps**, **Installed apps** and find **MD Converters Desktop**. Store your documents outside the application folder. Setup does not manage copies you extracted or installed with npm.
+
+### Portable ZIP
+
+For a portable copy, [download the Windows 11 x64 ZIP](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.3/md-converters-rust-1.0.3-windows-x64.zip), choose **Extract All** and double-click `md-converters-rust.exe` in the extracted folder. Keep the folder in a stable location if you want to use shortcuts.
 
 ### If you used npm
 
@@ -42,7 +52,7 @@ The same steps work with your own documents. Drag them from File Explorer or use
 - **One file per document.** After processing, check the destination. By default each result goes next to its source. **Change** sets a common folder. The highlighted button shows how many files are still to save. Click the destination below it to change folders. For a pasted note without a destination, choose a folder and review the new count before saving.
 - **Example.** If 34 of 38 PDFs convert successfully, **Save 34 .md files** creates 34 files. The four failed PDFs stay in the queue. Select **Errors: 4** or press **F8** to see why each one failed. Correct the source and choose **Retry**. If one more PDF converts, you can save that one without duplicating the first 34.
 - **If an individual document fails to save**, the converted text stays available. Check the message above the preview. Fix the problem and save again. A new destination makes previous results available to save there too.
-- **Combine into one…** opens a Save dialog for a new file. It includes the current text of every item in order, even items already saved separately. A failed or pending entry blocks the export. Combining does not mark individual notes or edits as saved. If the combined file fails to save, a notification appears briefly.
+- **Combine into one…** opens a Save dialog for a new file. It includes the current text of every item in order, even items already saved separately. A failed or pending entry blocks the export. Combining does not mark individual notes or edits as saved. If the combined file exceeds 6 MiB, the reason stays above the document. Save separately or reduce the group. If writing fails, choose **Combine into one…** again and try a different name or folder. Canceling the Save dialog keeps the explanation visible.
 
 If the name exists, the app appends a number, including when you select an existing name in the Windows dialog. Use **Folder** to see where the current document was saved. **Metadata** adds a single header with source names and the converter name. Check these names before sharing the file. The app does not add source directories to this header. Paths already present in the text may remain. The app remembers separate copies with and without metadata for the current text and destination.
 
@@ -87,15 +97,15 @@ The panel button next to the file name shows or hides the queue. **EN** and **RU
 
 ## Verify a download
 
-Download the Windows ZIP and `SHA256SUMS.txt` from the same [release](https://github.com/pikov-vitaliy/md-converters-rust/releases). In PowerShell, from the download folder, run the following for version 1.0.2.
+Download the installer or ZIP and `SHA256SUMS.txt` from the same [release](https://github.com/pikov-vitaliy/md-converters-rust/releases). In PowerShell, from the download folder, run the following for version 1.0.3.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\md-converters-rust-1.0.2-windows-x64.zip
+Get-FileHash -Algorithm SHA256 .\md-converters-rust-1.0.3-setup-x64.exe
 Get-Content .\SHA256SUMS.txt
 ```
 
-Compare all 64 hexadecimal characters with the ZIP entry. A mismatch means you should stop and download again from the official release. The second checksum file inside the ZIP covers the EXE. These checks detect changes to the downloads. They do not establish the publisher’s identity. This release has no Windows code signature.
+For a ZIP, substitute the ZIP file name in the first command. Compare all 64 hexadecimal characters with the entry for the file you downloaded. A mismatch means you should stop and download again from the official release. The second checksum file inside the ZIP covers the EXE. These checks detect changes to the downloads. They do not establish the publisher’s identity. This release has no Windows code signature.
 
 If the app cannot open its window, check the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download). For an offline PC, transfer Microsoft’s Evergreen Standalone Installer x64. If a folder is read-only, pick a writable location under **Change**.
 
-To reset preferences, close all windows and remove `%LOCALAPPDATA%\Listok\settings.json`. Removing the whole `Listok` folder also removes the shared WebView2 profile. Earlier Listok builds use this folder too.
+To reset preferences, close all windows and remove `%LOCALAPPDATA%\Listok\settings.json`. Removing the whole `Listok` folder also removes the shared WebView2 profile. Earlier versions of the app were called Listok and use this folder too.

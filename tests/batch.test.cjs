@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { queueActions, nextFailed } = require("../ui/batch.js");
+const { queueActions, nextFailed, nextCombineError } = require("../ui/batch.js");
 
 const ready = (id) => ({ id, status: "ready", source: id + ".pdf" });
 const failure = (id) => ({ id, status: "error", source: id + ".pdf" });
@@ -145,4 +145,38 @@ test("a blocked export never reports a completed action", () => {
 
   files.push(ready(3));
   assert.match(state(files, { metadata: true }).hint, /skip 1 file.*6 MiB/i);
+});
+
+test("the combined export warning persists across unrelated actions and individual saves", () => {
+  for (const kind of ["limit", "write"]) {
+    const message = kind === "limit"
+      ? { en: "Over 6 MiB", ru: "Больше 6 МиБ" }
+      : { en: "Cannot write", ru: "Ошибка записи" };
+    const issue = nextCombineError(null, { event: "combineFailed", kind, message });
+    assert.deepEqual(issue, { kind, message });
+    for (const action of [
+      { event: "settings", language: "ru", dark: true },
+      { event: "settings", language: "en", folder: "C:\\Output" },
+      { event: "preview", id: 2 },
+      { event: "edited", id: 2 },
+      { event: "removed", id: 3 },
+      { event: "saveFailed", id: 2, message: { en: "Separate file failed" } },
+      { event: "saved", id: 1 },
+      { event: "batchFinished" },
+      { event: "toast", text: "Saved" },
+    ]) {
+      assert.equal(nextCombineError(issue, action), issue);
+    }
+    for (const event of ["combined", "combineCleared", "clear"]) {
+      assert.equal(nextCombineError(issue, { event }), null);
+    }
+  }
+});
+
+test("a new combined failure replaces the old explanation in both languages", () => {
+  const size = nextCombineError(null, { event: "combineFailed", kind: "limit", message: { en: "Limit" } });
+  const message = { en: "Choose another folder.", ru: "Выберите другую папку." };
+  const write = nextCombineError(size, { event: "combineFailed", kind: "write", message });
+  assert.deepEqual(write, { kind: "write", message });
+  assert.equal(nextCombineError(write, { event: "settings", language: "ru" }).message.ru, message.ru);
 });

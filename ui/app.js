@@ -83,6 +83,7 @@ const files = new Map();
 let readySent = false;
 let outputFolder = null;
 let saving = false;
+let combineError = null;
 let selected = null,
   mode = "view",
   loaded = null,
@@ -252,6 +253,15 @@ function sync() {
   updateBatch(all);
   const canCombine = all.length >= 2 && ready === all.length;
   $("combine").disabled = !canCombine;
+  const alert = $("combineError");
+  const reason = combineError?.message[language] || "";
+  // Keep the live region stable while switching documents or editing.
+  if (alert.textContent !== reason) {
+    if (reason) alert.dataset.kind = combineError.kind;
+    else delete alert.dataset.kind;
+    alert.textContent = reason;
+  }
+  $("combine").classList.toggle("hasError", !!reason);
   $("combine").title = $("combineHint").textContent = failed
     ? t("Retry or remove failed files first.", "Повторите обработку или уберите файлы с ошибками.")
     : all.length < 2
@@ -606,6 +616,7 @@ document.addEventListener("keydown", (event) => {
 window.mdConverters = (message) => {
   const { id } = message;
   const current = files.get(id);
+  combineError = nextCombineError(combineError, message);
   switch (message.event) {
     case "settings": {
       setLanguage(message.language === "ru" ? "ru" : "en");

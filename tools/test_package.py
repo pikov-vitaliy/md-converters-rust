@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import stat
+import struct
 import tarfile
 import tempfile
 import unittest
@@ -19,6 +20,38 @@ from smoke import checksums, inventory_check
 class PackageTests(unittest.TestCase):
     def setUp(self):
         self.payload = {release.EXE: b"binary", "LICENSE": b"license"}
+
+    def test_unsigned_channel_rejects_embedded_certificates(self):
+        data = bytearray(5000)
+        data[:2] = b"MZ"
+        struct.pack_into("<I", data, 60, 128)
+        data[128:134] = b"PE\0\0\x64\x86"
+        struct.pack_into("<H", data, 128 + 24, 0x20B)
+        with tempfile.TemporaryDirectory() as work:
+            exe = Path(work) / release.EXE
+            exe.write_bytes(data)
+            release.check_signing(exe, False)
+            with self.assertRaisesRegex(ValueError, "requires embedded"):
+                release.check_signing(exe, True)
+            struct.pack_into("<II", data, 128 + 24 + 112 + 8 * 4, 4500, 100)
+            exe.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "cannot include"):
+                release.check_signing(exe, False)
+            with patch.object(release.subprocess, "run", side_effect=RuntimeError("untrusted")):
+                with self.assertRaisesRegex(RuntimeError, "untrusted"):
+                    release.check_signing(exe, True)
+
+    def test_setup_artifact_must_match_manifest(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            name = "md-converters-rust-1.0.3-setup-x64.exe"
+            (root / name).write_bytes(b"fixture")
+            expected = hashlib.sha256(b"fixture").hexdigest()
+            (root / "SHA256SUMS.txt").write_text(f"{expected}  {name}\n")
+            checksums(root, {name})
+            (root / name).write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
+                checksums(root, {name})
 
     def test_portable_archive_is_repeatable(self):
         first = release.zip_bytes(self.payload)

@@ -67,9 +67,20 @@ for pkg in packages:
                 "clipboard-win-LICENSE.txt",
                 "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
             )
-        elif name in {"adobe-cmap-parser", "type1-encoding-parser", "pdf-extract"}:
+        elif name == "alloc-stdlib":
+            # The sibling crate includes the repository's license verbatim.
+            license_file = manifests["alloc-no-stdlib"] / "LICENSE"
+            if (
+                pkg["version"] != "0.2.4"
+                or pkg["license"] != "BSD-3-Clause"
+                or hashlib.sha256(license_file.read_bytes()).hexdigest()
+                != "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
+            ):
+                raise RuntimeError("Review the alloc-stdlib license")
+            sources["alloc-stdlib repository LICENSE"] = license_file.read_text(encoding="utf-8")
+        elif name == "type1-encoding-parser":
             authors = [a.split("<")[0].strip() for a in pkg["authors"]]
-            if pkg["license"] != "MIT" or authors != ["Jeff Muizelaar"]:
+            if pkg["version"] != "0.1.1" or pkg["license"] != "MIT" or authors != ["Jeff Muizelaar"]:
                 raise RuntimeError(f"Review the license and attribution for {name}")
             sources["MIT (manifest attribution)"] = extra_text(
                 "MIT-pdf-libraries.txt",
@@ -78,12 +89,12 @@ for pkg in packages:
         else:
             raise RuntimeError(f"Check the license and attribution for {name}")
     # The PDF extractor's generated lookup table draws from several data sets.
-    if name == "pdf-extract":
-        if pkg["version"] != "0.12.1":
-            raise RuntimeError("Review pdf-extract glyph sources and notices")
+    if name == "anymd-pdf-extract":
+        if pkg["version"] != "0.12.4":
+            raise RuntimeError("Review anymd-pdf-extract glyph sources and notices")
         sources["PDF glyph data notices"] = extra_text(
             "PDF-glyphs-NOTICE.txt",
-            "7c32bc01b198ce1324be651227e3e5fee5264ebd0302ca061abae4134dc38cd1",
+            "fba1233be4798d4d00d0dc8be2c66df517585f87d4028d5684b52e4989e29658",
         )
     refs = []
     for filename, text in sources.items():

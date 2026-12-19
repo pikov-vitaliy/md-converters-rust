@@ -1512,6 +1512,20 @@ dialog ol {
 #combine:not(:disabled):hover {
   background: var(--selected);
 }
+#combine.hasError:not(:disabled) {
+  border-color: var(--danger);
+}
+#combineError:not(:empty) {
+  flex: none;
+  padding: 10px 18px;
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, var(--panel));
+  border-bottom: 1px solid color-mix(in srgb, var(--danger) 30%, var(--panel));
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 .sr-only {
   position: absolute;
   width: 1px;
@@ -1553,6 +1567,10 @@ dialog ol {
   }
   #combine {
     margin-top: 5px;
+  }
+  #combineError:not(:empty) {
+    padding: 6px 12px;
+    font-size: 13px;
   }
   #notes {
     max-height: 64px;

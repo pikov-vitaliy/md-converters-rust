@@ -1,7 +1,7 @@
 use md_converters_rust::{
     convert::{MAX_MARKDOWN, convert, convert_with_language},
     locale::{Language, Message},
-    output::{CombineError, combine},
+    output::{CombineError, check_combined, combine},
 };
 
 #[test]
@@ -120,4 +120,29 @@ fn combined_limit_includes_headers_delimiters_metadata_and_final_newline() {
         assert_eq!(length(&text), Ok(MAX_MARKDOWN));
         assert_eq!(length(&(text + "a")), Err(CombineError::TooLarge));
     }
+}
+
+#[test]
+fn a_small_edit_must_not_clear_an_oversized_combination() {
+    // Independent byte count for escaped names, UTF-8, separators and final LF.
+    let headings = "## 1. a\\*.md\n\nλ\n\n---\n\n## 2. б.md\n\n\n";
+    let mut body = "x".repeat(MAX_MARKDOWN - headings.len() + 2);
+    for excess in [2, 1, 0] {
+        let parts = [("a*.md", Some("λ")), ("б.md", Some(body.as_str()))];
+        let check = check_combined(&parts, false);
+        assert_eq!(check, combine(&parts, false).map(|_| ()));
+        if excess == 0 {
+            assert_eq!(check, Ok(()));
+            assert_eq!(combine(&parts, false).unwrap().len(), MAX_MARKDOWN);
+        } else {
+            assert_eq!(check, Err(CombineError::TooLarge));
+        }
+        assert_eq!(check_combined(&parts, true), Err(CombineError::TooLarge));
+        body.pop();
+    }
+    assert_eq!(check_combined(&[], false), Err(CombineError::TooFew));
+    assert_eq!(
+        check_combined(&[("a", Some("one")), ("b", None)], false),
+        Err(CombineError::Incomplete)
+    );
 }

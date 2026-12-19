@@ -119,6 +119,22 @@ fn heading(name: &str) -> String {
 /// Combine the current bodies in queue order. A missing body represents a
 /// failed or unfinished conversion. Never write a partial selection.
 pub fn combine(items: &[(&str, Option<&str>)], metadata: bool) -> Result<String, CombineError> {
+    let mut output = String::new();
+    combined_parts(items, metadata, |part| output.push_str(part))?;
+    Ok(output)
+}
+
+/// Recheck an oversized export after an edit without copying the document bodies.
+/// The real export uses the same byte count, including escaped headings and LF.
+pub fn check_combined(items: &[(&str, Option<&str>)], metadata: bool) -> Result<(), CombineError> {
+    combined_parts(items, metadata, |_| {})
+}
+
+fn combined_parts(
+    items: &[(&str, Option<&str>)],
+    metadata: bool,
+    mut write: impl FnMut(&str),
+) -> Result<(), CombineError> {
     if items.iter().any(|(_, body)| body.is_none()) {
         return Err(CombineError::Incomplete);
     }
@@ -126,12 +142,12 @@ pub fn combine(items: &[(&str, Option<&str>)], metadata: bool) -> Result<String,
         return Err(CombineError::TooFew);
     }
     let names: Vec<_> = items.iter().map(|(name, _)| display_name(name)).collect();
-    let mut output = String::new();
+    let mut remaining = MAX_MARKDOWN;
     let mut append = |text: &str| {
-        if text.len() > MAX_MARKDOWN - output.len() {
-            return Err(CombineError::TooLarge);
-        }
-        output.push_str(text);
+        remaining = remaining
+            .checked_sub(text.len())
+            .ok_or(CombineError::TooLarge)?;
+        write(text);
         Ok(())
     };
     if metadata {
@@ -151,5 +167,5 @@ pub fn combine(items: &[(&str, Option<&str>)], metadata: bool) -> Result<String,
             append("\n")?;
         }
     }
-    Ok(output)
+    Ok(())
 }

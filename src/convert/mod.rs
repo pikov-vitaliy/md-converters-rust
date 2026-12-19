@@ -5,6 +5,7 @@ mod archive;
 mod delimited;
 mod json;
 mod office;
+mod pdf;
 mod text;
 
 use serde::{Deserialize, Serialize};
@@ -108,7 +109,7 @@ pub fn convert_with_language(ext: &str, data: &[u8], language: Language) -> Resu
         "odt" => office::open_document(data)?,
         "xls" | "xlsb" | "xlsx" | "xlsm" | "ods" => office::workbook(data)?,
         "epub" => office::book(data)?,
-        "pdf" => pdf(data, &mut notices, language)?,
+        "pdf" => pdf::convert(data, &mut notices, language)?,
         "eml" => text::eml(data, language)?,
         "msg" => text::msg(data, language)?,
         "zip" | "tar" | "7z" => archive::documents(ext, data, &mut notices, language)?,
@@ -160,50 +161,6 @@ pub fn convert_with_language(ext: &str, data: &[u8], language: Language) -> Resu
         .help(Topic::Limits));
     }
     Ok(Document { markdown, notices })
-}
-
-fn pdf(data: &[u8], notices: &mut Vec<Message>, language: Language) -> Result<String> {
-    let pages = pdf_extract::extract_text_from_mem_by_pages(data).map_err(|_| {
-        Message::new(
-            "Could not read the PDF. Check for damage or password protection.",
-            "Не удалось прочитать PDF. Проверьте целостность файла и пароль.",
-        )
-    })?;
-    let mut content = Vec::new();
-    let mut blank = 0;
-    for (number, page) in pages.iter().enumerate() {
-        if page.trim().is_empty() {
-            blank += 1;
-            continue;
-        }
-        let text = page.trim().replace('\u{c}', "\n\n");
-        content.push(if pages.len() == 1 {
-            text
-        } else {
-            format!(
-                "## {} {}\n\n{text}",
-                language.pick("Page", "Страница"),
-                number + 1
-            )
-        });
-    }
-    if content.is_empty() {
-        return Err(Message::new(
-            "No text was found in the PDF. For scans, run optical character recognition (OCR) first.",
-            "В PDF не найден текст. Для скана сначала распознайте текст (OCR).",
-        ));
-    }
-    if blank > 0 {
-        notices.push(Message::new(
-            format!("Pages without text: {blank}. Scans require OCR."),
-            format!("Страниц без текста: {blank}. Для сканов требуется OCR."),
-        ));
-    }
-    notices.push(Message::new(
-        "Check the reading order in PDF columns and tables.",
-        "Проверьте порядок строк в колонках и таблицах PDF.",
-    ));
-    Ok(content.join("\n\n"))
 }
 
 /// Общий вывод для таблиц Word, Excel, CSV и JSON.

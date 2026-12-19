@@ -74,7 +74,9 @@ def smoke(directory: Path):
     version = manifest()["version"]
     tgz = directory / f"{NAME}-{version}.tgz"
     archive = directory / f"{NAME}-{version}-windows-x64.zip"
-    checksums(directory, {tgz.name, archive.name, "sbom.cdx.json"})
+    setup = directory / f"{NAME}-{version}-setup-x64.exe"
+    checksums(directory, {tgz.name, archive.name, setup.name, "sbom.cdx.json"})
+    check(setup.read_bytes()[:2] == b"MZ", "Missing Windows installer")
     sbom = (directory / "sbom.cdx.json").read_bytes()
     with zipfile.ZipFile(archive) as release:
         binary = release.read(EXE)

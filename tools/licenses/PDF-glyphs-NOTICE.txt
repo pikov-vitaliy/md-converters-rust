@@ -1,8 +1,9 @@
-PDF glyph data in pdf-extract 0.12.1
+PDF glyph data in anymd-pdf-extract 0.12.4
 
-The Rust crate supplies a generated table of glyph names and Unicode values.
-Its generator combines the lists below, resolves duplicate names and sorts
-the results. The application uses the crate as published.
+The crate includes the glyph tables and generator from pdf-extract 0.12.1
+without changes. The generator combines the lists below, resolves duplicate
+names and sorts the results. The application uses the published crate.
+https://crates.io/crates/anymd-pdf-extract/0.12.4
 https://docs.rs/crate/pdf-extract/0.12.1/source/src/glyphnames.rs
 https://docs.rs/crate/pdf-extract/0.12.1/source/src/glyphlist-export.py
 

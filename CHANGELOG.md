@@ -1,5 +1,19 @@
 # Changes
 
+## 1.0.3
+
+- Install for your Windows account and choose shortcuts in Start, on the desktop or both. The portable ZIP and npm launcher are still available.
+- If a combined Markdown file is too large or cannot be saved, the message stays on screen. You can still save the documents separately.
+- Updated PDF text extraction and removed the unmaintained `ttf-parser` dependency.
+- The release tools now support Authenticode signing. The installer and app in 1.0.3 are unsigned.
+
+### По-русски
+
+- Установите программу для своей учётной записи Windows. Выберите ярлыки в меню «Пуск», на рабочем столе или в обоих местах. Можно по-прежнему использовать ZIP или npm.
+- Если общий файл Markdown слишком большой или его не удалось записать, причина остаётся на экране. Документы можно сохранить по отдельности.
+- Обновили обработку текста PDF и убрали библиотеку `ttf-parser`, которую перестали поддерживать.
+- При подготовке выпуска теперь можно подписать программу и установщик через Authenticode. Версия 1.0.3 выходит без цифровой подписи.
+
 ## 1.0.2
 
 - The highlighted button shows how many Markdown files are ready to save. Check the destination below it or click the folder to change it before writing.

@@ -43,10 +43,38 @@ jobs:
       - run: git diff --exit-code -- assets/components.json
       - name: Build Windows executable
         run: .\tools\release.ps1 -Offline
+      - name: Verify and extract Inno Setup 7.1.1
+        shell: pwsh
+        run: |
+          $pkg = Join-Path $env:RUNNER_TEMP 'tools.innosetup.7.1.1.nupkg'
+          Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/tools.innosetup/7.1.1/tools.innosetup.7.1.1.nupkg' -OutFile $pkg
+          if ((Get-FileHash $pkg).Hash -ne '116cc1548c861f2f9bb9aef9b3017ed834e49804b6435853a8b6ba2e8f76ba67') {
+            throw 'Unexpected compiler package digest'
+          }
+          dotnet nuget verify $pkg --all
+          if ($LASTEXITCODE) { throw 'NuGet signature verification failed.' }
+          $dir = Join-Path $env:RUNNER_TEMP 'inno'
+          [IO.Compression.ZipFile]::ExtractToDirectory($pkg, $dir)
+          $compiler = Join-Path $dir 'tools\ISCC.exe'
+          if ((Get-AuthenticodeSignature $compiler).Status -ne 'Valid') { throw 'Untrusted compiler' }
+          "MD_CONVERTERS_ISCC=$compiler" >> $env:GITHUB_ENV
       - run: python tools/package.py
       - run: python tools/package.py --verify
       - name: Compare archives and test offline installation
         run: python tools/smoke.py
+      - name: Test per-user installation and removal in disposable folders
+        shell: pwsh
+        run: |
+          # 1.0.2 shipped as a ZIP. Use its files in a test-only installer
+          # with the same temporary app ID to exercise a version change.
+          $archive = Join-Path $env:RUNNER_TEMP 'md-1.0.2.zip'
+          $previous = Join-Path $env:RUNNER_TEMP 'md-1.0.2'
+          Invoke-WebRequest 'https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.2/md-converters-rust-1.0.2-windows-x64.zip' -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ne '6c3495860a4eb38f551816d70bad74f0ab6ec96464ba17014f6263247a4690f3') {
+            throw 'Unexpected previous version digest'
+          }
+          [IO.Compression.ZipFile]::ExtractToDirectory($archive, $previous)
+          .\tools\test_installer.ps1 -Iscc $env:MD_CONVERTERS_ISCC -PayloadDir (Resolve-Path .\dist\portable).Path -WorkDir (Join-Path $env:RUNNER_TEMP 'md-setup-check') -PreviousPayloadDir $previous
       - name: Validate CycloneDX 1.6 inventory
         shell: pwsh
         run: |
@@ -62,6 +90,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           path: |
+            dist/md-converters-rust-*-setup-x64.exe
             dist/md-converters-rust-*-windows-x64.zip
             dist/md-converters-rust-*.tgz
             dist/sbom.cdx.json

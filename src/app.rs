@@ -95,6 +95,13 @@ struct Entry {
     cancel: Arc<AtomicBool>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum CombineIssue {
+    Limit,
+    Write,
+}
+
 pub struct App {
     data: PathBuf,
     sender: Sender<Task>,
@@ -102,6 +109,7 @@ pub struct App {
     counter: u32,
     selected: Option<u32>,
     destination: Option<PathBuf>,
+    combine_issue: Option<CombineIssue>,
     metadata: bool,
     dark: bool,
     language: Language,
@@ -169,6 +177,7 @@ impl App {
             counter: 0,
             selected: None,
             destination: None,
+            combine_issue: None,
             metadata: settings.metadata,
             dark: settings.dark,
             language: settings.language,
@@ -347,6 +356,7 @@ impl App {
             }
             Request::Metadata { enabled } => {
                 self.metadata = enabled;
+                self.recheck_combine_issue(web);
                 self.settings(web, true);
             }
             Request::Select { id } => {
@@ -413,6 +423,7 @@ impl App {
                             "tooLargeWithMetadata":!output::metadata_fits(&entry.name, doc.markdown.len()),
                             "path":entry.saved.path(self.metadata).map(|p|p.to_string_lossy())}),
                         );
+                        self.recheck_combine_issue(web);
                     }
                 }
             }
@@ -430,6 +441,7 @@ impl App {
                 }
                 if let Some(entry) = self.files.remove(&id) {
                     entry.cancel.store(true, Ordering::Relaxed);
+                    self.recheck_combine_issue(web);
                 }
                 let was_selected = self.selected == Some(id);
                 if was_selected {
@@ -464,6 +476,7 @@ impl App {
                     f.cancel.store(true, Ordering::Relaxed);
                 }
                 self.files.clear();
+                self.combine_issue = None;
                 self.selected = None;
                 emit(web, json!({"event":"clear"}));
             }
@@ -777,6 +790,7 @@ impl App {
             Ok(doc) => {
                 let fits = output::metadata_fits(&entry.name, doc.markdown.len());
                 entry.result = Some(doc);
+                self.recheck_combine_issue(web);
                 emit(
                     web,
                     json!({"event":"state","id":id,"status":"ready","tooLargeWithMetadata":!fits}),
@@ -835,10 +849,31 @@ impl App {
         }
     }
 
-    fn write_file(path: &Path, body: &str) -> Result<PathBuf, Message> {
+    #[cfg(windows)]
+    fn save_path_too_long(path: &Path, error: &std::io::Error) -> bool {
+        use std::os::windows::ffi::OsStrExt;
+        const ERROR_FILENAME_EXCED_RANGE: i32 = 206;
+        const ERROR_INVALID_NAME: i32 = 123;
+        match error.raw_os_error() {
+            Some(ERROR_FILENAME_EXCED_RANGE) => true,
+            // Windows can also reject a 255-unit name after .x becomes .md.
+            Some(ERROR_INVALID_NAME) => path
+                .with_extension("md")
+                .file_name()
+                .is_some_and(|name| name.encode_wide().count() > 255),
+            _ => false,
+        }
+    }
+
+    fn write_file(path: &Path, body: &str, combined: bool) -> Result<PathBuf, Message> {
         save_new(path, body).map_err(|error| {
             use std::io::ErrorKind;
             let (en, ru) = match error.kind() {
+                #[cfg(windows)]
+                _ if Self::save_path_too_long(path, &error) => (
+                    "The file name or path is too long. Try a shorter name or another folder.",
+                    "Слишком длинное имя файла или путь. Сократите имя или выберите другую папку.",
+                ),
                 ErrorKind::NotFound => (
                     "Folder not found. Choose another folder.",
                     "Папка не найдена. Выберите другую папку.",
@@ -859,10 +894,17 @@ impl App {
                     "Проверьте свободное место и доступ к папке.",
                 ),
             };
-            Message::new(
-                format!("Could not save this file. {en}"),
-                format!("Не удалось сохранить файл. {ru}"),
-            )
+            if combined {
+                Message::new(
+                    format!("Could not save the combined file. {en}"),
+                    format!("Не удалось сохранить общий файл. {ru}"),
+                )
+            } else {
+                Message::new(
+                    format!("Could not save this file. {en}"),
+                    format!("Не удалось сохранить файл. {ru}"),
+                )
+            }
         })
     }
 
@@ -871,10 +913,9 @@ impl App {
         format!("{} {name}", self.language.pick("Saved:", "Сохранено:"))
     }
 
-    fn combine(&self, web: &WebView, window: &Window) {
+    fn combine_items(&self) -> Vec<(&str, Option<&str>)> {
         // IDs increase on insertion. BTreeMap keeps queue order even after removals.
-        let items: Vec<_> = self
-            .files
+        self.files
             .values()
             .map(|entry| {
                 (
@@ -882,9 +923,43 @@ impl App {
                     entry.result.as_ref().map(|doc| doc.markdown.as_str()),
                 )
             })
-            .collect();
-        let body = match output::combine(&items, self.metadata) {
+            .collect()
+    }
+
+    fn combine_failed(&mut self, web: &WebView, kind: CombineIssue, message: Message) {
+        self.combine_issue = Some(kind);
+        emit(
+            web,
+            json!({"event":"combineFailed","kind":kind,"message":message}),
+        );
+    }
+
+    fn recheck_combine_issue(&mut self, web: &WebView) {
+        let Some(issue) = self.combine_issue else {
+            return;
+        };
+        // A different folder for individual exports says nothing about the path
+        // chosen in the combined Save dialog. Only a successful retry proves it works.
+        if self.files.len() < 2
+            || (issue == CombineIssue::Limit
+                && output::check_combined(&self.combine_items(), self.metadata).is_ok())
+        {
+            self.combine_issue = None;
+            emit(web, json!({"event":"combineCleared"}));
+        }
+    }
+
+    fn combine(&mut self, web: &WebView, window: &Window) {
+        let body = match output::combine(&self.combine_items(), self.metadata) {
             Ok(body) => body,
+            Err(error @ output::CombineError::TooLarge) => {
+                let message = Message::new(
+                    error.explanation(Language::En),
+                    error.explanation(Language::Ru),
+                );
+                self.combine_failed(web, CombineIssue::Limit, message);
+                return;
+            }
             Err(error) => {
                 toast(web, error.explanation(self.language));
                 return;
@@ -904,15 +979,19 @@ impl App {
         let Some(path) = dialog.save_file() else {
             return;
         };
-        match Self::write_file(&path, &body) {
-            Ok(actual) => toast(web, self.saved_message(&actual)),
-            Err(error) => toast(web, error.for_language(self.language)),
+        match Self::write_file(&path, &body, true) {
+            Ok(actual) => {
+                self.combine_issue = None;
+                emit(web, json!({"event":"combined"}));
+                toast(web, self.saved_message(&actual));
+            }
+            Err(error) => self.combine_failed(web, CombineIssue::Write, error),
         }
     }
 
     fn write(&mut self, web: &WebView, id: u32, path: &Path) -> Result<PathBuf, String> {
         let body = self.content(id)?;
-        let actual = Self::write_file(path, &body).map_err(|why| {
+        let actual = Self::write_file(path, &body, false).map_err(|why| {
             // Keep the reason on this row after the temporary notification disappears.
             emit(web, json!({"event":"saveFailed","id":id,"message":why}));
             why.for_language(self.language).to_owned()
@@ -1059,6 +1138,51 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn long_markdown_names_get_specific_advice_only_for_length_errors() {
+        use std::io::Error;
+        let invalid = Error::from_raw_os_error(123);
+        let too_long = Error::from_raw_os_error(206);
+        let denied = Error::from_raw_os_error(5);
+        let fits = PathBuf::from(format!("{}.x", "я".repeat(252)));
+        let long = PathBuf::from(format!("{}.x", "я".repeat(253)));
+        assert!(!App::save_path_too_long(&fits, &invalid));
+        assert!(App::save_path_too_long(&long, &invalid));
+        assert!(App::save_path_too_long(&fits, &too_long));
+        assert!(!App::save_path_too_long(&long, &denied));
+        let file = std::env::temp_dir().join(long);
+        let message = App::write_file(&file, "example", true).unwrap_err();
+        assert!(message.en.contains("combined file") && message.en.contains("shorter name"));
+        assert!(message.ru.contains("общий файл") && message.ru.contains("Сократите имя"));
+        assert!(!file.with_extension("md").exists());
+    }
+
+    #[test]
+    fn combined_write_failure_is_bilingual_and_can_be_retried() {
+        let root = std::env::temp_dir().join(format!(
+            "md-combine-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let file = root.join("missing").join("group.md");
+        let error = App::write_file(&file, "example", true).unwrap_err();
+        assert!(error.en.contains("combined file") && error.en.contains("another folder"));
+        assert!(error.ru.contains("общий файл") && error.ru.contains("другую папку"));
+        assert!(!error.en.contains("group.md") && !error.ru.contains("group.md"));
+        assert!(!file.exists());
+        let separate = App::write_file(&file, "example", false).unwrap_err();
+        assert!(!separate.en.contains("combined") && !separate.ru.contains("общий"));
+        let saved = App::write_file(&root.join("group.md"), "example", true).unwrap();
+        assert_eq!(fs::read_to_string(&saved).unwrap(), "example");
+        fs::remove_file(saved).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
 
     #[test]
     fn metadata_choices_keep_separate_copies_until_the_text_changes() {

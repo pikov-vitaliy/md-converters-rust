@@ -82,4 +82,19 @@ function nextFailed(items, selectedId) {
   return items[(current + 1) % items.length];
 }
 
-if (typeof module !== "undefined") module.exports = { queueActions, nextFailed };
+// The combined file has no row of its own. Only the native exporter knows
+// whether an edit actually brought the serialized Markdown under the limit.
+function nextCombineError(previous, message) {
+  switch (message.event) {
+    case "combineFailed":
+      return { kind: message.kind, message: message.message };
+    case "combined":
+    case "combineCleared":
+    case "clear":
+      return null;
+    default:
+      return previous;
+  }
+}
+
+if (typeof module !== "undefined") module.exports = { queueActions, nextFailed, nextCombineError };

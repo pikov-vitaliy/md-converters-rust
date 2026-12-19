@@ -1,6 +1,6 @@
-"""Assemble and verify the portable ZIP and the optional npm launcher package.
+"""Build the Windows installer, portable ZIP and npm launcher package.
 
-Run after tools/release.ps1, with Python 3.11+ and npm on Windows x64.
+Run after tools/release.ps1 with Python 3.11+, npm and Inno Setup 7 on Windows x64.
 This command does not publish or install anything.
 """
 
@@ -160,11 +160,64 @@ def manifest() -> dict:
     return pkg
 
 
-def build() -> tuple[dict[str, bytes], dict[str, bytes]]:
+def check_signing(path: Path, signed: bool) -> None:
+    data = path.read_bytes()
+    check(4096 < len(data) < MAX_BYTES and data.startswith(b"MZ"), "Invalid Windows artifact")
+    pe = struct.unpack_from("<I", data, 60)[0]
+    check(pe + 24 + 152 <= len(data) and data[pe:pe+6] == b"PE\0\0\x64\x86",
+          "Expected an x64 executable")
+    check(struct.unpack_from("<H", data, pe + 24)[0] == 0x20B, "Expected PE32+")
+    # IMAGE_DIRECTORY_ENTRY_SECURITY in the PE32+ data directory.
+    security = struct.unpack_from("<II", data, pe + 24 + 112 + 8 * 4)
+    if not signed:
+        check(security == (0, 0), "Unsigned release cannot include a signed executable")
+        return
+    check(all(security), "Signed release requires embedded signatures")
+    subprocess.run([powershell(), "-NoProfile", "-NonInteractive", "-File",
+                    str(ROOT / "tools/sign.ps1"), "-FilePath", str(path), "-VerifyOnly"], check=True)
+
+
+def powershell() -> str:
+    return str(Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe")
+
+
+def setup_bytes(portable: dict[str, bytes], version: str, signed: bool, verify: bool) -> bytes:
+    stem = f"{NAME}-{version}-setup-x64"
+    if verify:
+        # Inno Setup embeds build times. Check the original file against the
+        # release checksum list in main() rather than signing a second time.
+        path = DIST / f"{stem}.exe"
+        check_signing(path, signed)
+        return path.read_bytes()
+    compiler = os.environ.get("MD_CONVERTERS_ISCC") or shutil.which("ISCC.exe")
+    if not compiler or not Path(compiler).is_absolute() or not Path(compiler).is_file():
+        raise RuntimeError("Set MD_CONVERTERS_ISCC to the full path of Inno Setup 7 ISCC.exe")
+    # Never pick up old or untracked files from dist/portable.
+    with tempfile.TemporaryDirectory(prefix="md-setup-") as work:
+        staging = Path(work)
+        payload = staging / "payload"
+        write_tree(payload, portable)
+        args = [compiler, "/Q", "/NI", f"/DAppVersion={version}", f"/DPayloadDir={payload}",
+                f"/O{staging}", f"/F{stem}"]
+        if signed:
+            signer = ROOT / "tools/sign.ps1"
+            check("$" not in str(signer) + powershell(), "Unsupported sign command path")
+            args += ["/DSignBuild=1",
+                     f"/Smdsign=$q{powershell()}$q -NoProfile -NonInteractive "
+                     f"-File $q{signer}$q -FilePath $f"]
+        subprocess.run([*args, str(ROOT / "tools/installer.iss")], check=True)
+        setup = staging / f"{stem}.exe"
+        check_signing(setup, signed)
+        return setup.read_bytes()
+
+
+def build(*, signed: bool = False, verify: bool = False) -> tuple[dict[str, bytes], dict[str, bytes]]:
     pkg = manifest()
     version = pkg["version"]
     meta = metadata()
-    exe = verify_exe(Path(meta["target_directory"]) / "release" / EXE, version)
+    exe_path = Path(meta["target_directory"]) / "release" / EXE
+    check_signing(exe_path, signed)
+    exe = verify_exe(exe_path, version)
     bom, licenses = inventory(meta, exe)
     common = {f: (ROOT / f).read_bytes() for f in ("LICENSE", "AUTHORS.md", "THIRD-PARTY-NOTICES.md")}
     common.update(licenses)
@@ -190,6 +243,7 @@ def build() -> tuple[dict[str, bytes], dict[str, bytes]]:
     check(len(tgz) < MAX_BYTES and len(portable_zip) < MAX_BYTES, "Review the distribution size")
 
     assets = {
+        f"{NAME}-{version}-setup-x64.exe": setup_bytes(portable, version, signed, verify),
         f"{NAME}-{version}-windows-x64.zip": portable_zip,
         f"{NAME}-{version}.tgz": tgz,
         "sbom.cdx.json": common["sbom.cdx.json"],
@@ -203,15 +257,16 @@ def build() -> tuple[dict[str, bytes], dict[str, bytes]]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", action="store_true", help="Repack and compare to dist without writing")
+    parser.add_argument("--signed", action="store_true", help="Require a trusted, timestamped release")
     args = parser.parse_args()
     check(os.name == "nt", "Build the release on Windows")
     check(DIST.resolve() == ROOT / "dist", "Use a local dist directory")
-    assets, portable = build()
+    assets, portable = build(signed=args.signed, verify=args.verify)
     output = {**assets, **{"portable/" + key: body for key, body in portable.items()}}
     if args.verify:
         for name, data in output.items():
             check((DIST / name).read_bytes() == data, f"Repack differs for {name}")
-        print("Verified both archives and the portable folder byte for byte.")
+        print("Verified both archives, the portable folder and the installer checksum.")
     else:
         write_tree(DIST, output)
     for name, data in assets.items():

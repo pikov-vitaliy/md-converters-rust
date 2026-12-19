@@ -71,13 +71,14 @@
             </button>
             <span id="batchHint"></span>
           </div>
-          <button class="outline" id="combine" data-action="combine" aria-describedby="combineHint" disabled>
+          <button class="outline" id="combine" data-action="combine" aria-describedby="combineHint combineError" disabled>
             <i data-icon="combine"></i><span data-ru="В один файл…">Combine into one…</span>
           </button>
           <span class="sr-only" id="combineHint"></span>
         </div>
       </aside>
       <div class="paper">
+        <div id="combineError" role="alert" aria-atomic="true"></div>
         <div class="docTitle">
           <button class="icon" data-action="queue" id="toggleQueue" aria-controls="queue" aria-expanded="true" aria-label="Hide file list" data-ru-aria-label="Скрыть список файлов" title="Hide file list" data-ru-title="Скрыть список файлов"><i data-icon="panel"></i></button>
           <div class="fileTitle"><h2 id="docName"></h2><small id="docInfo"></small></div>

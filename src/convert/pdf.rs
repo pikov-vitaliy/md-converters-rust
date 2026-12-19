@@ -1,0 +1,304 @@
+use super::{MAX_MARKDOWN, Result};
+use crate::locale::{Language, Message, Topic};
+use pdf_extract::{
+    Document, Object, ObjectId, PlainTextOutput, Stream, content::Content, output_doc_page,
+};
+use std::collections::BTreeMap;
+
+// anymd-pdf-extract stops following Form XObjects at this depth.
+const FORM_DEPTH: usize = 12;
+const SMALL_FORM_BYTES: usize = 4096;
+
+fn is_form(stream: &Stream) -> bool {
+    stream.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Form")
+}
+
+fn identity(values: &[Object]) -> bool {
+    values
+        .iter()
+        .map(|value| value.as_float().ok())
+        .eq([1.0, 0.0, 0.0, 1.0, 0.0, 0.0].map(Some))
+}
+
+fn untransformed(form: &Stream) -> bool {
+    match form.dict.get(b"Matrix") {
+        Ok(matrix) => matrix.as_array().is_ok_and(|values| identity(values)),
+        Err(_) => true,
+    }
+}
+
+fn small_form(form: &Stream) -> Option<Content> {
+    let bytes = form.get_plain_content_with_limit(SMALL_FORM_BYTES).ok()?;
+    Content::decode_strict(&bytes).ok()
+}
+
+// Only bypass a single call in unchanged coordinates with no text operators.
+// Even an empty text block may set the font or the leading before Do.
+fn form_link(doc: &Document, form: &Stream) -> Option<(ObjectId, bool)> {
+    let resources = form
+        .dict
+        .get_deref(b"Resources", doc)
+        .ok()?
+        .as_dict()
+        .ok()?;
+    let objects = resources.get_deref(b"XObject", doc).ok()?.as_dict().ok()?;
+    let mut plain = untransformed(form);
+    let mut child = None;
+    let mut saves = 0;
+    for op in small_form(form)?.operations {
+        match op.operator.as_str() {
+            "q" if op.operands.is_empty() => saves += 1,
+            "Q" if op.operands.is_empty() && saves > 0 => saves -= 1,
+            "cm" => plain &= identity(&op.operands),
+            "Do" => {
+                if child.is_some() || op.operands.len() != 1 {
+                    return None;
+                }
+                let name = op.operands.first()?.as_name().ok()?;
+                let id = objects.get(name).ok()?.as_reference().ok()?;
+                let target = doc.get_object(id).ok()?.as_stream().ok()?;
+                if !is_form(target) {
+                    return None;
+                }
+                target
+                    .dict
+                    .get_deref(b"Resources", doc)
+                    .ok()?
+                    .as_dict()
+                    .ok()?;
+                child = Some(id);
+            }
+            _ => plain = false,
+        }
+    }
+    Some((child?, plain && saves == 0))
+}
+
+// A terminal text fragment can be moved into the caller only when the font
+// dictionary is literally the same object. Equal font names are not enough.
+fn join_text(doc: &Document, parent: ObjectId, leaf: ObjectId) -> Option<Vec<u8>> {
+    let text = |id, caller| {
+        let form = doc.get_object(id).ok()?.as_stream().ok()?;
+        if !untransformed(form) {
+            return None;
+        }
+        let fonts = form
+            .dict
+            .get_deref(b"Resources", doc)
+            .ok()?
+            .as_dict()
+            .ok()?
+            .get(b"Font")
+            .ok()?
+            .as_reference()
+            .ok()?;
+        let mut content = small_form(form)?;
+        if caller && content.operations.pop()?.operator != "Do" {
+            return None;
+        }
+        // Check each stream independently. Joining must never make a leaf's
+        // text rely on the caller's font or line spacing.
+        let mut selected = false;
+        let mut leading = false;
+        let mut in_text = false;
+        for op in &content.operations {
+            match op.operator.as_str() {
+                "cm" if identity(&op.operands) => {}
+                "BT" if !in_text => in_text = true,
+                "ET" if in_text => in_text = false,
+                "Tm" | "Td" if in_text => {}
+                "TL" if in_text => leading = true,
+                "T*" if in_text && leading => {}
+                "Tf" if in_text => selected = true,
+                "Tj" | "TJ" if in_text && selected => {}
+                _ => return None,
+            }
+        }
+        (!in_text).then_some((fonts, content))
+    };
+    let (parent_fonts, mut first) = text(parent, true)?;
+    let (leaf_fonts, last) = text(leaf, false)?;
+    if parent_fonts != leaf_fonts {
+        return None;
+    }
+    first.operations.extend(last.operations);
+    let bytes = first.encode().ok()?;
+    (bytes.len() <= SMALL_FORM_BYTES).then_some(bytes)
+}
+
+fn compact_forms(doc: &mut Document) -> Result<()> {
+    let forms = doc.objects.iter().filter_map(|(&id, object)| {
+        let stream = object.as_stream().ok()?;
+        is_form(stream).then_some((id, stream))
+    });
+    if forms.clone().take(FORM_DEPTH + 1).count() <= FORM_DEPTH {
+        return Ok(());
+    }
+    // Keep this optional pass bounded. Follow each link once, without recursion.
+    let mut links: BTreeMap<_, _> = forms
+        .take(1024)
+        .filter_map(|(id, form)| Some((id, form_link(doc, form)?)))
+        .collect();
+    // Independent figures are common. Only rewrite forms if a chain really
+    // reaches the extractor's limit. The bounded walk also terminates on cycles.
+    if !links.keys().any(|&start| {
+        let mut current = start;
+        (0..FORM_DEPTH).all(|_| match links.get(&current) {
+            Some(&(next, _)) => {
+                current = next;
+                true
+            }
+            None => false,
+        })
+    }) {
+        return Ok(());
+    }
+    let mut resolved = BTreeMap::new();
+    while let Some(&start) = links.keys().next() {
+        let mut path = Vec::new();
+        let mut end = start;
+        while let Some((next, plain)) = links.remove(&end) {
+            path.push((end, plain));
+            end = next;
+        }
+        if path.iter().any(|&(id, _)| id == end) {
+            return Err(unreadable());
+        }
+        let (mut target, mut depth) = resolved.get(&end).copied().unwrap_or((end, 1));
+        for (id, plain) in path.into_iter().rev() {
+            if plain {
+                doc.objects.insert(id, Object::Reference(target));
+            } else if depth == 1
+                && let Some(bytes) = join_text(doc, id, target)
+            {
+                let stream = doc
+                    .get_object_mut(id)
+                    .and_then(Object::as_stream_mut)
+                    .map_err(|_| unreadable())?;
+                stream.set_plain_content(bytes);
+                target = id;
+            } else {
+                depth += 1;
+                target = id;
+            }
+            if depth > FORM_DEPTH {
+                return Err(Message::new(
+                    "Some PDF figures are nested too deeply to read all text. Flatten the figures and try again.",
+                    "Не удалось прочитать весь текст во вложенных рисунках PDF. Упростите вложенные рисунки и повторите попытку.",
+                ));
+            }
+            resolved.insert(id, (target, depth));
+        }
+    }
+    Ok(())
+}
+
+fn unreadable() -> Message {
+    Message::new(
+        "Could not read the PDF. Check for damage or password protection.",
+        "Не удалось прочитать PDF. Проверьте целостность файла и пароль.",
+    )
+}
+
+fn page_text(doc: &Document, id: ObjectId, number: u32) -> Option<String> {
+    // A blank page may omit Contents. A broken reference would also appear
+    // blank because lopdf silently skips missing streams when concatenating.
+    let page = doc.get_dictionary(id).ok()?;
+    if page.has(b"Contents") {
+        match page.get_deref(b"Contents", doc).ok()? {
+            Object::Stream(_) | Object::Null => {}
+            Object::Array(streams) => {
+                for stream in streams {
+                    doc.get_object(stream.as_reference().ok()?)
+                        .ok()?
+                        .as_stream()
+                        .ok()?;
+                }
+            }
+            _ => return None,
+        }
+    }
+    let mut text = String::new();
+    output_doc_page(doc, &mut PlainTextOutput::new(&mut text), number).ok()?;
+    Some(text)
+}
+
+fn read_pages(data: &[u8], language: Language) -> Result<(String, usize)> {
+    let mut doc = Document::load_mem(data).map_err(|_| unreadable())?;
+    if doc.is_encrypted() {
+        doc.decrypt("").map_err(|_| unreadable())?;
+    }
+    compact_forms(&mut doc)?;
+    // The crate's convenience function treats a page error as end of file.
+    // Check the page tree and read each page explicitly to avoid partial output.
+    let pages = doc.get_pages();
+    let declared = doc
+        .catalog()
+        .and_then(|catalog| catalog.get_deref(b"Pages", &doc))
+        .and_then(Object::as_dict)
+        .and_then(|tree| tree.get_deref(b"Count", &doc))
+        .and_then(Object::as_i64)
+        .map_err(|_| unreadable())?;
+    if declared != pages.len() as i64 || pages.is_empty() {
+        return Err(unreadable());
+    }
+    let mut content = String::new();
+    let mut blank = 0;
+    for (number, id) in pages {
+        let page = page_text(&doc, id, number).ok_or_else(|| {
+            Message::new(
+                format!("Could not read page {number} of the PDF. Check the file for damage."),
+                format!("Не удалось прочитать страницу {number} PDF. Проверьте целостность файла."),
+            )
+        })?;
+        let text = page.trim();
+        if text.is_empty() {
+            blank += 1;
+            continue;
+        }
+        if !content.is_empty() {
+            content.push_str("\n\n");
+        }
+        if declared > 1 {
+            let label = language.pick("Page", "Страница");
+            content.push_str(&format!("## {label} {number}\n\n"));
+        }
+        content.push_str(&text.replace('\u{c}', "\n\n"));
+        if content.len() > MAX_MARKDOWN {
+            return Err(Message::new(
+                "The result exceeds 6 MiB. Split the document into smaller parts.",
+                "Результат больше 6 МиБ. Разделите документ на части.",
+            )
+            .help(Topic::Limits));
+        }
+    }
+    Ok((content, blank))
+}
+
+pub(super) fn convert(
+    data: &[u8],
+    notices: &mut Vec<Message>,
+    language: Language,
+) -> Result<String> {
+    // Some malformed page dictionaries cause the extractor to panic. Discard
+    // the entire parser state before exposing any text to the caller.
+    let (content, blank) =
+        std::panic::catch_unwind(|| read_pages(data, language)).map_err(|_| unreadable())??;
+    if content.is_empty() {
+        return Err(Message::new(
+            "No text was found in the PDF. For scans, run optical character recognition (OCR) first.",
+            "В PDF не найден текст. Для скана сначала распознайте текст (OCR).",
+        ));
+    }
+    if blank > 0 {
+        notices.push(Message::new(
+            format!("Pages without text: {blank}. Scans require OCR."),
+            format!("Страниц без текста: {blank}. Для сканов требуется OCR."),
+        ));
+    }
+    notices.push(Message::new(
+        "Check the reading order in PDF columns and tables.",
+        "Проверьте порядок строк в колонках и таблицах PDF.",
+    ));
+    Ok(content)
+}

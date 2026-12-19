@@ -1,7 +1,7 @@
-MD Converters Desktop 1.0.2 for Windows 11 x64
+MD Converters Desktop 1.0.3 for Windows 11 x64
 
-1. Extract the complete ZIP to a folder you can write to.
-2. Double-click md-converters-rust.exe.
+1. If you downloaded a ZIP, extract it to a folder you can write to.
+2. Double-click md-converters-rust.exe or use the shortcut you chose in Setup.
 3. Drop a document into the window or choose Try an example.
 4. Check the preview and select Save .md.
 
@@ -24,16 +24,17 @@ If the window cannot open because WebView2 Runtime is missing, install the
 Evergreen Runtime from Microsoft.
 https://developer.microsoft.com/microsoft-edge/webview2/#download
 
-The executable is unsigned. Check the ZIP against SHA256SUMS.txt supplied
-alongside that ZIP. The checksum inside the ZIP covers the EXE.
+The installer and app are unsigned. Compare the SHA-256 of your download
+with SHA256SUMS.txt on the release page. The checksum inside the ZIP covers
+the app only.
 https://github.com/pikov-vitaliy/md-converters-rust/releases
 
-For distribution, use the complete ZIP from the public release. It includes
-licenses and source notices.
+To share the app, send the complete ZIP or installer with its licenses.
 The queue is not restored after closing. Save notes before you exit.
-Preferences and WebView2 data are stored in %LOCALAPPDATA%\Listok. Earlier
-Listok builds use the same folder. To remove the app, close it and delete
-the extracted application files. Keep any converted documents.
+Preferences and WebView2 data are stored in %LOCALAPPDATA%\Listok. The app
+used the name Listok in earlier versions. They share this folder. Close the app before removing it.
+For Setup, use Settings > Apps > Installed apps. For a ZIP, keep your documents
+and delete the extracted application files.
 
 Author: Vitaly Pikov
 Co-author: OpenAI Codex
