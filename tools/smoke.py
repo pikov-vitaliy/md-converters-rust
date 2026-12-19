@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import zipfile
 
+from inventory import ROOT
 from package import DIST, EXE, NAME, check, check_npm_readme, manifest
 
 
@@ -101,7 +102,10 @@ def smoke(directory: Path):
         readmes = {p.name: p.read_bytes() for p in installed.iterdir()
                    if p.is_file() and p.name.lower().split(".")[0] == "readme"}
         check_npm_readme(readmes)
-        print("Verified a single installed README.md with English first and Russian second.")
+        readme = readmes["README.md"]
+        check(readme == (ROOT / "README.md").read_bytes(), "Installed README differs from the release source")
+        print("Verified one installed README.md, English first and Russian second.")
+        print(f"Installed README matches the release source. SHA-256 {hashlib.sha256(readme).hexdigest()}")
         shims = [prefix / (NAME + end) for end in (".cmd", ".ps1")]
         check(all(p.is_file() for p in shims), "No Windows launcher")
         output = subprocess.check_output([str(shims[0]), "--version"], cwd=root, env=env)
