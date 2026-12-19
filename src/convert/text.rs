@@ -1,24 +1,35 @@
 use super::{MAX_CELLS, MAX_MARKDOWN, Result, table};
+use crate::locale::Topic;
+use crate::locale::{Language, Message};
 use encoding_rs::{Encoding, WINDOWS_1251};
 use mailparse::{MailHeaderMap, ParsedMail};
 use serde_json::Value;
 use std::io::{Cursor, Read};
 
-pub(super) fn decode(bytes: &[u8], notices: &mut Vec<String>) -> Result<String> {
+pub(super) fn decode(bytes: &[u8], notices: &mut Vec<Message>) -> Result<String> {
     let result = if let Some((enc, size)) = Encoding::for_bom(bytes) {
         let (s, failed) = enc.decode_without_bom_handling(&bytes[size..]);
         if failed {
-            return Err("Не удалось определить кодировку текста.".into());
+            return Err(Message::new(
+                "Could not decode the text.",
+                "Не удалось определить кодировку текста.",
+            ));
         }
         s.into_owned()
     } else if let Ok(s) = std::str::from_utf8(bytes) {
         s.to_owned()
     } else {
-        notices.push("Текст прочитан как Windows-1251. Проверьте кириллицу.".into());
+        notices.push(Message::new(
+            "The text was read as Windows-1251. Check the Cyrillic characters.",
+            "Текст прочитан как Windows-1251. Проверьте кириллицу.",
+        ));
         WINDOWS_1251.decode(bytes).0.into_owned()
     };
     if result.contains('\0') {
-        return Err("Вместо текста обнаружены двоичные данные.".into());
+        return Err(Message::new(
+            "The file contains binary data instead of plain text.",
+            "Вместо текста обнаружены двоичные данные.",
+        ));
     }
     Ok(result)
 }
@@ -26,11 +37,13 @@ pub(super) fn decode(bytes: &[u8], notices: &mut Vec<String>) -> Result<String> 
 pub(super) fn html(input: &str) -> Result<String> {
     // Загружаем только переданную строку. Внешние изображения и скрипты не нужны.
     let safe = ammonia::Builder::default()
+        .add_clean_content_tags(&["title"])
         .rm_tags(&["img", "picture", "source", "video", "audio"])
         .link_rel(None)
         .clean(input)
         .to_string();
-    htmd::convert(&safe).map_err(|_| "Не удалось преобразовать HTML.".into())
+    htmd::convert(&safe)
+        .map_err(|_| Message::new("Could not convert HTML.", "Не удалось преобразовать HTML."))
 }
 
 fn code(text: &str, language: &str) -> String {
@@ -74,17 +87,25 @@ pub(super) fn json(input: &str) -> Result<String> {
         }
     }
     Ok(code(
-        &serde_json::to_string_pretty(&value)
-            .map_err(|_| "Не удалось преобразовать JSON в текст.")?,
+        &serde_json::to_string_pretty(&value).map_err(|_| {
+            Message::new(
+                "Could not turn the JSON into text.",
+                "Не удалось преобразовать JSON в текст.",
+            )
+        })?,
         "json",
     ))
 }
 
 pub(super) fn notebook(input: &str) -> Result<String> {
     let value = super::json::parse(input, "IPYNB")?;
-    let cells = value["cells"]
-        .as_array()
-        .ok_or("В блокноте не найден список ячеек.")?;
+    let cells = value["cells"].as_array().ok_or_else(|| {
+        Message::new(
+            "No cells array was found in the notebook.",
+            "В блокноте не найден список ячеек.",
+        )
+        .help(Topic::Json)
+    })?;
     let lang = value["metadata"]["language_info"]["name"]
         .as_str()
         .unwrap_or("");
@@ -112,12 +133,15 @@ pub(super) fn notebook(input: &str) -> Result<String> {
     Ok(parts.join("\n\n"))
 }
 
-pub(super) fn xml(input: &str) -> Result<String> {
+pub(super) fn xml(input: &str, language: Language) -> Result<String> {
     let doc = roxmltree::Document::parse(input).map_err(|e| {
         let pos = e.pos();
-        format!(
-            "Ошибка в структуре XML. Проверьте строку {}, позицию {}.",
-            pos.row, pos.col
+        Message::new(
+            format!("Invalid XML. Check line {}, column {}.", pos.row, pos.col),
+            format!(
+                "Ошибка в структуре XML. Проверьте строку {}, позицию {}.",
+                pos.row, pos.col
+            ),
         )
     })?;
     if !matches!(doc.root_element().tag_name().name(), "rss" | "feed" | "RDF") {
@@ -134,7 +158,7 @@ pub(super) fn xml(input: &str) -> Result<String> {
         };
         let title = field(&["title"])
             .and_then(|n| n.text())
-            .unwrap_or("Публикация")
+            .unwrap_or(language.pick("Post", "Публикация"))
             .trim();
         let address = field(&["link"])
             .and_then(|n| n.attribute("href").or_else(|| n.text()))
@@ -171,28 +195,33 @@ fn mail_body(mail: &ParsedMail<'_>) -> Option<String> {
     }
 }
 
-fn letter(subject: &str, from: &str, date: &str, body: &str) -> Result<String> {
+fn letter(language: Language, subject: &str, from: &str, date: &str, body: &str) -> Result<String> {
     if body.trim().is_empty() {
-        return Err("Не удалось найти текст письма. Вложения не обрабатываются.".into());
+        return Err(Message::new(
+            "The message has no readable body. Attachments are skipped.",
+            "Не удалось найти текст письма. Вложения не обрабатываются.",
+        ));
     }
     let mut parts = vec![];
     if !subject.is_empty() {
         parts.push(format!("# {subject}"));
     }
     if !from.is_empty() {
-        parts.push(format!("**От:** {from}"));
+        parts.push(format!("**{}:** {from}", language.pick("From", "От")));
     }
     if !date.is_empty() {
-        parts.push(format!("**Дата:** {date}"));
+        parts.push(format!("**{}:** {date}", language.pick("Date", "Дата")));
     }
     parts.push(body.trim().to_owned());
     Ok(parts.join("\n\n"))
 }
 
-pub(super) fn eml(data: &[u8]) -> Result<String> {
-    let mail = mailparse::parse_mail(data).map_err(|_| "Ошибка чтения EML.")?;
+pub(super) fn eml(data: &[u8], language: Language) -> Result<String> {
+    let mail = mailparse::parse_mail(data)
+        .map_err(|_| Message::new("Could not read the EML file.", "Ошибка чтения EML."))?;
     let get = |key| mail.headers.get_first_value(key).unwrap_or_default();
     letter(
+        language,
         &get("Subject"),
         &get("From"),
         &get("Date"),
@@ -200,9 +229,9 @@ pub(super) fn eml(data: &[u8]) -> Result<String> {
     )
 }
 
-pub(super) fn msg(data: &[u8]) -> Result<String> {
-    let mut file =
-        cfb::CompoundFile::open(Cursor::new(data)).map_err(|_| "Не удалось открыть MSG.")?;
+pub(super) fn msg(data: &[u8], language: Language) -> Result<String> {
+    let mut file = cfb::CompoundFile::open(Cursor::new(data))
+        .map_err(|_| Message::new("Could not open the MSG file.", "Не удалось открыть MSG."))?;
     let mut property = |id: &str| -> String {
         for encoding in ["001F", "001E"] {
             let path = format!("/__substg1.0_{id}{encoding}");
@@ -233,5 +262,5 @@ pub(super) fn msg(data: &[u8]) -> Result<String> {
     let subject = property("0037");
     let from = property("0C1A");
     let body = property("1000");
-    letter(&subject, &from, "", &body)
+    letter(language, &subject, &from, "", &body)
 }

@@ -1,8 +1,8 @@
 //! Маленькие примеры, на которых можно отличить потерю данных от верной таблицы.
-use listok::convert::convert;
+use md_converters_rust::convert::convert;
 
 fn error(ext: &str, body: &str) -> String {
-    convert(ext, body.as_bytes()).unwrap_err()
+    convert(ext, body.as_bytes()).unwrap_err().ru
 }
 
 fn markdown(ext: &str, body: &str) -> String {
@@ -65,7 +65,7 @@ fn plausible_row_inside_a_valid_cell_gets_a_hint_without_changing_the_data() {
             format!("| A | B |\n| --- | --- |\n| 1 | x<br>2{sep}15 |\n")
         );
         assert_eq!(doc.notices.len(), 1);
-        assert!(doc.notices[0].contains("кавычк"));
+        assert!(doc.notices[0].ru.contains("кавычк"));
     }
     // Номер должен указывать на строку результата под заголовком.
     // CSV пропускает пустую физическую строку, но сохраняет поле с пробелом.
@@ -79,7 +79,7 @@ fn plausible_row_inside_a_valid_cell_gets_a_hint_without_changing_the_data() {
         let body = format!("{prefix}1;\"x\n2;15\"");
         let doc = convert("csv", body.as_bytes()).unwrap();
         assert_eq!(doc.notices.len(), 1);
-        assert!(doc.notices[0].contains(&format!("№{number}.")));
+        assert!(doc.notices[0].ru.contains(&format!("№{number}.")));
         assert_eq!(
             doc.markdown.lines().nth(number + 1),
             Some("| 1 | x<br>2;15 |")

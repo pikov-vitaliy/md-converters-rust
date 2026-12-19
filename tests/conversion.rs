@@ -1,6 +1,6 @@
 //! Небольшие документы строятся в памяти. Не требуется Office или сеть.
-use listok::convert::{FORMATS, MAX_MARKDOWN, convert};
-use listok::preview;
+use md_converters_rust::convert::{FORMATS, MAX_MARKDOWN, convert};
+use md_converters_rust::preview;
 use std::io::{Cursor, Write};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
@@ -42,7 +42,7 @@ fn slides_respect_main_order_and_ignore_section_indexes() {
         ),
     ]);
     let out = md("pptx", &body);
-    assert_eq!(out.trim(), "## Слайд 1\n\nНачало\n\n## Слайд 2\n\nИтог");
+    assert_eq!(out.trim(), "## Slide 1\n\nНачало\n\n## Slide 2\n\nИтог");
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn archive_keeps_text_and_excludes_nested_archives() {
     let d = convert("zip", &body).unwrap();
     assert!(d.markdown.contains("Первый") && d.markdown.contains("Второй"));
     assert!(!d.markdown.contains("SKIP"));
-    assert!(d.notices[0].contains("Пропущено: 2"));
+    assert!(d.notices[0].ru.contains("Пропущено: 2"));
 }
 
 #[test]
@@ -147,9 +147,9 @@ fn archive_skips_broken_tables_and_reports_both_sources() {
     ]);
     let doc = convert("zip", &data).unwrap();
     assert_eq!(doc.markdown, "# good.txt\n\nИсходный текст\n");
-    assert!(doc.notices[0].contains("Пропущено: 2"));
-    assert!(doc.notices[1].contains("bad.csv") && doc.notices[1].contains("кавычк"));
-    assert!(doc.notices[2].contains("bad.json") && doc.notices[2].contains("повтор"));
+    assert!(doc.notices[0].ru.contains("Пропущено: 2"));
+    assert!(doc.notices[1].ru.contains("bad.csv") && doc.notices[1].ru.contains("кавычк"));
+    assert!(doc.notices[2].ru.contains("bad.json") && doc.notices[2].ru.contains("повтор"));
 }
 
 #[test]
@@ -221,6 +221,7 @@ fn archive_file_limit_is_applied_before_collecting_output() {
     assert!(
         convert("zip", &package(&parts))
             .unwrap_err()
+            .ru
             .contains("200")
     );
 }
@@ -249,6 +250,7 @@ fn presentation_without_slide_list_has_clear_message() {
     assert!(
         convert("pptx", &doc)
             .unwrap_err()
+            .ru
             .contains("списка слайдов")
     );
 }
@@ -276,7 +278,7 @@ fn xml_and_json_errors_show_location_in_russian() {
         ("ipynb", "[\n?"),
         ("xml", "<a>\n</b>"),
     ] {
-        let msg = convert(ext, body.as_bytes()).unwrap_err();
+        let msg = convert(ext, body.as_bytes()).unwrap_err().ru;
         assert!(msg.contains("строку") && msg.contains("позицию"), "{msg}");
     }
 }
@@ -287,7 +289,7 @@ fn explicit_spaces_in_odt_are_bounded() {
         "content.xml",
         r#"<office><p>Текст<s c="6291456"/>Конец</p></office>"#,
     )]);
-    assert!(convert("odt", &body).unwrap_err().contains("6 МиБ"));
+    assert!(convert("odt", &body).unwrap_err().ru.contains("6 МиБ"));
 }
 
 #[test]
@@ -346,4 +348,49 @@ fn epub_supports_literal_percent_names_but_prefers_the_decoded_chapter() {
     assert_eq!(md("epub", &package(&parts)).trim(), "Кодированное имя");
     parts.push(("Book/Text/Я.xhtml", "<p>Обычное имя</p>"));
     assert_eq!(md("epub", &package(&parts)).trim(), "Обычное имя");
+}
+
+#[test]
+fn spreadsheet_date_and_duration_labels_survive_xlsx_input() {
+    let data = package(&[
+        (
+            "[Content_Types].xml",
+            r#"<Types><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>"#,
+        ),
+        (
+            "_rels/.rels",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
+        ),
+        (
+            "xl/workbook.xml",
+            r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Schedule" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+        ),
+        (
+            "xl/styles.xml",
+            r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="3"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="46"/></cellXfs></styleSheet>"#,
+        ),
+        (
+            "xl/worksheets/sheet1.xml",
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" s="1"><v>25569</v></c><c r="B1" s="2"><v>1.5</v></c></row></sheetData></worksheet>"#,
+        ),
+    ]);
+    use calamine::Reader;
+    calamine::Xlsx::new(Cursor::new(&data)).expect("test workbook opens");
+    assert!(md("xlsx", &data).contains("| 1970-01-01 | 36:00:00 |"));
+}
+
+#[test]
+fn web_page_titles_do_not_duplicate_the_heading_or_leak_into_the_body() {
+    let source = b"<!doctype html><html><head><title>Page title</title><style>body{}</style></head><body><h1>Page title</h1><p>Hello</p></body></html>";
+    assert_eq!(md("html", source), "# Page title\n\nHello\n");
+    for example in [
+        include_str!("../examples/practice.html"),
+        include_str!("../examples/practice.ru.html"),
+    ] {
+        assert!(md("html", example.as_bytes()).starts_with("# "));
+    }
 }

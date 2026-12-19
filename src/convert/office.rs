@@ -1,5 +1,7 @@
 //! Документы Office и EPUB читаются в памяти, без запуска редакторов.
 use super::{MAX_CELLS, MAX_MARKDOWN, Result, table, text};
+use crate::locale::Topic;
+use crate::locale::{Language, Message};
 use calamine::{Data, Reader, open_workbook_auto_from_rs};
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use roxmltree::{Document, Node};
@@ -11,37 +13,61 @@ type Package<'a> = ZipArchive<Cursor<&'a [u8]>>;
 const MAX_PART: u64 = 32 * 1024 * 1024;
 
 fn package(data: &[u8]) -> Result<Package<'_>> {
-    let zip =
-        ZipArchive::new(Cursor::new(data)).map_err(|_| "Файл повреждён или защищён паролем.")?;
+    let zip = ZipArchive::new(Cursor::new(data)).map_err(|_| {
+        Message::new(
+            "This document is damaged or password-protected.",
+            "Файл повреждён или защищён паролем.",
+        )
+    })?;
     if zip.len() > 10_000
         || zip
             .decompressed_size()
             .is_some_and(|size| size > 320 * 1024 * 1024)
     {
-        return Err("Документ слишком велик после распаковки.".into());
+        return Err(Message::new(
+            "The document is too large after decompression.",
+            "Документ слишком велик после распаковки.",
+        )
+        .help(Topic::Limits));
     }
     Ok(zip)
 }
 
 fn part(zip: &mut Package<'_>, name: &str) -> Result<String> {
-    let file = zip
-        .by_name(name)
-        .map_err(|_| format!("Не удалось открыть часть документа {name}."))?;
+    let file = zip.by_name(name).map_err(|_| {
+        Message::new(
+            format!("Could not open document part {name}."),
+            format!("Не удалось открыть часть документа {name}."),
+        )
+    })?;
     if file.size() > MAX_PART {
-        return Err("В документе слишком большой раздел.".into());
+        return Err(Message::new(
+            "A section in the document is too large.",
+            "В документе слишком большой раздел.",
+        )
+        .help(Topic::Limits));
     }
     let mut bytes = Vec::new();
     file.take(MAX_PART + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| "Ошибка чтения документа.")?;
+        .map_err(|_| Message::new("Could not read the document.", "Ошибка чтения документа."))?;
     if bytes.len() as u64 > MAX_PART {
-        return Err("Раздел документа больше 32 МиБ.".into());
+        return Err(Message::new(
+            "A section exceeds 32 MiB.",
+            "Раздел документа больше 32 МиБ.",
+        )
+        .help(Topic::Limits));
     }
     text::decode(&bytes, &mut Vec::new())
 }
 
 fn parse(xml: &str) -> Result<Document<'_>> {
-    Document::parse(xml).map_err(|_| "Внутренняя разметка документа повреждена.".to_owned())
+    Document::parse(xml).map_err(|_| {
+        Message::new(
+            "The internal document markup is damaged.",
+            "Внутренняя разметка документа повреждена.",
+        )
+    })
 }
 
 fn tag<'a>(n: Node<'a, '_>) -> &'a str {
@@ -248,7 +274,12 @@ pub(super) fn word(data: &[u8]) -> Result<String> {
     let body = doc
         .descendants()
         .find(|n| tag(*n) == "body")
-        .ok_or("В Word не найден основной текст.")?;
+        .ok_or_else(|| {
+            Message::new(
+                "The main body of the Word document is missing.",
+                "В Word не найден основной текст.",
+            )
+        })?;
     let mut parts = Vec::new();
     for item in body.descendants().filter(Node::is_element) {
         if !matches!(tag(item), "p" | "tbl")
@@ -287,14 +318,24 @@ fn slide_paths(zip: &mut Package<'_>) -> Result<Vec<String>> {
         .root_element()
         .children()
         .find(|n| tag(*n) == "sldIdLst")
-        .ok_or("В презентации нет списка слайдов.")?;
+        .ok_or_else(|| {
+            Message::new(
+                "The presentation is missing its slide list.",
+                "В презентации нет списка слайдов.",
+            )
+        })?;
     for n in list.children().filter(|n| tag(*n) == "sldId") {
         let id = n
             .attributes()
             .find(|a| a.name() == "id" && a.namespace().is_some())
-            .ok_or("Не указан номер слайда.")?
+            .ok_or_else(|| Message::new("A slide ID is missing.", "Не указан номер слайда."))?
             .value();
-        let target = *by_id.get(id).ok_or("Не найден слайд презентации.")?;
+        let target = *by_id.get(id).ok_or_else(|| {
+            Message::new(
+                "Could not find a slide in this presentation.",
+                "Не найден слайд презентации.",
+            )
+        })?;
         paths.push(if let Some(absolute) = target.strip_prefix('/') {
             absolute.to_string()
         } else {
@@ -304,7 +345,7 @@ fn slide_paths(zip: &mut Package<'_>) -> Result<Vec<String>> {
     Ok(paths)
 }
 
-pub(super) fn slides(data: &[u8]) -> Result<String> {
+pub(super) fn slides(data: &[u8], language: Language) -> Result<String> {
     let mut zip = package(data)?;
     let mut result = String::new();
     for (number, path) in slide_paths(&mut zip)?.iter().enumerate() {
@@ -328,50 +369,98 @@ pub(super) fn slides(data: &[u8]) -> Result<String> {
                 result.push_str("\n\n");
             }
             result.push_str(&format!(
-                "## Слайд {}\n\n{}",
+                "## {} {}\n\n{}",
+                language.pick("Slide", "Слайд"),
                 number + 1,
                 blocks.join("\n\n")
             ));
         }
         if result.len() > MAX_MARKDOWN {
-            return Err("Слишком много текста на слайдах.".into());
+            return Err(Message::new(
+                "The slides contain too much text.",
+                "Слишком много текста на слайдах.",
+            )
+            .help(Topic::Limits));
         }
     }
     Ok(result)
+}
+
+// Calamine decodes both Excel epochs without the optional chrono feature.
+// A duration can exceed one day and must not turn into a calendar date.
+fn excel_time(value: &calamine::ExcelDateTime) -> String {
+    let serial = value.as_f64();
+    if !serial.is_finite() || serial.abs() >= 2_958_466.0 {
+        return value.to_string();
+    }
+    if value.is_duration() {
+        let total = (serial.abs() * 86_400_000.0).round() as u64;
+        let sign = if serial < 0.0 && total > 0 { "-" } else { "" };
+        let hours = total / 3_600_000;
+        let minutes = total / 60_000 % 60;
+        let seconds = total / 1000 % 60;
+        let mut time = format!("{sign}{hours:02}:{minutes:02}:{seconds:02}");
+        if !total.is_multiple_of(1000) {
+            time.push_str(&format!(".{:03}", total % 1000));
+        }
+        return time;
+    }
+    // Calamine clamps negative serial dates to the epoch for both date systems.
+    // Preserve the actual number instead of inventing a day. Durations are handled above.
+    if serial < 0.0 {
+        return value.to_string();
+    }
+    let (year, month, day, hour, minute, second, ms) = value.to_ymd_hms_milli();
+    let clock_only = (year, month, day) == (1899, 12, 31) || day == 0;
+    let mut date = format!("{year:04}-{month:02}-{day:02}");
+    if (hour, minute, second, ms) != (0, 0, 0, 0) || clock_only {
+        if clock_only {
+            date.clear();
+        } else {
+            date.push(' ');
+        }
+        date.push_str(&format!("{hour:02}:{minute:02}:{second:02}"));
+        if ms != 0 {
+            date.push_str(&format!(".{ms:03}"));
+        }
+    }
+    date
 }
 
 pub(super) fn workbook(data: &[u8]) -> Result<String> {
     if data.starts_with(b"PK") {
         package(data)?;
     }
-    let mut book = open_workbook_auto_from_rs(Cursor::new(data))
-        .map_err(|_| "Не удалось открыть таблицу. Проверьте формат и пароль.")?;
+    let mut book = open_workbook_auto_from_rs(Cursor::new(data)).map_err(|_| {
+        Message::new(
+            "Could not open the spreadsheet. Check the format and password protection.",
+            "Не удалось открыть таблицу. Проверьте формат и пароль.",
+        )
+    })?;
     let mut out = String::new();
     for sheet in book.sheet_names() {
-        let range = book
-            .worksheet_range(&sheet)
-            .map_err(|_| format!("Не удалось прочитать лист «{sheet}»."))?;
+        let range = book.worksheet_range(&sheet).map_err(|_| {
+            Message::new(
+                format!("Could not read the sheet “{sheet}”."),
+                format!("Не удалось прочитать лист «{sheet}»."),
+            )
+        })?;
         if range.is_empty() {
             continue;
         }
         if range.width().saturating_mul(range.height()) > MAX_CELLS {
-            return Err(format!("На листе «{sheet}» больше 250 000 ячеек."));
+            return Err(Message::new(
+                format!("The sheet “{sheet}” exceeds 250,000 cells."),
+                format!("На листе «{sheet}» больше 250 000 ячеек."),
+            )
+            .help(Topic::Limits));
         }
         let mut rows: Vec<Vec<String>> = Vec::new();
         for row in range.rows() {
             let cells = row
                 .iter()
                 .map(|cell| match cell {
-                    Data::DateTime(value) => value
-                        .as_datetime()
-                        .map(|date| {
-                            if date.time() == Default::default() {
-                                date.date().to_string()
-                            } else {
-                                date.to_string()
-                            }
-                        })
-                        .unwrap_or_else(|| value.to_string()),
+                    Data::DateTime(value) => excel_time(value),
                     _ => cell.to_string(),
                 })
                 .collect();
@@ -379,7 +468,11 @@ pub(super) fn workbook(data: &[u8]) -> Result<String> {
         }
         out.push_str(&format!("## {sheet}\n\n{}\n", table(&rows)?));
         if out.len() > MAX_MARKDOWN {
-            return Err("Таблица очень большая. Разделите её на части.".into());
+            return Err(Message::new(
+                "The spreadsheet is too large. Split it into smaller parts.",
+                "Таблица очень большая. Разделите её на части.",
+            )
+            .help(Topic::Limits));
         }
     }
     Ok(out)
@@ -395,12 +488,18 @@ pub(super) fn open_document(data: &[u8]) -> Result<String> {
         for n in p.descendants() {
             match tag(n) {
                 "s" => {
-                    let count = attr(n, "c")
-                        .unwrap_or("1")
-                        .parse::<usize>()
-                        .map_err(|_| "Неверное количество пробелов в ODT.")?;
+                    let count = attr(n, "c").unwrap_or("1").parse::<usize>().map_err(|_| {
+                        Message::new(
+                            "Invalid space count in the ODT file.",
+                            "Неверное количество пробелов в ODT.",
+                        )
+                    })?;
                     if count > remaining.saturating_sub(s.len()) {
-                        return Err("Текст ODT больше 6 МиБ.".into());
+                        return Err(Message::new(
+                            "The ODT text exceeds 6 MiB.",
+                            "Текст ODT больше 6 МиБ.",
+                        )
+                        .help(Topic::Limits));
                     }
                     s.extend(std::iter::repeat_n(' ', count));
                 }
@@ -412,15 +511,20 @@ pub(super) fn open_document(data: &[u8]) -> Result<String> {
                         _ => continue,
                     };
                     if fragment.len() > remaining.saturating_sub(s.len()) {
-                        return Err("Текст ODT больше 6 МиБ.".into());
+                        return Err(Message::new(
+                            "The ODT text exceeds 6 MiB.",
+                            "Текст ODT больше 6 МиБ.",
+                        )
+                        .help(Topic::Limits));
                     }
                     s.push_str(fragment);
                 }
             }
         }
-        remaining = remaining
-            .checked_sub(s.len())
-            .ok_or("Текст ODT больше 6 МиБ.")?;
+        remaining = remaining.checked_sub(s.len()).ok_or_else(|| {
+            Message::new("The ODT text exceeds 6 MiB.", "Текст ODT больше 6 МиБ.")
+                .help(Topic::Limits)
+        })?;
         if s.trim().is_empty() {
             continue;
         }
@@ -445,7 +549,7 @@ pub(super) fn book(data: &[u8]) -> Result<String> {
         .descendants()
         .find(|n| tag(*n) == "rootfile")
         .and_then(|n| attr(n, "full-path"))
-        .ok_or("В EPUB нет оглавления.")?;
+        .ok_or_else(|| Message::new("The EPUB has no reading order.", "В EPUB нет оглавления."))?;
     let base = root.rsplit_once('/').map_or("", |(folder, _)| folder);
     let src = part(&mut zip, root)?;
     let opf = parse(&src)?;
@@ -475,16 +579,27 @@ pub(super) fn book(data: &[u8]) -> Result<String> {
             match segment {
                 "" | "." => {}
                 ".." => {
-                    names.pop().ok_or("Путь к главе выходит за границы EPUB.")?;
+                    names.pop().ok_or_else(|| {
+                        Message::new(
+                            "A chapter path leads outside the EPUB.",
+                            "Путь к главе выходит за границы EPUB.",
+                        )
+                    })?;
                     literal.pop();
                 }
                 _ => {
-                    let decoded = percent_decode_str(segment)
-                        .decode_utf8()
-                        .map_err(|_| "Не удалось прочитать имя главы EPUB.")?;
+                    let decoded = percent_decode_str(segment).decode_utf8().map_err(|_| {
+                        Message::new(
+                            "Could not decode an EPUB chapter name.",
+                            "Не удалось прочитать имя главы EPUB.",
+                        )
+                    })?;
                     if matches!(decoded.as_ref(), "." | "..") || decoded.contains(['/', '\\', '\0'])
                     {
-                        return Err("Недопустимое имя главы в EPUB.".into());
+                        return Err(Message::new(
+                            "Invalid chapter name in the EPUB.",
+                            "Недопустимое имя главы в EPUB.",
+                        ));
                     }
                     names.push(decoded.into_owned());
                     literal.push(segment.to_owned());
@@ -504,8 +619,47 @@ pub(super) fn book(data: &[u8]) -> Result<String> {
             out.push_str("\n\n");
         }
         if out.len() > MAX_MARKDOWN {
-            return Err("Книга слишком велика для обработки целиком.".into());
+            return Err(Message::new(
+                "This book is too large to process in one piece.",
+                "Книга слишком велика для обработки целиком.",
+            )
+            .help(Topic::Limits));
         }
     }
     Ok(out)
+}
+#[cfg(test)]
+mod tests {
+    use super::excel_time;
+    use calamine::{
+        ExcelDateTime,
+        ExcelDateTimeType::{DateTime, TimeDelta},
+    };
+
+    #[test]
+    fn excel_epochs_fractional_seconds_and_elapsed_hours_are_distinct() {
+        for (serial, kind, is_1904, expected) in [
+            (1.0, DateTime, false, "1900-01-01"),
+            (1.0, DateTime, true, "1904-01-02"),
+            (25569.5, DateTime, false, "1970-01-01 12:00:00"),
+            (
+                25569.0 + 1.123 / 86400.0,
+                DateTime,
+                false,
+                "1970-01-01 00:00:01.123",
+            ),
+            (1.5, TimeDelta, false, "36:00:00"),
+            (-0.5, TimeDelta, false, "-12:00:00"),
+            (0.25, TimeDelta, true, "06:00:00"),
+            (0.5, DateTime, false, "12:00:00"),
+            (-5.0, DateTime, false, "-5"),
+            (-1.5, DateTime, true, "-1.5"),
+        ] {
+            assert_eq!(
+                excel_time(&ExcelDateTime::new(serial, kind, is_1904)),
+                expected,
+                "{serial}"
+            );
+        }
+    }
 }

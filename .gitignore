@@ -1,6 +1,12 @@
-/target
-/Листок.exe
+/target/
+/dist/
+/node_modules/
+/*.exe
 /*.exe.WebView2/
-/Листок-*-Windows-x64.zip
+/*.zip
+/*.tgz
+/.env
+/.npmrc
+*.log
 __pycache__/
 .ruff_cache/

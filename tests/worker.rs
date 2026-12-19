@@ -1,11 +1,12 @@
 //! Проверяем настоящий дочерний процесс и его ответ, не открывая окно.
-use listok::convert::{Document, MAX_INPUT};
+use md_converters_rust::convert::{Document, MAX_INPUT};
+use md_converters_rust::locale::Message;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-fn run(path: &Path) -> Result<Document, String> {
-    let output = Command::new(env!("CARGO_BIN_EXE_listok"))
+fn run(path: &Path) -> Result<Document, Message> {
+    let output = Command::new(env!("CARGO_BIN_EXE_md-converters-rust"))
         .env("LISTOK_INTERNAL_DOCUMENT_PATH", path)
         .output()
         .unwrap();
@@ -43,12 +44,13 @@ fn worker_preserves_unicode_and_original_bytes() {
 fn worker_reports_missing_and_unsupported_documents() {
     let dir = directory("ошибки");
     assert_eq!(
-        run(&dir.join("нет.txt")).unwrap_err(),
+        run(&dir.join("нет.txt")).unwrap_err().ru,
         "Не удалось открыть файл. Файл не найден. Проверьте его имя и расположение."
     );
     assert!(
         run(&dir.join("нет.xyz"))
             .unwrap_err()
+            .ru
             .contains("не поддерживается")
     );
     fs::remove_dir(dir).unwrap();
@@ -62,7 +64,7 @@ fn worker_rejects_an_oversized_input_before_parsing() {
         .unwrap()
         .set_len(MAX_INPUT as u64 + 1)
         .unwrap();
-    assert!(run(&file).unwrap_err().contains("48 МиБ"));
+    assert!(run(&file).unwrap_err().ru.contains("48 МиБ"));
     fs::remove_file(file).unwrap();
     fs::remove_dir(dir).unwrap();
 }

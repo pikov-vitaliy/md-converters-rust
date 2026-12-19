@@ -1,111 +1,121 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
-  <title>Листок</title>
+  <title>MD Converters Desktop</title>
   <style>/*APP_STYLE*/</style>
 </head>
 <body>
   <header class="top">
-    <button class="brand" data-action="about" title="О программе" aria-label="О программе Листок"><span class="mark" aria-hidden="true"><!--LOGO--></span>Листок</button>
-    <div class="caption">Документы в Markdown</div>
+    <button class="brand" data-action="about" title="About" data-ru-title="О программе" aria-label="About MD Converters Desktop" data-ru-aria-label="О программе MD Converters Desktop"><span class="mark" aria-hidden="true"><!--LOGO--></span>MD Converters</button>
+    <div class="caption">Desktop</div>
     <div class="grow"></div>
-    <button class="flat" data-action="help" title="Справка (F1)"><i data-icon="help"></i>Справка</button>
+    <div class="languages" role="group" aria-label="Interface language" data-ru-aria-label="Язык интерфейса">
+      <button data-language="en" lang="en" aria-label="English" title="English" aria-pressed="true">EN</button>
+      <button data-language="ru" lang="ru" aria-label="Русский" title="Русский" aria-pressed="false">RU</button>
+    </div>
+    <button class="flat" data-action="help" title="Help (F1)" data-ru-title="Справка (F1)"><i data-icon="help"></i><span data-ru="Справка">Help</span></button>
     <span class="divider"></span>
-    <button class="icon" id="theme" data-action="theme" title="Включить тёмную тему" aria-label="Включить тёмную тему"><i data-icon="moon"></i></button>
+    <button class="icon" id="theme" data-action="theme" title="Switch to dark mode" data-ru-title="Включить тёмную тему" aria-label="Switch to dark mode" data-ru-aria-label="Включить тёмную тему"><i data-icon="moon"></i></button>
   </header>
   <main>
-    <section id="welcome" aria-label="Добавить документы">
+    <section id="welcome" aria-label="Add documents" data-ru-aria-label="Добавить документы">
       <div id="drop">
         <div class="picture" aria-hidden="true"><!--ART--><img src="/icon-source.png" alt=""></div>
-        <h1>Перетащите документы сюда</h1>
-        <p>Листок преобразует документы в Markdown на вашем компьютере.</p>
+        <h1 data-ru="Перетащите документы сюда">Drop documents here</h1>
+        <p data-ru="Преобразуйте файлы в Markdown на своём компьютере.">Convert files to Markdown on your computer.</p>
         <div class="choose">
-          <button class="primary" data-action="pickFiles" title="Ctrl+O"><i data-icon="filePlus"></i>Выбрать файлы</button>
-          <button class="outline" data-action="pickFolder" title="Добавить файлы из папки без подпапок"><i data-icon="folder"></i>Добавить папку</button>
+          <button class="primary" data-action="pickFiles" title="Ctrl+O"><i data-icon="filePlus"></i><span data-ru="Выбрать файлы">Choose files</span></button>
+          <button class="outline" data-action="pickFolder" title="Add files from a folder, excluding subfolders" data-ru-title="Добавить файлы из папки без подпапок"><i data-icon="folder"></i><span data-ru="Добавить папку">Add folder</span></button>
         </div>
-        <div class="formats">PDF, DOCX, XLSX, PPTX, HTML <button class="link" data-action="formats">Все форматы<i data-icon="right"></i></button></div>
+        <div class="formats">PDF, DOCX, XLSX, PPTX, HTML <button class="link" data-action="formats"><span data-ru="Все форматы">All formats</span><i data-icon="right"></i></button></div>
       </div>
       <div class="shortcuts">
         <button data-action="paste" class="shortcut">
           <span class="tile blue"><i data-icon="clipboard"></i></span>
-          <span><b>Вставить текст</b><small>Из буфера обмена или вручную</small></span><kbd>Ctrl+V</kbd>
+          <span><b data-ru="Вставить текст">Paste text</b><small data-ru="Из буфера обмена или вручную">Type or paste a note</small></span><kbd>Ctrl+V</kbd>
         </button>
         <button data-action="example" class="shortcut">
           <span class="tile orange"><i data-icon="book"></i></span>
-          <span><b>Открыть пример</b><small>План занятия по Rust</small></span><i data-icon="right"></i>
+          <span><b data-ru="Открыть пример">Try an example</b><small data-ru="План занятия по Rust">Rust workshop handout</small></span><i data-icon="right"></i>
         </button>
       </div>
     </section>
     <section id="work" hidden>
       <aside id="queue">
-        <div class="queueTitle"><h2>Файлы <span id="count"></span></h2>
-          <button class="icon" data-action="clear" title="Очистить список" aria-label="Очистить список"><i data-icon="trash"></i></button>
+        <div class="queueTitle"><h2><span data-ru="Файлы">Files</span> <span id="count"></span></h2>
+          <button class="icon" data-action="clear" title="Clear queue" data-ru-title="Очистить список" aria-label="Clear queue" data-ru-aria-label="Очистить список"><i data-icon="trash"></i></button>
         </div>
         <div class="queueActions">
-          <button class="outline grow" data-action="pickFiles" title="Ctrl+O"><i data-icon="plus"></i>Добавить</button>
-          <button class="outline icon" data-action="pickFolder" title="Добавить папку" aria-label="Добавить папку"><i data-icon="folder"></i></button>
-          <button class="outline icon" data-action="paste" title="Вставить текст" aria-label="Вставить текст"><i data-icon="clipboard"></i></button>
+          <button class="outline grow" data-action="pickFiles" title="Ctrl+O"><i data-icon="plus"></i><span data-ru="Добавить">Add</span></button>
+          <button class="outline icon" data-action="pickFolder" title="Add folder" data-ru-title="Добавить папку" aria-label="Add folder" data-ru-aria-label="Добавить папку"><i data-icon="folder"></i></button>
+          <button class="outline icon" data-action="paste" title="Paste text" data-ru-title="Вставить текст" aria-label="Paste text" data-ru-aria-label="Вставить текст"><i data-icon="clipboard"></i></button>
         </div>
-        <div id="files" aria-label="Список документов"></div>
+        <div id="files" aria-label="Document queue" data-ru-aria-label="Список документов"></div>
         <div class="queueBottom">
           <div class="progress" aria-hidden="true"><span id="bar"></span></div>
           <p id="summary" aria-live="polite"></p>
-          <button class="outline" id="saveAll" data-action="saveAll"><i data-icon="stack"></i>Сохранить всё</button>
+          <button class="outline" id="combine" data-action="combine" aria-describedby="combineHint" disabled>
+            <i data-icon="combine"></i><span data-ru="В один файл…">Combine into one…</span>
+          </button>
+          <span class="sr-only" id="combineHint"></span>
+          <button class="outline" id="saveAll" data-action="saveAll"><i data-icon="stack"></i><span data-ru="Сохранить отдельно">Save separately</span></button>
         </div>
       </aside>
       <div class="paper">
         <div class="docTitle">
-          <button class="icon" data-action="queue" id="toggleQueue" aria-controls="queue" aria-expanded="true" aria-label="Скрыть список файлов" title="Скрыть список файлов"><i data-icon="panel"></i></button>
+          <button class="icon" data-action="queue" id="toggleQueue" aria-controls="queue" aria-expanded="true" aria-label="Hide file list" data-ru-aria-label="Скрыть список файлов" title="Hide file list" data-ru-title="Скрыть список файлов"><i data-icon="panel"></i></button>
           <div class="fileTitle"><h2 id="docName"></h2><small id="docInfo"></small></div>
           <div class="tools" id="tools">
-            <button class="icon outline" data-action="copy" aria-label="Скопировать Markdown" title="Скопировать Markdown"><i data-icon="copy"></i></button>
+            <button class="icon outline" data-action="copy" aria-label="Copy Markdown" data-ru-aria-label="Скопировать Markdown" title="Copy Markdown" data-ru-title="Скопировать Markdown"><i data-icon="copy"></i></button>
             <div class="combo">
-              <button class="primary" data-action="save" id="save" title="Ctrl+S"><i data-icon="save"></i>Сохранить .md</button>
-              <button class="primary icon" title="Сохранить как… (Ctrl+Shift+S)" aria-label="Сохранить как…" data-action="saveAs"><i data-icon="more"></i></button>
+              <button class="primary" data-action="save" id="save" title="Ctrl+S"><i data-icon="save"></i><span data-ru="Сохранить .md">Save .md</span></button>
+              <button class="primary icon" title="Save as… (Ctrl+Shift+S)" data-ru-title="Сохранить как… (Ctrl+Shift+S)" aria-label="Save as…" data-ru-aria-label="Сохранить как…" data-action="saveAs"><i data-icon="more"></i></button>
             </div>
           </div>
         </div>
         <div id="views" hidden>
           <div class="tabrow">
-            <div role="group" class="tabs" aria-label="Вид документа">
-              <button data-action="view" aria-pressed="true" id="view"><i data-icon="eye"></i>Просмотр</button>
+            <div role="group" class="tabs" aria-label="Document view" data-ru-aria-label="Вид документа">
+              <button data-action="view" aria-pressed="true" id="view"><i data-icon="eye"></i><span data-ru="Просмотр">Preview</span></button>
               <button data-action="code" aria-pressed="false" id="code"><i data-icon="code"></i>Markdown</button>
-              <button data-action="split" aria-pressed="false" id="split" title="Разметка и результат рядом"><i data-icon="split"></i>Рядом</button>
+              <button data-action="split" aria-pressed="false" id="split" title="Show Markdown and preview side by side" data-ru-title="Разметка и результат рядом"><i data-icon="split"></i><span data-ru="Рядом">Split</span></button>
             </div>
-            <button class="link" data-action="reveal" id="reveal" title="Открыть папку результата" aria-label="Открыть папку результата" hidden><i data-icon="folder"></i><span>В папку</span></button>
+            <button class="link" data-action="reveal" id="reveal" title="Open containing folder" data-ru-title="Открыть папку результата" aria-label="Open containing folder" data-ru-aria-label="Открыть папку результата" hidden><i data-icon="folder"></i><span data-ru="В папку">Folder</span></button>
           </div>
           <div id="notes" hidden></div>
           <div id="panes">
-            <textarea id="editor" aria-label="Текст Markdown" spellcheck="false" hidden></textarea>
-            <article id="render" tabindex="0" aria-label="Просмотр документа"></article>
+            <textarea id="editor" aria-label="Markdown source" data-ru-aria-label="Текст Markdown" spellcheck="false" hidden></textarea>
+            <article id="render" tabindex="0" aria-label="Document preview" data-ru-aria-label="Просмотр документа"></article>
           </div>
         </div>
         <div id="placeholder" role="status"><i data-icon="document"></i><b id="waiting"></b><p id="details"></p>
-          <div id="recovery" hidden><button class="outline" data-action="retry" id="retry"><i data-icon="undo"></i>Повторить</button>
-          <button class="link" id="errorHelp" data-action="errorHelp">Форматы и ограничения</button></div>
+          <div id="recovery" hidden><button class="outline" data-action="retry" id="retry"><i data-icon="undo"></i><span data-ru="Повторить">Retry</span></button>
+          <button class="link" id="errorHelp" data-action="errorHelp">Formats and limits</button></div>
         </div>
       </div>
     </section>
     <section class="destination">
       <i data-icon="folder"></i>
-      <span class="target"><small>Куда сохранить</small><span id="folder">Рядом с исходными файлами</span></span>
-      <button class="link" data-action="pickOutput">Изменить</button>
-      <button class="icon" id="reset" data-action="resetOutput" title="Снова сохранять рядом с оригиналами" aria-label="Сбросить папку" hidden><i data-icon="undo"></i></button>
-      <label class="metadata" title="Добавить в начало .md название исходного файла и конвертера"><input type="checkbox" id="meta"><span></span>Метаданные</label>
+      <span class="target"><small data-ru="Куда сохранить">Save to</small><span id="folder">Next to the original files</span></span>
+      <button class="link" data-action="pickOutput" data-ru="Изменить">Change</button>
+      <button class="icon" id="reset" data-action="resetOutput" title="Save next to the original files again" data-ru-title="Снова сохранять рядом с оригиналами" aria-label="Reset output folder" data-ru-aria-label="Сбросить папку" hidden><i data-icon="undo"></i></button>
+      <label class="metadata" title="Include source and converter names at the top of the Markdown file" data-ru-title="Добавить в начало .md название исходного файла и конвертера"><input type="checkbox" id="meta"><span class="switch"></span><span data-ru="Метаданные">Metadata</span></label>
     </section>
   </main>
-  <footer><i data-icon="lock"></i>Всё на вашем компьютере<span class="dot"></span>Оригиналы останутся без изменений<span class="grow"></span><button class="link" data-action="about" id="version" title="О программе"></button></footer>
-  <!--HELP-->
+  <footer><i data-icon="lock"></i><span data-ru="Локальная обработка">Processed locally</span><span class="dot"></span><span data-ru="Оригиналы останутся без изменений">Original files stay unchanged</span><span class="grow"></span><button class="link" data-action="about" id="version" title="About" data-ru-title="О программе"></button></footer>
+  <template id="help-en"><!--HELP--></template>
+  <template id="help-ru"><!--HELP_RU--></template>
+  <div id="guide"></div>
   <dialog id="paste" aria-labelledby="pasteTitle">
-    <div class="dialogHead"><h2 id="pasteTitle">Добавить текст</h2><button class="icon" data-action="close" aria-label="Закрыть"><i data-icon="close"></i></button></div>
-    <textarea id="pasted" spellcheck="false" placeholder="Напишите текст или вставьте его с помощью Ctrl+V" aria-label="Новый текст" aria-describedby="pasteStatus"></textarea>
+    <div class="dialogHead"><h2 id="pasteTitle" data-ru="Добавить текст">Add text</h2><button class="icon" data-action="close" aria-label="Close" data-ru-aria-label="Закрыть"><i data-icon="close"></i></button></div>
+    <textarea id="pasted" spellcheck="false" placeholder="Type here or press Ctrl+V to paste" data-ru-placeholder="Напишите текст или вставьте его с помощью Ctrl+V" aria-label="New text" data-ru-aria-label="Новый текст" aria-describedby="pasteStatus"></textarea>
     <p id="pasteStatus" role="status"></p>
-    <div class="dialogBottom"><button class="outline" data-action="close">Назад</button><button class="primary" id="insert" data-action="insert" disabled>Добавить</button></div>
+    <div class="dialogBottom"><button class="outline" data-action="close" data-ru="Назад">Back</button><button class="primary" id="insert" data-action="insert" disabled data-ru="Добавить">Add</button></div>
   </dialog>
-  <div id="hover" hidden><i data-icon="filePlus"></i>Отпустите, чтобы добавить файлы</div>
+  <div id="hover" hidden><i data-icon="filePlus"></i><span data-ru="Отпустите, чтобы добавить файлы">Release to add files</span></div>
   <div id="message" role="status" hidden></div>
   <script src="/app.js"></script>
 </body>

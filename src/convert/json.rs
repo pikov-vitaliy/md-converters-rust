@@ -1,5 +1,6 @@
-//! JSON и IPYNB используют один разбор. При обычном чтении в Value
-//! повторный ключ успел бы заменить первое значение ещё до проверки.
+//! Detect duplicate keys before they can overwrite values in JSON and notebooks.
+use crate::locale::Message;
+use crate::locale::Topic;
 use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value, map::Entry};
 use std::fmt;
@@ -12,11 +13,15 @@ pub(super) fn parse(input: &str, format: &str) -> super::Result<Value> {
         .and_then(|value| parser.end().map(|()| value));
     result.map_err(|error| {
         let detail = if reader.duplicate {
-            "В одном объекте повторяется ключ. Укажите разные имена полей"
+            Message::new(
+                "Duplicate key in one object. Give each field a unique name",
+                "В одном объекте повторяется ключ. Укажите разные имена полей",
+            )
+            .help(Topic::Json)
         } else if error.is_eof() {
-            "Файл обрывается"
+            Message::new("Unexpected end of file", "Файл обрывается").help(Topic::Json)
         } else {
-            "Нарушена структура"
+            Message::new("Invalid structure", "Нарушена структура").help(Topic::Json)
         };
         let row = error.line().max(1);
         let line = input.split('\n').nth(row - 1).unwrap_or_default();
@@ -28,7 +33,17 @@ pub(super) fn parse(input: &str, format: &str) -> super::Result<Value> {
             line.floor_char_boundary(error.column().saturating_sub(1))
         };
         let column = line[..before].chars().count() + 1;
-        format!("Ошибка в {format}. {detail}. Проверьте строку {row}, позицию {column}.")
+        Message::new(
+            format!(
+                "Invalid {format}. {}. Check line {row}, column {column}.",
+                detail.en
+            ),
+            format!(
+                "Ошибка в {format}. {}. Проверьте строку {row}, позицию {column}.",
+                detail.ru
+            ),
+        )
+        .help(Topic::Json)
     })
 }
 
@@ -49,7 +64,7 @@ impl<'de> Visitor<'de> for &mut Reader {
     type Value = Value;
 
     fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str("значение JSON")
+        out.write_str("a JSON value")
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
@@ -61,7 +76,7 @@ impl<'de> Visitor<'de> for &mut Reader {
                 }
                 Entry::Occupied(_) => {
                     self.duplicate = true;
-                    return Err(A::Error::custom("повторный ключ"));
+                    return Err(A::Error::custom("duplicate key"));
                 }
             }
         }

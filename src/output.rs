@@ -1,4 +1,5 @@
-//! Сохраняем только новые Markdown-файлы. Существующие файлы остаются на месте.
+//! Create new Markdown files without overwriting existing documents.
+use crate::{convert::MAX_MARKDOWN, locale::Language};
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
@@ -9,7 +10,7 @@ pub fn suggested_name(path: &Path) -> String {
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or("Документ");
+        .unwrap_or("Document");
     format!("{stem}.md")
 }
 
@@ -22,7 +23,7 @@ pub fn save_new(requested: &Path, content: &str) -> io::Result<PathBuf> {
         } else {
             parent.join(format!("{} ({index}).md", name.to_string_lossy()))
         };
-        // Атомарное создание защищает и от гонки при двух одновременных сохранениях.
+        // Exclusive creation also handles two saves racing for the same path.
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
                 let result = file
@@ -41,11 +42,106 @@ pub fn save_new(requested: &Path, content: &str) -> io::Result<PathBuf> {
     }
     Err(io::Error::new(
         io::ErrorKind::AlreadyExists,
-        "Выберите другое имя",
+        "Choose a different file name",
     ))
 }
 
-pub fn add_metadata(name: &str, body: &str) -> String {
-    let source = serde_json::to_string(name).expect("Имя сериализуется как строка JSON");
-    format!("---\nsource: {source}\nconverter: Листок\n---\n\n{body}")
+pub fn add_metadata(name: &str, body: &str) -> Option<String> {
+    let source = serde_json::to_string(name).expect("strings are valid JSON");
+    let mut result = format!("---\nsource: {source}\nconverter: MD Converters Desktop\n---\n\n");
+    if body.len().saturating_add(result.len()) > MAX_MARKDOWN {
+        return None;
+    }
+    result.push_str(body);
+    Some(result)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CombineError {
+    TooFew,
+    Incomplete,
+    TooLarge,
+}
+
+impl CombineError {
+    pub fn explanation(&self, language: Language) -> &'static str {
+        match self {
+            Self::TooFew => language.pick(
+                "Add at least two documents to combine them.",
+                "Для объединения добавьте хотя бы два документа.",
+            ),
+            Self::Incomplete => language.pick(
+                "Wait for all documents to finish. Retry or remove any failed files.",
+                "Дождитесь обработки всех документов. Исправьте ошибки или уберите проблемные файлы.",
+            ),
+            Self::TooLarge => language.pick(
+                "The combined file would exceed 6 MiB. Save the documents in smaller groups.",
+                "Общий файл получится больше 6 МиБ. Сохраните документы небольшими группами.",
+            ),
+        }
+    }
+}
+
+fn display_name(name: &str) -> String {
+    name.rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .map(|ch| {
+            if ch.is_control() || matches!(ch, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect()
+}
+
+fn heading(name: &str) -> String {
+    let mut escaped = String::new();
+    for ch in name.chars() {
+        if "\\`*_{}[]<>()#!|~&".contains(ch) {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
+}
+
+/// Combine the current bodies in queue order. A missing body represents a
+/// failed or unfinished conversion. Never write a partial selection.
+pub fn combine(items: &[(&str, Option<&str>)], metadata: bool) -> Result<String, CombineError> {
+    if items.iter().any(|(_, body)| body.is_none()) {
+        return Err(CombineError::Incomplete);
+    }
+    if items.len() < 2 {
+        return Err(CombineError::TooFew);
+    }
+    let names: Vec<_> = items.iter().map(|(name, _)| display_name(name)).collect();
+    let mut output = String::new();
+    let mut append = |text: &str| {
+        if text.len() > MAX_MARKDOWN - output.len() {
+            return Err(CombineError::TooLarge);
+        }
+        output.push_str(text);
+        Ok(())
+    };
+    if metadata {
+        let sources = serde_json::to_string(&names).expect("strings are valid JSON");
+        append(&format!(
+            "---\nsources: {sources}\nconverter: MD Converters Desktop\n---\n\n"
+        ))?;
+    }
+    for (index, ((_, body), name)) in items.iter().zip(names).enumerate() {
+        if index != 0 {
+            append("\n---\n\n")?;
+        }
+        append(&format!("## {}. {}\n\n", index + 1, heading(&name)))?;
+        let body = body.ok_or(CombineError::Incomplete)?;
+        append(body)?;
+        if !body.ends_with('\n') {
+            append("\n")?;
+        }
+    }
+    Ok(output)
 }

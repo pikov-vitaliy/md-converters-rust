@@ -1,7 +1,8 @@
 //! Команды из окна. Пути к файлам приходят от Windows, а не из разметки документа.
 use crate::{Event, worker::Task};
-use listok::{
+use md_converters_rust::{
     convert::{self, Document, FORMATS, extension},
+    locale::{Language, Message},
     output::{self, save_new, suggested_name},
     preview,
 };
@@ -23,7 +24,8 @@ use wry::WebView;
 
 const MAX_FILES: usize = 100;
 const MAX_QUEUE_BYTES: usize = 96 * 1024 * 1024;
-const EXAMPLE: &[u8] = include_bytes!("../examples/practice.html");
+const EXAMPLE_EN: &[u8] = include_bytes!("../examples/practice.html");
+const EXAMPLE_RU: &[u8] = include_bytes!("../examples/practice.ru.html");
 
 #[derive(Deserialize)]
 #[serde(tag = "cmd", rename_all = "camelCase")]
@@ -38,6 +40,7 @@ pub enum Request {
     Components,
     Text { body: String },
     Draft { dirty: bool },
+    Language { language: Language },
     Theme { dark: bool },
     Metadata { enabled: bool },
     Select { id: u32 },
@@ -49,6 +52,7 @@ pub enum Request {
     Copy { id: u32 },
     Save { id: u32, ask: bool },
     SaveAll,
+    Combine,
     Reveal { id: u32 },
 }
 
@@ -74,8 +78,21 @@ pub struct App {
     destination: Option<PathBuf>,
     metadata: bool,
     dark: bool,
+    language: Language,
     initialized: bool,
     draft: bool,
+}
+
+fn example_document(language: Language, used: usize) -> Result<(u64, Document), Message> {
+    let source = language.pick(EXAMPLE_EN, EXAMPLE_RU);
+    let doc = convert::convert("html", source)?;
+    if used.saturating_add(doc.markdown.len()) > MAX_QUEUE_BYTES {
+        return Err(Message::new(
+            "The queue is full. Remove some files, then open the example again.",
+            "Очередь заполнена. Уберите часть файлов, затем снова откройте пример.",
+        ));
+    }
+    Ok((source.len() as u64, doc))
 }
 
 fn emit(web: &WebView, message: Value) {
@@ -88,7 +105,7 @@ fn toast(web: &WebView, text: impl AsRef<str>) {
 
 fn confirm(window: &Window, text: &str) -> bool {
     MessageDialog::new()
-        .set_title("Листок")
+        .set_title("MD Converters Desktop")
         .set_description(text)
         .set_parent(window)
         .set_buttons(MessageButtons::YesNo)
@@ -96,12 +113,29 @@ fn confirm(window: &Window, text: &str) -> bool {
         == MessageDialogResult::Yes
 }
 
-impl App {
-    pub fn new(data: PathBuf, sender: Sender<Task>) -> Self {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Preferences {
+    dark: bool,
+    metadata: bool,
+    pub language: Language,
+}
+
+impl Preferences {
+    pub fn read(data: &Path) -> Self {
         let settings: Value = fs::read(data.join("settings.json"))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        Self {
+            metadata: settings["metadata"].as_bool().unwrap_or(false),
+            dark: settings["dark"].as_bool().unwrap_or(false),
+            language: Language::from_code(settings["language"].as_str().unwrap_or_default()),
+        }
+    }
+}
+
+impl App {
+    pub fn new(data: PathBuf, sender: Sender<Task>, settings: Preferences) -> Self {
         Self {
             data,
             sender,
@@ -109,8 +143,9 @@ impl App {
             counter: 0,
             selected: None,
             destination: None,
-            metadata: settings["metadata"].as_bool().unwrap_or(false),
-            dark: settings["dark"].as_bool().unwrap_or(false),
+            metadata: settings.metadata,
+            dark: settings.dark,
+            language: settings.language,
             initialized: false,
             draft: false,
         }
@@ -118,14 +153,24 @@ impl App {
 
     fn settings(&self, web: &WebView, persist: bool) {
         if persist {
-            let prefs = json!({"dark":self.dark,"metadata":self.metadata});
+            let prefs = json!(Preferences {
+                dark: self.dark,
+                metadata: self.metadata,
+                language: self.language
+            });
             if fs::write(self.data.join("settings.json"), prefs.to_string()).is_err() {
-                toast(web, "Настройки сохранятся только до закрытия окна.");
+                toast(
+                    web,
+                    self.language.pick(
+                        "Settings are available only until this window closes.",
+                        "Настройки сохранятся только до закрытия окна.",
+                    ),
+                );
             }
         }
         emit(
             web,
-            json!({"event":"settings","dark":self.dark,"metadata":self.metadata,
+            json!({"event":"settings","language":self.language,"dark":self.dark,"metadata":self.metadata,
             "folder":self.destination.as_ref().map(|p|p.to_string_lossy()),"formats":FORMATS,
             "version":env!("CARGO_PKG_VERSION"),"runtime":wry::webview_version().ok(),
             "maxPreview":preview::MAX_PREVIEW,"maxFiles":MAX_FILES}),
@@ -136,7 +181,10 @@ impl App {
         !(self.draft || self.files.values().any(|e| e.edited))
             || confirm(
                 window,
-                "Остались несохранённые заметки или правки. Закрыть окно и потерять их?",
+                self.language.pick(
+                    "You have unsaved notes or edits. Close the window and discard them?",
+                    "Остались несохранённые заметки или правки. Закрыть окно и потерять их?",
+                ),
             )
     }
 
@@ -154,10 +202,20 @@ impl App {
         }
     }
 
+    fn update_title(&self, window: &Window) {
+        window.set_title(self.language.pick(
+            "MD Converters Desktop · Documents to Markdown",
+            "MD Converters Desktop · Документы в Markdown",
+        ));
+    }
+
     fn command(&mut self, cmd: Request, window: &Window, web: &WebView) {
         match cmd {
-            Request::Painted => {
-                window.set_title("Листок · Документы в Markdown");
+            Request::Painted => self.update_title(window),
+            Request::Language { language } => {
+                self.language = language;
+                self.update_title(window);
+                self.settings(web, true);
             }
             Request::Ready => {
                 self.settings(web, false);
@@ -176,14 +234,21 @@ impl App {
             Request::PickFiles => {
                 if let Some(paths) = FileDialog::new()
                     .set_parent(window)
-                    .set_title("Выберите документы")
-                    .add_filter("Все поддерживаемые форматы", FORMATS)
-                    .add_filter("Документы", &["docx", "pdf", "pptx", "odt", "epub"])
+                    .set_title(self.language.pick("Choose documents", "Выберите документы"))
                     .add_filter(
-                        "Таблицы",
+                        self.language
+                            .pick("All supported formats", "Все поддерживаемые форматы"),
+                        FORMATS,
+                    )
+                    .add_filter(
+                        self.language.pick("Documents", "Документы"),
+                        &["docx", "pdf", "pptx", "odt", "epub"],
+                    )
+                    .add_filter(
+                        self.language.pick("Spreadsheets", "Таблицы"),
                         &["xlsx", "xls", "xlsm", "xlsb", "ods", "csv", "tsv"],
                     )
-                    .add_filter("Все файлы", &["*"])
+                    .add_filter(self.language.pick("All files", "Все файлы"), &["*"])
                     .pick_files()
                 {
                     self.add_paths(web, paths);
@@ -192,7 +257,10 @@ impl App {
             Request::PickFolder => {
                 if let Some(path) = FileDialog::new()
                     .set_parent(window)
-                    .set_title("Добавьте документы из папки")
+                    .set_title(
+                        self.language
+                            .pick("Add documents from a folder", "Добавьте документы из папки"),
+                    )
                     .pick_folder()
                 {
                     self.add_paths(web, vec![path]);
@@ -205,13 +273,22 @@ impl App {
             }
             Request::ResetOutput => self.change_destination(web, None),
             Request::Example => {
+                let (size, doc) = match example_document(self.language, self.queue_bytes()) {
+                    Ok(value) => value,
+                    Err(why) => {
+                        toast(web, why.for_language(self.language));
+                        return;
+                    }
+                };
                 if let Some(id) = self.add(
                     web,
-                    "Практикум по Rust.html".into(),
+                    self.language
+                        .pick("Rust workshop.html", "Практикум по Rust.html")
+                        .into(),
                     None,
-                    EXAMPLE.len() as u64,
+                    size,
                 ) {
-                    self.finish(web, id, convert::convert("html", EXAMPLE));
+                    self.finish(web, id, Ok(doc));
                 }
             }
             Request::Components => {
@@ -276,7 +353,7 @@ impl App {
                     {
                         toast(
                             web,
-                            "Недостаточно места в редакторе или очереди. Последнее изменение отменено.",
+                            self.language.pick("The last edit was undone. The editor or queue is full.", "Недостаточно места в редакторе или очереди. Последнее изменение отменено."),
                         );
                         self.preview(web, id);
                         return;
@@ -305,7 +382,13 @@ impl App {
             }
             Request::Remove { id } => {
                 if self.files.get(&id).is_some_and(|e| e.edited)
-                    && !confirm(window, "Убрать файл и потерять несохранённые правки?")
+                    && !confirm(
+                        window,
+                        self.language.pick(
+                            "Remove this file and discard unsaved changes?",
+                            "Убрать файл и потерять несохранённые правки?",
+                        ),
+                    )
                 {
                     return;
                 }
@@ -331,7 +414,13 @@ impl App {
             }
             Request::Clear => {
                 if self.files.values().any(|e| e.edited)
-                    && !confirm(window, "Очистить список и потерять несохранённые правки?")
+                    && !confirm(
+                        window,
+                        self.language.pick(
+                            "Clear the queue and discard unsaved changes?",
+                            "Очистить список и потерять несохранённые правки?",
+                        ),
+                    )
                 {
                     return;
                 }
@@ -342,27 +431,36 @@ impl App {
                 self.selected = None;
                 emit(web, json!({"event":"clear"}));
             }
-            Request::Copy { id } => {
-                if let Some(doc) = self.content(id) {
+            Request::Copy { id } => match self.content(id) {
+                Err(why) => toast(web, why),
+                Ok(doc) => {
                     let result = arboard::Clipboard::new().and_then(|mut c| c.set_text(doc));
                     toast(
                         web,
                         if result.is_ok() {
-                            "Markdown скопирован"
+                            self.language.pick("Markdown copied", "Markdown скопирован")
                         } else {
-                            "Не удалось открыть буфер обмена."
+                            self.language.pick(
+                                "Could not access the clipboard.",
+                                "Не удалось открыть буфер обмена.",
+                            )
                         },
                     );
                 }
-            }
+            },
             Request::Save { id, ask } => self.save_one(web, window, id, ask),
             Request::SaveAll => self.save_all(web, window),
+            Request::Combine => self.combine(web, window),
             Request::Reveal { id } => {
                 if let Some(file) = self.files.get(&id).and_then(|e| e.saved.as_ref())
                     && let Some(dir) = file.parent()
                     && (!dir.is_dir() || crate::open_explorer(dir.as_os_str()).is_err())
                 {
-                    toast(web, "Не удалось открыть папку.");
+                    toast(
+                        web,
+                        self.language
+                            .pick("Could not open the folder.", "Не удалось открыть папку."),
+                    );
                 }
             }
         }
@@ -378,22 +476,44 @@ impl App {
 
     fn add_note(&mut self, web: &WebView, body: &str) -> Result<(), String> {
         if body.trim().is_empty() {
-            return Err("Напишите или вставьте текст.".into());
+            return Err(self
+                .language
+                .pick("Type or paste some text.", "Напишите или вставьте текст.")
+                .into());
         }
-        let doc = convert::convert("txt", body.as_bytes())?;
+        let doc = convert::convert("txt", body.as_bytes())
+            .map_err(|why| why.for_language(self.language).to_owned())?;
         if doc.markdown.len() > preview::MAX_PREVIEW {
-            return Err("Заметка слишком длинная. Сохраните её в файле TXT и откройте его.".into());
+            return Err(self
+                .language
+                .pick(
+                    "The note is too long. Save it as a TXT file and open it.",
+                    "Заметка слишком длинная. Сохраните её в файле TXT и откройте его.",
+                )
+                .into());
         }
         if self.files.len() >= MAX_FILES
             || self.queue_bytes() + doc.markdown.len() > MAX_QUEUE_BYTES
         {
-            return Err(
-                "Очередь заполнена. Освободите место и снова откройте «Вставить текст».".into(),
-            );
+            return Err(self
+                .language
+                .pick(
+                    "The queue is full. Remove some files and try pasting again.",
+                    "Очередь заполнена. Освободите место и снова откройте «Вставить текст».",
+                )
+                .into());
         }
         let id = self
-            .add(web, "Заметка.txt".into(), None, body.len() as u64)
-            .ok_or("Освободите место в очереди.")?;
+            .add(
+                web,
+                self.language.pick("Note.txt", "Заметка.txt").into(),
+                None,
+                body.len() as u64,
+            )
+            .ok_or(
+                self.language
+                    .pick("Make room in the queue.", "Освободите место в очереди."),
+            )?;
         // У заметки нет оригинала на диске. Защита действует с первого добавления.
         self.finish(web, id, Ok(doc));
         if let Some(entry) = self.files.get_mut(&id) {
@@ -434,8 +554,24 @@ impl App {
             );
         }
         let cancel = entry.cancel.clone();
-        if self.sender.send(Task { id, path, cancel }).is_err() {
-            self.finish(web, id, Err("Не удалось запустить обработку.".into()));
+        if self
+            .sender
+            .send(Task {
+                id,
+                path,
+                cancel,
+                language: self.language,
+            })
+            .is_err()
+        {
+            self.finish(
+                web,
+                id,
+                Err(Message::new(
+                    "Could not start the document reader.",
+                    "Не удалось запустить обработку.",
+                )),
+            );
         }
     }
 
@@ -480,9 +616,13 @@ impl App {
             toast(
                 web,
                 if failed {
-                    "Нет доступа к папке."
+                    self.language
+                        .pick("Could not access this folder.", "Нет доступа к папке.")
                 } else {
-                    "В папке нет поддерживаемых файлов. Подпапки не просматриваются."
+                    self.language.pick(
+                        "No supported files in this folder. Subfolders are skipped.",
+                        "В папке нет поддерживаемых файлов. Подпапки не просматриваются.",
+                    )
                 },
             );
             return;
@@ -490,7 +630,13 @@ impl App {
         let mut duplicates = 0;
         for path in files {
             if self.files.len() >= MAX_FILES {
-                toast(web, "За один раз можно добавить до 100 файлов.");
+                toast(
+                    web,
+                    self.language.pick(
+                        "The queue holds up to 100 files.",
+                        "За один раз можно добавить до 100 файлов.",
+                    ),
+                );
                 return;
             }
             if self
@@ -512,10 +658,22 @@ impl App {
             }
         }
         if duplicates > 0 {
-            toast(web, format!("Уже в списке: {duplicates}"));
+            toast(
+                web,
+                self.language.pick(
+                    format!("Already in the queue: {duplicates}"),
+                    format!("Уже в списке: {duplicates}"),
+                ),
+            );
         }
         if failed {
-            toast(web, "Часть файлов недоступна.");
+            toast(
+                web,
+                self.language.pick(
+                    "Some files could not be accessed.",
+                    "Часть файлов недоступна.",
+                ),
+            );
         }
     }
 
@@ -527,7 +685,13 @@ impl App {
         size: u64,
     ) -> Option<u32> {
         if self.files.len() >= MAX_FILES {
-            toast(web, "Очистите список, чтобы добавить больше файлов.");
+            toast(
+                web,
+                self.language.pick(
+                    "Make room in the queue before adding more files.",
+                    "Очистите список, чтобы добавить больше файлов.",
+                ),
+            );
             return None;
         }
         self.counter += 1;
@@ -555,14 +719,14 @@ impl App {
         Some(id)
     }
 
-    fn finish(&mut self, web: &WebView, id: u32, result: Result<Document, String>) {
+    fn finish(&mut self, web: &WebView, id: u32, result: Result<Document, Message>) {
         let used = self.queue_bytes();
         let Some(entry) = self.files.get_mut(&id) else {
             return;
         };
         let result = result.and_then(|doc| {
             if used + doc.markdown.len() > MAX_QUEUE_BYTES {
-                Err("Очередь заполнена. Сохраните нужные результаты и уберите часть файлов из списка. Затем нажмите «Повторить».".to_owned())
+                Err(Message::new("The queue is full. Save your results and remove some files, then select Retry.", "Очередь заполнена. Сохраните нужные результаты и уберите часть файлов из списка. Затем нажмите «Повторить»."))
             } else {
                 Ok(doc)
             }
@@ -597,36 +761,113 @@ impl App {
     fn output_dialog(&self, window: &Window) -> Option<PathBuf> {
         let mut dialog = FileDialog::new()
             .set_parent(window)
-            .set_title("Куда сохранить Markdown?");
+            .set_title(self.language.pick(
+                "Where should Markdown files be saved?",
+                "Куда сохранить Markdown?",
+            ));
         if let Some(dir) = &self.destination {
             dialog = dialog.set_directory(dir);
         }
         dialog.pick_folder()
     }
 
-    fn content(&self, id: u32) -> Option<String> {
-        let entry = self.files.get(&id)?;
-        let text = &entry.result.as_ref()?.markdown;
-        Some(if self.metadata {
-            output::add_metadata(&entry.name, text)
+    fn content(&self, id: u32) -> Result<String, &'static str> {
+        let (entry, doc) = self
+            .files
+            .get(&id)
+            .and_then(|entry| entry.result.as_ref().map(|doc| (entry, doc)))
+            .ok_or(self.language.pick(
+                "The document is still being processed.",
+                "Документ ещё не готов.",
+            ))?;
+        if self.metadata {
+            output::add_metadata(&entry.name, &doc.markdown).ok_or(self.language.pick(
+                "Metadata would put this file over 6 MiB. Turn off Metadata and try again.",
+                "С метаданными файл превысит 6 МиБ. Отключите метаданные и повторите попытку.",
+            ))
         } else {
-            text.clone()
+            Ok(doc.markdown.clone())
+        }
+    }
+
+    fn write_file(&self, path: &Path, body: &str) -> Result<PathBuf, String> {
+        save_new(path, body).map_err(|error| {
+            use std::io::ErrorKind;
+            let hint = match error.kind() {
+                ErrorKind::NotFound => self.language.pick(
+                    "Folder not found. Choose another folder.",
+                    "Папка не найдена. Выберите другую папку.",
+                ),
+                ErrorKind::PermissionDenied => self.language.pick(
+                    "Choose a folder where you can write files.",
+                    "Выберите папку, в которую можно записывать файлы.",
+                ),
+                ErrorKind::StorageFull => self.language.pick(
+                    "Free up some space or choose another drive.",
+                    "Освободите место на диске или выберите другой диск.",
+                ),
+                ErrorKind::AlreadyExists | ErrorKind::InvalidInput => self
+                    .language
+                    .pick("Choose a different file name.", "Выберите другое имя."),
+                _ => self.language.pick(
+                    "Check the available space and your access to this folder.",
+                    "Проверьте свободное место и доступ к папке.",
+                ),
+            };
+            self.language.pick(
+                format!("Could not save this file. {hint}"),
+                format!("Не удалось сохранить файл. {hint}"),
+            )
         })
     }
 
+    fn saved_message(&self, path: &Path) -> String {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        format!("{} {name}", self.language.pick("Saved:", "Сохранено:"))
+    }
+
+    fn combine(&self, web: &WebView, window: &Window) {
+        // IDs increase on insertion. BTreeMap keeps queue order even after removals.
+        let items: Vec<_> = self
+            .files
+            .values()
+            .map(|entry| {
+                (
+                    entry.name.as_str(),
+                    entry.result.as_ref().map(|doc| doc.markdown.as_str()),
+                )
+            })
+            .collect();
+        let body = match output::combine(&items, self.metadata) {
+            Ok(body) => body,
+            Err(error) => {
+                toast(web, error.explanation(self.language));
+                return;
+            }
+        };
+        let mut dialog = FileDialog::new()
+            .set_parent(window)
+            .set_title(
+                self.language
+                    .pick("Save combined Markdown", "Сохранить общий Markdown"),
+            )
+            .add_filter("Markdown", &["md"])
+            .set_file_name(self.language.pick("Combined.md", "Сборник.md"));
+        if let Some(dir) = &self.destination {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(path) = dialog.save_file() else {
+            return;
+        };
+        match self.write_file(&path, &body) {
+            Ok(actual) => toast(web, self.saved_message(&actual)),
+            Err(error) => toast(web, error),
+        }
+    }
+
     fn write(&mut self, web: &WebView, id: u32, path: &Path) -> Result<PathBuf, String> {
-        let body = self.content(id).ok_or("Документ ещё не готов.")?;
-        let actual = save_new(path, &body).map_err(|error| {
-            use std::io::ErrorKind;
-            let hint = match error.kind() {
-                ErrorKind::NotFound => "Папка не найдена. Выберите другую папку.",
-                ErrorKind::PermissionDenied => "Выберите папку, в которую можно записывать файлы.",
-                ErrorKind::StorageFull => "Освободите место на диске или выберите другой диск.",
-                ErrorKind::AlreadyExists | ErrorKind::InvalidInput => "Выберите другое имя.",
-                _ => "Проверьте свободное место и доступ к папке.",
-            };
-            format!("Не удалось сохранить файл. {hint}")
-        })?;
+        let body = self.content(id)?;
+        let actual = self.write_file(path, &body)?;
         if let Some(entry) = self.files.get_mut(&id) {
             entry.saved = Some(actual.clone());
             entry.edited = false;
@@ -649,7 +890,10 @@ impl App {
         if !ask && entry.saved.as_deref().is_some_and(Path::is_file) {
             toast(
                 web,
-                "Файл уже сохранён. Для новой копии нажмите Ctrl+Shift+S.",
+                self.language.pick(
+                    "Already saved. Press Ctrl+Shift+S to make another copy.",
+                    "Файл уже сохранён. Для новой копии нажмите Ctrl+Shift+S.",
+                ),
             );
             return;
         }
@@ -663,7 +907,10 @@ impl App {
             _ => {
                 let mut dialog = FileDialog::new()
                     .set_parent(window)
-                    .set_title("Сохранить новый файл Markdown")
+                    .set_title(
+                        self.language
+                            .pick("Save a new Markdown file", "Сохранить новый файл Markdown"),
+                    )
                     .add_filter("Markdown", &["md"])
                     .set_file_name(name);
                 if let Some(dir) = base {
@@ -676,26 +923,29 @@ impl App {
             }
         };
         match self.write(web, id, &path) {
-            Ok(actual) => toast(
-                web,
-                format!(
-                    "Сохранено: {}",
-                    actual.file_name().unwrap_or_default().to_string_lossy()
-                ),
-            ),
+            Ok(actual) => toast(web, self.saved_message(&actual)),
             Err(error) => toast(web, error),
         }
     }
 
-    fn save_all(&mut self, web: &WebView, window: &Window) {
-        let pending: Vec<_> = self
-            .files
+    fn pending_exports(&self) -> Vec<u32> {
+        self.files
             .iter()
             .filter(|(_, e)| e.result.is_some() && e.saved.is_none())
             .map(|(&id, _)| id)
-            .collect();
+            .collect()
+    }
+
+    fn save_all(&mut self, web: &WebView, window: &Window) {
+        let mut pending = self.pending_exports();
         if pending.is_empty() {
-            toast(web, "Нет новых документов для сохранения.");
+            toast(
+                web,
+                self.language.pick(
+                    "There are no new documents to save.",
+                    "Нет новых документов для сохранения.",
+                ),
+            );
             return;
         }
         if self.destination.is_none() && pending.iter().any(|id| self.files[id].original.is_none())
@@ -703,8 +953,9 @@ impl App {
             let Some(folder) = self.output_dialog(window) else {
                 return;
             };
-            self.destination = Some(folder);
-            self.settings(web, false);
+            // Choosing a new folder has the same effect as Change in the footer.
+            self.change_destination(web, Some(folder));
+            pending = self.pending_exports();
         }
         let mut done = 0;
         let mut errors = Vec::new();
@@ -715,25 +966,80 @@ impl App {
                 .as_deref()
                 .or_else(|| entry.original.as_deref().and_then(Path::parent))
             else {
-                errors.push(entry.name.clone());
+                errors.push(format!(
+                    "{} · {}",
+                    entry.name,
+                    self.language
+                        .pick("Choose an output folder.", "Выберите папку сохранения.")
+                ));
                 continue;
             };
             let path = dir.join(suggested_name(Path::new(&entry.name)));
             match self.write(web, id, &path) {
                 Ok(_) => done += 1,
-                Err(_) => errors.push(self.files[&id].name.clone()),
+                Err(why) => errors.push(format!("{} · {why}", self.files[&id].name)),
             }
         }
         if errors.is_empty() {
-            toast(web, format!("Сохранено файлов: {done}"));
-        } else {
             toast(
                 web,
-                format!(
-                    "Сохранено: {done}. Не удалось сохранить: {}. Проверьте свободное место на диске и доступ к папке.",
-                    errors.join(", ")
+                self.language.pick(
+                    format!("Files saved: {done}"),
+                    format!("Сохранено файлов: {done}"),
+                ),
+            );
+        } else {
+            let failed = errors.len();
+            let first = &errors[0];
+            toast(
+                web,
+                self.language.pick(
+                    format!("Saved: {done}. Failed: {failed}. {first}"),
+                    format!("Сохранено: {done}. Ошибок: {failed}. {first}"),
                 ),
             );
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sample_at_the_queue_limit_allows_exact_fit_and_gives_a_useful_error() {
+        for language in [Language::En, Language::Ru] {
+            let (_, doc) = example_document(language, 0).unwrap();
+            let space = MAX_QUEUE_BYTES - doc.markdown.len();
+            assert!(example_document(language, space).is_ok());
+            let error = example_document(language, space + 1).unwrap_err();
+            assert!(error.en.contains("open the example") && error.ru.contains("откройте пример"));
+            assert!(!error.en.contains("Retry") && !error.ru.contains("Повторить"));
+        }
+    }
+
+    #[test]
+    fn preferences_keep_old_settings_and_default_to_english() {
+        let path = std::env::temp_dir().join(format!(
+            "md-preferences-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&path).unwrap();
+        let file = path.join("settings.json");
+        assert_eq!(Preferences::read(&path), Preferences::default());
+        fs::write(&file, br#"{"metadata":true,"dark":true}"#).unwrap();
+        let mut settings = Preferences::read(&path);
+        assert!(settings.dark && settings.metadata);
+        assert_eq!(settings.language, Language::En);
+        settings.language = Language::Ru;
+        fs::write(&file, serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(Preferences::read(&path), settings);
+        fs::write(&file, b"{").unwrap();
+        assert_eq!(Preferences::read(&path), Preferences::default());
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(path).unwrap();
     }
 }

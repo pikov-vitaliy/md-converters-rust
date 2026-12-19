@@ -1,8 +1,9 @@
-//! У библиотеки csv мягкие правила чтения. Сначала проверяем границы
-//! полей, иначе незакрытая кавычка может склеить несколько строк.
+//! Validate delimiter and quote boundaries before accepting rows.
 use super::{MAX_CELLS, Result, table};
+use crate::locale::Message;
+use crate::locale::Topic;
 
-pub(super) fn convert(input: &str, tsv: bool, notices: &mut Vec<String>) -> Result<String> {
+pub(super) fn convert(input: &str, tsv: bool, notices: &mut Vec<Message>) -> Result<String> {
     let (sep, data, first_line) = if tsv {
         (b'\t', input, 1)
     } else if let Some((sep, body)) = excel_separator(input) {
@@ -22,11 +23,20 @@ pub(super) fn convert(input: &str, tsv: bool, notices: &mut Vec<String>) -> Resu
     let mut has_data = false;
     let mut possible_merge = None;
     for record in reader.records() {
-        let row =
-            record.map_err(|_| "Не удалось прочитать таблицу. Проверьте разделители и кавычки.")?;
+        let row = record.map_err(|_| {
+            Message::new(
+                "Could not read the table. Check delimiters and quotes.",
+                "Не удалось прочитать таблицу. Проверьте разделители и кавычки.",
+            )
+            .help(Topic::Table)
+        })?;
         cells += row.len();
         if cells > MAX_CELLS {
-            return Err("В таблице больше 250 000 ячеек.".into());
+            return Err(Message::new(
+                "The table exceeds 250,000 cells.",
+                "В таблице больше 250 000 ячеек.",
+            )
+            .help(Topic::Limits));
         }
         has_data = has_data || row.iter().any(|value| !value.trim().is_empty());
         if possible_merge.is_none() && !rows.is_empty() && looks_like_extra_row(&row, sep) {
@@ -36,12 +46,14 @@ pub(super) fn convert(input: &str, tsv: bool, notices: &mut Vec<String>) -> Resu
         rows.push(row.iter().map(str::to_owned).collect());
     }
     if !has_data {
-        return Err("В таблице нет непустых ячеек. Добавьте данные и повторите попытку.".into());
+        return Err(Message::new(
+            "All cells are empty. Add some data and try again.",
+            "В таблице нет непустых ячеек. Добавьте данные и повторите попытку.",
+        )
+        .help(Topic::Table));
     }
     if let Some(number) = possible_merge {
-        notices.push(format!(
-            "Проверьте кавычки в строке данных №{number}. Часть последней ячейки похожа на отдельную строку таблицы."
-        ));
+        notices.push(Message::new(format!("Check the quotes in data row {number}. Part of the last cell looks like a separate row."),format!("Проверьте кавычки в строке данных №{number}. Часть последней ячейки похожа на отдельную строку таблицы.")).help(Topic::Table));
     }
     table(&rows)
 }
@@ -153,23 +165,37 @@ fn check_quotes(data: &str, sep: u8, mut line: usize) -> Result<()> {
             Field::Start if byte == b'"' => Field::Quoted(line),
             Field::Closed(open) if matches!(byte, b' ' | b'\t') => Field::Closed(open),
             Field::Closed(open) if open != line => {
-                return Err(format!(
-                    "Проверьте кавычки в ячейке, которая начинается в строке {open}. После закрывающей кавычки в строке {line} найден лишний текст."
-                ));
+                return Err(Message::new(
+                    format!(
+                        "Check the quotes in the cell starting on line {open}. There is extra text after the closing quote on line {line}."
+                    ),
+                    format!(
+                        "Проверьте кавычки в ячейке, которая начинается в строке {open}. После закрывающей кавычки в строке {line} найден лишний текст."
+                    ),
+                ).help(Topic::Table));
             }
             Field::Closed(_) => {
-                return Err(format!(
-                    "После закрывающей кавычки в строке {line} нужен разделитель или конец строки."
-                ));
+                return Err(Message::new(
+                    format!(
+                        "Expected a delimiter or the end of the line after the closing quote on line {line}."
+                    ),
+                    format!(
+                        "После закрывающей кавычки в строке {line} нужен разделитель или конец строки."
+                    ),
+                ).help(Topic::Table));
             }
             // Кавычка внутри обычного текста (например, 15") остаётся частью значения.
             _ => Field::Plain,
         };
     }
     if let Field::Quoted(open) = state {
-        return Err(format!(
-            "Не закрыта кавычка в строке {open}. Поставьте закрывающую кавычку в конце ячейки."
-        ));
+        return Err(Message::new(
+            format!("Unclosed quote on line {open}. Add a closing quote at the end of the cell."),
+            format!(
+                "Не закрыта кавычка в строке {open}. Поставьте закрывающую кавычку в конце ячейки."
+            ),
+        )
+        .help(Topic::Table));
     }
     Ok(())
 }

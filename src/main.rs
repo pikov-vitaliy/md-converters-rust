@@ -4,8 +4,8 @@
 mod app;
 mod worker;
 
-use app::{App, Request};
-use listok::convert::Document;
+use app::{App, Preferences, Request};
+use md_converters_rust::{convert::Document, locale::Message};
 use std::path::PathBuf;
 use tao::{
     dpi::LogicalSize,
@@ -32,42 +32,52 @@ enum Event {
     Hover(bool),
     StartupTimeout,
     Starting(u32),
-    Finished(u32, Result<Document, String>),
+    Finished(u32, Result<Document, Message>),
 }
 
 fn main() {
     if worker::is_worker() {
         return;
     }
+    let data = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Listok");
+    let settings = Preferences::read(&data);
+    let language = settings.language;
     // Если WebView2 отсутствует, встроенную справку прочитать невозможно.
     // Системный диалог работает и до создания окна.
     if wry::webview_version().is_err() {
         let reply = rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Warning)
-            .set_title("Листок · Нужен Microsoft Edge WebView2")
-            .set_description("Windows не нашла компонент WebView2, который показывает окно Листка.\n\nУстановите WebView2 Runtime (Evergreen) с сайта Microsoft и снова откройте Листок. Устанавливать Rust не нужно.\n\nОткрыть страницу загрузки Microsoft?")
+            .set_title(language.pick("MD Converters Desktop · Microsoft Edge WebView2 required","MD Converters Desktop · Нужен Microsoft Edge WebView2"))
+            .set_description(language.pick("Windows could not find WebView2, which displays this app.\n\nInstall the Evergreen WebView2 Runtime from Microsoft, then open the app again. Rust is not required.\n\nOpen the Microsoft download page?","Windows не нашла компонент WebView2, который показывает окно MD Converters Desktop.\n\nУстановите WebView2 Runtime (Evergreen) с сайта Microsoft и снова откройте MD Converters Desktop. Устанавливать Rust не нужно.\n\nОткрыть страницу загрузки Microsoft?"))
             .set_buttons(rfd::MessageButtons::YesNo)
             .show();
         if reply == rfd::MessageDialogResult::Yes
             && open_explorer(WEBVIEW_DOWNLOAD.as_ref()).is_err()
         {
             rfd::MessageDialog::new()
-                .set_title("Листок")
-                .set_description(format!("Откройте в браузере\n{WEBVIEW_DOWNLOAD}"))
+                .set_title("MD Converters Desktop")
+                .set_description(format!(
+                    "{}\n{WEBVIEW_DOWNLOAD}",
+                    language.pick("Open this address in your browser", "Откройте в браузере")
+                ))
                 .show();
         }
         return;
     }
-    if desktop().is_err() {
+    if desktop(data, settings).is_err() {
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
-            .set_title("Листок")
-            .set_description("Не удалось открыть окно. Закройте другие окна Листка, проверьте свободное место и доступ к папке %LOCALAPPDATA%\\Listok. Затем повторите запуск.")
+            .set_title("MD Converters Desktop")
+            .set_description(language.pick("Could not open the window. Close other copies of MD Converters Desktop. Check free disk space and access to %LOCALAPPDATA%\\Listok, then try again.","Не удалось открыть окно. Закройте другие окна MD Converters Desktop, проверьте свободное место и доступ к папке %LOCALAPPDATA%\\Listok. Затем повторите запуск."))
             .show();
     }
 }
 
-fn desktop() -> Result<(), Box<dyn std::error::Error>> {
+fn desktop(data: PathBuf, settings: Preferences) -> Result<(), Box<dyn std::error::Error>> {
+    let language = settings.language;
     let event_loop = EventLoopBuilder::<Event>::with_user_event().build();
     let icon = Icon::from_resource(1, None).ok();
     let size = event_loop
@@ -81,7 +91,10 @@ fn desktop() -> Result<(), Box<dyn std::error::Error>> {
         })
         .unwrap_or(LogicalSize::new(990.0, 650.0));
     let window = WindowBuilder::new()
-        .with_title("Листок · Загрузка…")
+        .with_title(language.pick(
+            "MD Converters Desktop · Loading…",
+            "MD Converters Desktop · Загрузка…",
+        ))
         .with_inner_size(size)
         .with_min_inner_size(LogicalSize::new(720.0, 550.0))
         .with_window_icon(icon.clone())
@@ -89,17 +102,14 @@ fn desktop() -> Result<(), Box<dyn std::error::Error>> {
         .with_visible(true)
         .build(&event_loop)?;
 
-    let data = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("Listok");
     std::fs::create_dir_all(&data)?;
     let mut profile = WebContext::new(Some(data.join("View")));
-    let mut app = App::new(data, worker::start(event_loop.create_proxy()));
+    let mut app = App::new(data, worker::start(event_loop.create_proxy()), settings);
     let ipc = event_loop.create_proxy();
     let drops = event_loop.create_proxy();
     let html = include_str!("../ui/index.html")
         .replace("<!--HELP-->", include_str!("../ui/help.html"))
+        .replace("<!--HELP_RU-->", include_str!("../ui/help.ru.html"))
         .replace("/*APP_STYLE*/", include_str!("../ui/app.css"))
         .replace("<!--LOGO-->", include_str!("../assets/mark.svg"))
         .replace("<!--ART-->", include_str!("../assets/documents.svg"));
@@ -187,8 +197,8 @@ fn desktop() -> Result<(), Box<dyn std::error::Error>> {
             }
             WindowEventLoop::UserEvent(Event::StartupTimeout) if !loaded => {
                 rfd::MessageDialog::new()
-                    .set_title("Листок")
-                    .set_description("Окно не загрузилось за 10 секунд. Повторите запуск. Если окно снова пустое, обновите Microsoft Edge WebView2 Runtime на сайте Microsoft.")
+                    .set_title("MD Converters Desktop")
+                    .set_description(language.pick("The window did not load within 10 seconds. Try opening the app again. If the window stays blank, update Microsoft Edge WebView2 Runtime from Microsoft.","Окно не загрузилось за 10 секунд. Повторите запуск. Если окно снова пустое, обновите Microsoft Edge WebView2 Runtime на сайте Microsoft."))
                     .set_parent(&window)
                     .show();
                 *flow = ControlFlow::Exit;

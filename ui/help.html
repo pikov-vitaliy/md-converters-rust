@@ -1,112 +1,117 @@
 <dialog id="help" aria-labelledby="helpTitle">
   <div class="dialogHead">
-    <h2 id="helpTitle">Справка</h2>
-    <button class="icon" data-action="close" aria-label="Закрыть"><i data-icon="close"></i></button>
+    <h2 id="helpTitle">Help</h2>
+    <button class="icon" data-action="close" aria-label="Close"><i data-icon="close"></i></button>
   </div>
   <div class="helpBody">
-    <nav aria-label="Разделы справки">
-      <button data-section="start"><i data-icon="book"></i>Начало работы</button>
-      <button data-section="formats"><i data-icon="stack"></i>Форматы</button>
-      <button data-section="keys"><i data-icon="keyboard"></i>Клавиши</button>
-      <button data-section="launch"><i data-icon="computer"></i>Запуск</button>
-      <button data-section="about"><i data-icon="info"></i>О программе</button>
-      <button data-section="components"><i data-icon="package"></i>Библиотеки</button>
+    <nav aria-label="Help topics">
+      <button data-section="start"><i data-icon="book"></i>Getting started</button>
+      <button data-section="formats"><i data-icon="stack"></i>Formats</button>
+      <button data-section="keys"><i data-icon="keyboard"></i>Shortcuts</button>
+      <button data-section="launch"><i data-icon="computer"></i>Running the app</button>
+      <button data-section="about"><i data-icon="info"></i>About</button>
+      <button data-section="components"><i data-icon="package"></i>Libraries</button>
     </nav>
     <div class="helpPage" tabindex="0">
       <section id="guide-start">
-        <h3>Как получить первый файл</h3>
-        <p>Markdown хранит оформление в обычном тексте. Например, строка <code># План занятия</code> станет заголовком.</p>
+        <h3>Save your first Markdown file</h3>
+        <p>Markdown uses plain text for formatting. A line like <code># Lesson plan</code> becomes a heading.</p>
         <ol>
-          <li><b>Добавьте документ.</b> Перетащите его в окно или нажмите «Выбрать файлы». При выборе папки Листок пропустит вложенные папки.</li>
-          <li><b>Проверьте текст.</b> Вкладка «Markdown» открывает редактор. В режиме «Рядом» сразу видно оформление. Чтобы вернуть список файлов в узком окне, нажмите значок слева от имени документа.</li>
-          <li><b>Нажмите «Сохранить .md».</b> По умолчанию файл появится рядом с оригиналом. Для заметки и примера выберите место сохранения. Нажмите «В папку», чтобы найти результат в Проводнике.</li>
+          <li><b>Add a document.</b> Drop it here or select <b>Choose files</b>. Adding a folder skips its subfolders.</li>
+          <li><b>Check the result.</b> Select <b>Markdown</b> to edit or <b>Split</b> to see changes alongside the preview. Use the panel button next to the file name to bring back the queue on a narrow screen.</li>
+          <li><b>Select Save .md.</b> The new file goes next to the original by default. For notes and examples, pick a location. Use <b>Folder</b> to find the saved copy in File Explorer.</li>
         </ol>
-        <details><summary>Как сохранить несколько файлов</summary>
-          <p>Дождитесь окончания обработки и нажмите «Сохранить всё». Программа пропустит документы с ошибками и уже сохранённые результаты. Чтобы собрать копии в одной папке, укажите её внизу окна. Выбор новой папки позволяет снова сохранить все результаты.</p>
+        <p>EN and RU switch the interface and labels in future conversions. Text already open stays as it is.</p>
+        <details><summary>Combine documents into one file</summary>
+          <p>Add at least two documents. Wait for every file to finish. Retry or remove any failed files, then select <b>Combine into one…</b> and choose a name.</p>
+          <p>Each section includes its number, file name and current text in queue order. Folder paths are omitted from the headings. The whole file, including headings and metadata, must fit in 6 MiB. Combining leaves individual notes and edits marked as unsaved. Save them separately if you want individual copies.</p>
         </details>
-        <details><summary>Если такое имя уже есть</summary>
-          <p>Листок сохранит новую копию, например «Отчёт (2).md». Старый файл останется на месте. Для другого имени нажмите Ctrl+Shift+S.</p>
+        <details><summary>Save a separate file for each document</summary>
+          <p>Wait for processing to finish, then choose <b>Save separately</b>. This skips failed files and saved results. Choose a folder at the bottom of the window to put all copies in one place. Changing the folder lets you save them again.</p>
         </details>
-        <details><summary>Что делают метаданные</summary>
-          <p>Если включить «Метаданные» внизу окна, при сохранении или копировании Листок добавит в начало текста имя исходного файла и название программы. Полный путь к файлу в этот блок не попадает.</p>
+        <details><summary>What if the file already exists?</summary>
+          <p>You get a new copy such as <code>Report (2).md</code>. The existing file stays intact. Press Ctrl+Shift+S to choose another name.</p>
+        </details>
+        <details><summary>Include source names</summary>
+          <p>Turn on <b>Metadata</b> to add the source and converter names at the top when saving or copying. A combined file lists all sources. This block omits their folder paths.</p>
         </details>
       </section>
       <section id="guide-formats" hidden>
-        <h3>Поддерживаемые форматы</h3>
+        <h3>Supported formats</h3>
         <dl id="support"></dl>
-        <p>Для PDF нужен текстовый слой. Если перед вами скан, сначала распознайте текст в другой программе. В таблицах и колонках PDF проверьте порядок строк.</p>
-        <p>Картинки, макросы и вложения писем не переносятся. Excel-формулы не пересчитываются. Из архива получится один документ, вложенные архивы пропускаются.</p>
-        <p>Если первая строка CSV задаёт разделитель Excel, например <code>sep=;</code>, Листок пропускает её. Если это данные, заключите значение в двойные кавычки.</p>
-        <p>Если вместо текста обнаружены двоичные данные, проверьте формат исходного файла. Текстовый документ можно сохранить в кодировке UTF-8. При ошибке в XML проверьте парные теги и кавычки вокруг значений атрибутов.</p>
-        <details id="tableHelp" name="inputHelp"><summary>Как исправить ошибку в CSV или TSV</summary>
-          <p>Откройте исходный файл в текстовом редакторе. Убедитесь, что хотя бы в одной ячейке есть данные. Ноль тоже считается значением.</p>
-          <p>При ошибке в кавычках Листок указывает номер строки в исходном файле. Если ячейка начинается с двойной кавычки, закройте её в конце ячейки. Внутри можно переносить строки. Чтобы получить текст <code>Дом "Маяк"</code>, запишите <code>"Дом ""Маяк"""</code>.</p>
-          <p>Если конец ячейки похож на отдельную строку, Листок предложит проверить кавычки. В этой подсказке строки данных нумеруются без заголовка. Если перенос нужен, оставьте его как есть.</p>
-          <p>В TSV разделяйте ячейки табуляцией. Если в CSV разделитель определился неверно, укажите его в первой строке. Сохраните изменения и нажмите «Повторить».</p>
+        <p>PDFs need a text layer. Use an OCR tool first for scans. Check the reading order in tables and columns.</p>
+        <p>Images, macros and email attachments are skipped. Formulas are not recalculated. Each archive becomes one document. Nested archives are skipped.</p>
+        <p>A leading Excel directive such as <code>sep=;</code> sets the CSV delimiter. Quote it if it belongs in the data.</p>
+        <p>If a text file looks like binary data, check its format or save it as UTF-8. For XML, check matching tags and quotes around attributes.</p>
+        <details id="tableHelp" name="inputHelp"><summary>Fix CSV or TSV errors</summary>
+          <p>Open the original in a text editor. At least one cell needs a value. Zero counts as a value.</p>
+          <p>For a quoting error, go to the line shown. A cell starting with a double quote needs a closing quote and may contain several lines. To keep the text <code>Room "A"</code>, write <code>"Room ""A"""</code>.</p>
+          <p>If the end of a cell looks like another row, check the quotes. This warning counts data rows without the header. Keep the line break if you intended it.</p>
+          <p>Separate TSV cells with tabs. For CSV, set the delimiter on the first line if detection fails. Save your changes and choose <b>Retry</b>.</p>
         </details>
-        <details id="jsonHelp" name="inputHelp"><summary>Как исправить ошибку в JSON или IPYNB</summary>
-          <p>Откройте исходный файл в текстовом редакторе. Если указаны строка и позиция, найдите это место. Строки и символы считаются с единицы. Проверьте кавычки, запятые, скобки и значение после двоеточия.</p>
-          <p>Если в одном объекте повторяется ключ, дайте полям разные имена. Например, вместо двух полей <code>"Код"</code> можно указать <code>"Код курса"</code> и <code>"Код группы"</code>. В разных объектах одинаковые имена допустимы.</p>
-          <p>Если в блокноте IPYNB нет списка ячеек <code>cells</code>, ещё раз выгрузите блокнот из Jupyter в формате IPYNB.</p>
-          <p>Сохраните изменения и нажмите «Повторить» в Листке.</p>
+        <details id="jsonHelp" name="inputHelp"><summary>Fix JSON or IPYNB errors</summary>
+          <p>Go to the line and character shown in the error. Both start at one. Check quotes, commas, brackets and values after field names.</p>
+          <p>Keys must be unique within each object. Replace duplicate <code>"id"</code> fields with distinct names such as <code>"course_id"</code> and <code>"class_id"</code>. Separate objects can reuse names.</p>
+          <p>If the <code>cells</code> array is missing, export the notebook from Jupyter as IPYNB again. Save the corrected file and select <b>Retry</b>.</p>
         </details>
-        <details id="limitsHelp" name="inputHelp"><summary>Размеры и ограничения</summary>
-          <p>Если документ слишком большой, разделите его на несколько файлов и откройте их по отдельности.</p>
-          <p>В очереди до 100 файлов. На исходник отведено 48 МиБ, на результат 6 МиБ, на все результаты 96 МиБ. Один документ обрабатывается до минуты.</p>
-          <p>В таблице до 250 000 ячеек. Для архива предел составляет 200 файлов и 120 МиБ распакованных данных.</p>
-          <p>Редактировать можно до 160 000 байт текста в UTF-8. В лимит новой заметки входит и перенос строки в конце. Если его нет, Листок добавит его. У больших документов видно только начало. Сохранить и скопировать можно весь результат.</p>
+        <details id="limitsHelp" name="inputHelp"><summary>Size limits</summary>
+          <p>Split oversized documents into smaller files. The queue holds up to 100 files. Each input can be up to 48 MiB and each converted result up to 6 MiB, with up to 96 MiB of results in the queue. Metadata counts toward the 6 MiB export limit. Turn it off if the header would exceed the limit. A file has about one minute to finish.</p>
+          <p>Tables support up to 250,000 cells. Archives allow 200 files and 120 MiB of uncompressed data.</p>
+          <p>Editing is available for up to 160,000 UTF-8 bytes. A new note includes a final newline, added automatically if needed. For larger results, the preview shows only the beginning. Save or copy to get the full text.</p>
         </details>
       </section>
       <section id="guide-keys" hidden>
-        <h3>Клавиши</h3>
+        <h3>Keyboard shortcuts</h3>
         <dl class="keys">
-          <dt><kbd>Ctrl+O</kbd></dt><dd>Открыть документы</dd>
-          <dt><kbd>Ctrl+V</kbd></dt><dd>Вставить текст в заметку или редактор</dd>
-          <dt><kbd>Ctrl+Enter</kbd></dt><dd>Добавить готовую заметку</dd>
-          <dt><kbd>Ctrl+1</kbd></dt><dd>Просмотр</dd>
-          <dt><kbd>Ctrl+2</kbd></dt><dd>Редактор Markdown</dd>
-          <dt><kbd>Ctrl+3</kbd></dt><dd>Редактор и просмотр рядом</dd>
-          <dt><kbd>Ctrl+S</kbd></dt><dd>Сохранить выбранный документ</dd>
-          <dt><kbd>Ctrl+Shift+S</kbd></dt><dd>Сохранить копию с другим именем</dd>
-          <dt><kbd>F1</kbd></dt><dd>Открыть справку</dd>
-          <dt><kbd>Esc</kbd></dt><dd>Закрыть диалог</dd>
+          <dt><kbd>Ctrl+O</kbd></dt><dd>Open documents</dd>
+          <dt><kbd>Ctrl+V</kbd></dt><dd>Paste into a note or the editor</dd>
+          <dt><kbd>Ctrl+Enter</kbd></dt><dd>Add the current note</dd>
+          <dt><kbd>Ctrl+1</kbd></dt><dd>Preview</dd>
+          <dt><kbd>Ctrl+2</kbd></dt><dd>Markdown editor</dd>
+          <dt><kbd>Ctrl+3</kbd></dt><dd>Split view</dd>
+          <dt><kbd>Ctrl+S</kbd></dt><dd>Save the current document</dd>
+          <dt><kbd>Ctrl+Shift+S</kbd></dt><dd>Save a copy under another name</dd>
+          <dt><kbd>F1</kbd></dt><dd>Open Help</dd>
+          <dt><kbd>Esc</kbd></dt><dd>Close a dialog</dd>
         </dl>
       </section>
       <section id="guide-launch" hidden>
-        <h3>Запуск на другом компьютере</h3>
-        <p>Скопируйте <b>Листок.exe</b> в удобную папку. Если файл в архиве, сначала распакуйте его. Дважды щёлкните по значку. Эту сборку проверили на Windows 11 x64. На Windows 10 её не проверяли.</p>
-        <p>Устанавливать Rust, Office и Python не нужно. Для окна требуется <b>Microsoft Edge WebView2 Runtime</b>. Обычно он уже есть в Windows. Конвертация работает без интернета.</p>
-        <h4>Окно не открывается или остаётся пустым</h4>
-        <p>Закройте Листок. Если Windows сообщает об отсутствии WebView2, установите компонент Evergreen с сайта Microsoft и повторите запуск. Для компьютера без сети скачайте с того же сайта на другом устройстве полный установщик Evergreen Standalone Installer x64 и перенесите его.</p>
+        <h3>Run on another computer</h3>
+        <p>Download the Windows ZIP from Releases in the pikov-vitaliy/md-converters-rust GitHub repository. Extract it and double-click <b>md-converters-rust.exe</b>. Share the complete ZIP to include the license files.</p>
+        <p>The app targets Windows 11 x64. The window uses <b>Microsoft Edge WebView2 Runtime</b>. The ZIP runs without Rust, Office, Python or Node.js. Conversion works offline.</p>
+        <p>The executable is unsigned. If Windows shows a warning, check the source and SHA-256 checksum. If in doubt, leave the file closed.</p>
+        <h4>The app will not open or the window stays blank</h4>
+        <p>Close the app. If WebView2 is missing, install the Evergreen Runtime from Microsoft and try again. For an offline PC, get the Evergreen Standalone Installer x64 on another device and transfer it.</p>
         <p class="address">developer.microsoft.com/microsoft-edge/webview2</p>
-        <h4>Документ не читается</h4>
-        <p>Убедитесь, что файл доступен на диске. Откройте его в программе, которой обычно пользуетесь для документов этого формата. После исправления сохраните файл и нажмите «Повторить» в Листке.</p>
-        <h4>Не удаётся сохранить результат</h4>
-        <p>Проверьте, сколько места осталось на диске. Внизу окна нажмите «Изменить», выберите доступную папку и повторите сохранение.</p>
+        <h4>A document will not open</h4>
+        <p>Check that the file is available locally and opens in its usual application. Save any corrections, then choose <b>Retry</b>.</p>
+        <h4>Saving fails</h4>
+        <p>Check free disk space. Use <b>Change</b> to pick a writable folder and try again.</p>
       </section>
       <section id="guide-about" hidden>
         <div class="aboutTitle">
           <img src="/icon-source.png" alt="">
-          <div><h3>Листок</h3><span id="buildVersion"></span></div>
+          <div><h3>MD Converters Desktop</h3><span id="buildVersion"></span></div>
         </div>
-        <p>Локальный конвертер документов в Markdown для Windows. Проект Виталия Пикова.</p>
-        <p>Значок и логотип из авторского приложения md-converters.</p>
-        <h4>Где остаются документы</h4>
-        <p>Листок обрабатывает файлы на компьютере и не меняет оригиналы. Просмотр не открывает ссылки и не загружает картинки. В сохранённой разметке могут остаться ссылки.</p>
-        <p>Тема и выбор метаданных хранятся в <code>%LOCALAPPDATA%\Listok\settings.json</code>.</p>
+        <p>Written by Vitaly Pikov with OpenAI Codex as co-author. The application code is available under the MIT license.</p>
+        <p>The icon and logo come from Vitaly Pikov’s md-converters project.</p>
+        <h4>Where your data goes</h4>
+        <p>Files are processed locally. Originals stay intact. The preview does not open links or fetch images. Saved Markdown may still contain links or markup. Check it before sharing it with another app or an AI service.</p>
+        <p>Language, theme and metadata preferences are stored in <code>%LOCALAPPDATA%\Listok\settings.json</code>.</p>
+        <p>Closing the window clears the queue. Windows clipboard history may keep copied text. To remove preferences, close the app and delete <code>%LOCALAPPDATA%\Listok</code>. Earlier Listok builds share this folder.</p>
         <p id="runtime"></p>
       </section>
       <section id="guide-components" hidden>
-        <h3>Библиотеки и лицензии</h3>
-        <p>Здесь собраны зависимости проекта для Windows x64, включая средства сборки. Выберите библиотеку, чтобы прочитать её условия.</p>
-        <input id="findLib" type="search" aria-label="Найти библиотеку" placeholder="Например, calamine" autocomplete="off" spellcheck="false">
+        <h3>Libraries and licenses</h3>
+        <p>These are the Windows x64 dependencies, including build tools. Select a library to read its terms.</p>
+        <input id="findLib" type="search" aria-label="Find a library" placeholder="Search, e.g. calamine" autocomplete="off" spellcheck="false">
         <small id="libCount" role="status"></small>
         <div id="libraries"></div>
       </section>
     </div>
   </div>
   <div class="dialogBottom">
-    <button class="outline" data-action="example"><i data-icon="book"></i>Открыть пример</button>
-    <button class="primary" data-action="close">Понятно</button>
+    <button class="outline" data-action="example"><i data-icon="book"></i>Try an example</button>
+    <button class="primary" data-action="close">Got it</button>
   </div>
 </dialog>

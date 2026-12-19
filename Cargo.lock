@@ -236,7 +236,6 @@ dependencies = [
  "atoi_simd",
  "byteorder",
  "cfb",
- "chrono",
  "codepage",
  "encoding_rs",
  "fast-float2",
@@ -329,16 +328,6 @@ checksum = "f1f927b07c74ba84c7e5fe4db2baeb3e996ab2688992e39ac68ce3220a677c7e"
 dependencies = [
  "base64 0.22.1",
  "encoding_rs",
-]
-
-[[package]]
-name = "chrono"
-version = "0.4.46"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
-dependencies = [
- "num-traits",
- "serde",
 ]
 
 [[package]]
@@ -1572,34 +1561,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
-name = "listok"
-version = "0.2.1"
-dependencies = [
- "ammonia",
- "arboard",
- "calamine",
- "cfb",
- "csv",
- "encoding_rs",
- "htmd",
- "mailparse",
- "pdf-extract",
- "percent-encoding",
- "pulldown-cmark",
- "rfd",
- "roxmltree",
- "serde",
- "serde_json",
- "sevenz-rust2",
- "tao",
- "tar",
- "win32job",
- "winresource",
- "wry",
- "zip",
-]
-
-[[package]]
 name = "litemap"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1689,6 +1650,34 @@ checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
 dependencies = [
  "cfg-if",
  "digest 0.10.7",
+]
+
+[[package]]
+name = "md-converters-rust"
+version = "1.0.0"
+dependencies = [
+ "ammonia",
+ "arboard",
+ "calamine",
+ "cfb",
+ "csv",
+ "encoding_rs",
+ "htmd",
+ "mailparse",
+ "pdf-extract",
+ "percent-encoding",
+ "pulldown-cmark",
+ "rfd",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "sevenz-rust2",
+ "tao",
+ "tar",
+ "win32job",
+ "winresource",
+ "wry",
+ "zip",
 ]
 
 [[package]]

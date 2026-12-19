@@ -1,6 +1,7 @@
-# Храним авторскую графику без преобразования переводов строк.
-assets/mark.svg -text
-assets/components.json text eol=lf
-tools/webview2-rs-LICENSE text eol=lf
+* text=auto eol=lf
+# Preserve the original artwork byte for byte.
+assets/*.svg -text
 *.ico binary
 *.png binary
+*.jpg binary
+tools/licenses/*.txt -text -diff

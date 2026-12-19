@@ -1,6 +1,7 @@
 //! Один фоновый поток последовательно запускает скрытые процессы разбора.
 //! Если библиотека зависнет на повреждённом файле, окно продолжит работать.
-use listok::convert::{self, Document, MAX_MARKDOWN};
+use md_converters_rust::convert::{self, Document, MAX_MARKDOWN};
+use md_converters_rust::locale::{Language, Message};
 use std::{
     env,
     io::{Read, Write},
@@ -20,13 +21,15 @@ use win32job::{ExtendedLimitInfo, Job};
 
 use crate::Event;
 const CHILD_INPUT: &str = "LISTOK_INTERNAL_DOCUMENT_PATH";
-type Reply = Result<Document, String>;
+const CHILD_LANGUAGE: &str = "MD_CONVERTERS_LANGUAGE";
+type Reply = Result<Document, Message>;
 
 pub fn is_worker() -> bool {
     let Some(path) = env::var_os(CHILD_INPUT) else {
         return false;
     };
-    let result = convert::read_document(Path::new(&path));
+    let language = Language::from_code(&env::var(CHILD_LANGUAGE).unwrap_or_default());
+    let result = convert::read_document(Path::new(&path), language);
     let mut pipe = std::io::stdout().lock();
     let _ = serde_json::to_writer(&mut pipe, &result);
     let _ = pipe.flush();
@@ -36,6 +39,7 @@ pub fn is_worker() -> bool {
 pub struct Task {
     pub id: u32,
     pub path: PathBuf,
+    pub language: Language,
     pub cancel: Arc<AtomicBool>,
 }
 
@@ -61,29 +65,48 @@ pub fn start(proxy: EventLoopProxy<Event>) -> mpsc::Sender<Task> {
 fn run(task: &Task) -> Reply {
     let mut info = ExtendedLimitInfo::new();
     info.limit_kill_on_job_close();
-    let job = Job::create_with_limit_info(&info)
-        .map_err(|_| "Не удалось подготовить обработку. Перезапустите Листок.")?;
-    let executable =
-        env::current_exe().map_err(|_| "Не удалось найти программу. Снова откройте Листок.exe.")?;
+    let job = Job::create_with_limit_info(&info).map_err(|_| {
+        Message::new(
+            "Could not prepare the document reader. Restart the app.",
+            "Не удалось подготовить обработку. Перезапустите приложение.",
+        )
+    })?;
+    let executable = env::current_exe().map_err(|_| {
+        Message::new(
+            "The executable could not be located. Open md-converters-rust.exe again.",
+            "Не удалось найти программу. Снова откройте md-converters-rust.exe.",
+        )
+    })?;
     let mut child = Command::new(executable)
         .env(CHILD_INPUT, &task.path)
+        .env(CHILD_LANGUAGE, task.language.code())
         .env_remove("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
         .spawn()
-        .map_err(|_| "Не удалось запустить обработку документа. Перезапустите Листок.")?;
+        .map_err(|_| {
+            Message::new(
+                "Could not start the document reader. Restart the app.",
+                "Не удалось запустить обработку документа. Перезапустите приложение.",
+            )
+        })?;
     let handle = child.as_raw_handle() as isize;
     if job.assign_process(handle).is_err() {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("Windows не удалось выделить процесс для чтения документа.".into());
+        return Err(Message::new(
+            "Windows could not isolate the document reader.",
+            "Windows не удалось выделить процесс для чтения документа.",
+        ));
     }
-    let pipe = child
-        .stdout
-        .take()
-        .ok_or("Недоступен результат обработки.")?;
+    let pipe = child.stdout.take().ok_or_else(|| {
+        Message::new(
+            "The document reader did not return any data.",
+            "Недоступен результат обработки.",
+        )
+    })?;
     let reader = thread::spawn(move || {
         let mut bytes = Vec::new();
         pipe.take((MAX_MARKDOWN * 6 + 262_144) as u64)
@@ -92,14 +115,17 @@ fn run(task: &Task) -> Reply {
     });
     let started = Instant::now();
     loop {
-        if let Some(status) = child
-            .try_wait()
-            .map_err(|_| "Не удалось проверить ход обработки. Повторите попытку.")?
-        {
+        if let Some(status) = child.try_wait().map_err(|_| {
+            Message::new(
+                "Could not check the reader status. Try again.",
+                "Не удалось проверить ход обработки. Повторите попытку.",
+            )
+        })? {
             if !status.success() {
-                return Err(
-                    "Документ не удалось прочитать. Проверьте формат и целостность.".into(),
-                );
+                return Err(Message::new(
+                    "Could not read the file. Check its format and make sure it is intact.",
+                    "Документ не удалось прочитать. Проверьте формат и целостность.",
+                ));
             }
             break;
         }
@@ -111,13 +137,26 @@ fn run(task: &Task) -> Reply {
         {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("Чтение остановлено. Попробуйте разделить документ на части.".into());
+            return Err(Message::new(
+                "Reading stopped. Try splitting the document into smaller parts.",
+                "Чтение остановлено. Попробуйте разделить документ на части.",
+            ));
         }
         thread::sleep(Duration::from_millis(32));
     }
     let bytes = reader
         .join()
-        .map_err(|_| "Не удалось получить текст.")?
-        .map_err(|_| "Не удалось прочитать результат. Повторите попытку.")?;
-    serde_json::from_slice(&bytes).map_err(|_| "Нет ответа от обработчика документа.".to_owned())?
+        .map_err(|_| Message::new("Could not retrieve the text.", "Не удалось получить текст."))?
+        .map_err(|_| {
+            Message::new(
+                "Could not read the result. Try again.",
+                "Не удалось прочитать результат. Повторите попытку.",
+            )
+        })?;
+    serde_json::from_slice(&bytes).map_err(|_| {
+        Message::new(
+            "The document reader did not respond.",
+            "Нет ответа от обработчика документа.",
+        )
+    })?
 }

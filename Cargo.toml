@@ -1,13 +1,18 @@
 [package]
-name = "listok"
-version = "0.2.1"
+name = "md-converters-rust"
+version = "1.0.0"
 edition = "2024"
-description = "Листок. Локальный конвертер документов в Markdown для Windows"
+description = "Convert documents to Markdown in a local Windows desktop app"
+authors = ["Vitaly Pikov", "OpenAI Codex"]
+license = "MIT"
+repository = "https://github.com/pikov-vitaliy/md-converters-rust"
+readme = "README.md"
+publish = false
 
 [dependencies]
 ammonia = "4.2"
 arboard = { version = "3.7", default-features = false }
-calamine = { version = "0.40", features = ["dates"] }
+calamine = "0.40"
 cfb = "0.17"
 csv = "1.4"
 encoding_rs = "0.8"

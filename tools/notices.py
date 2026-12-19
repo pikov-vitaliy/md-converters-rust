@@ -1,5 +1,6 @@
-"""Собирает локальный справочник библиотек после обновления Cargo.lock.
-Не участвует в сборке и работе приложения. Запускать из каталога проекта.
+"""Regenerate the in-app license browser from the locked Windows dependency set.
+
+Run after cargo fetch. Neither the executable nor its users need Python.
 """
 
 from pathlib import Path
@@ -63,7 +64,7 @@ for pkg in packages:
                 + mit
             )
         else:
-            raise RuntimeError(f"Проверьте условия и авторство пакета {name}")
+            raise RuntimeError(f"Check the license and attribution for {name}")
     refs = []
     for filename, text in sources.items():
         ref = texts.setdefault(text.strip(), len(texts) + 1)
@@ -77,6 +78,30 @@ for pkg in packages:
             "refs": refs,
         }
     )
+# The bindings and the Microsoft loader embedded in them have different terms.
+loader = manifests["webview2-com-sys"] / "x64" / "WebView2LoaderStatic.lib"
+if hashlib.sha256(loader.read_bytes()).hexdigest() != (
+    "89c6b872783b8f6c3cedbff618adb42082d455c615453ae10cfc753f1e8f25d8"
+):
+    raise RuntimeError("Verify the WebView2 loader version and notices before packaging")
+loader_notices = {
+    "WebView2-LICENSE.txt": "0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55",
+    "WebView2-NOTICE.txt": "106423785c5b7eba0a8e61d1837f2132e9c828e20ad530f565d981c1df60dd90",
+}
+refs = []
+for filename, expected in loader_notices.items():
+    f = root / "tools/licenses" / filename
+    if hashlib.sha256(f.read_bytes()).hexdigest() != expected:
+        raise RuntimeError(f"Microsoft distribution file changed: {filename}")
+    ref = texts.setdefault(f.read_text(encoding="utf-8-sig").strip(), len(texts) + 1)
+    refs.append({"file": filename, "text": ref - 1})
+entries.append({
+    "name": "Microsoft.Web.WebView2 Loader 1.0.3800.47",
+    "license": "BSD-3-Clause",
+    "source": "https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3800.47",
+    "refs": refs,
+})
+entries.sort(key=lambda e: e["name"].casefold())
 output = root / "assets/components.json"
 output.write_text(
     json.dumps(
@@ -86,4 +111,4 @@ output.write_text(
     encoding="utf-8",
     newline="\n",
 )
-print(len(packages), "packages,", len(texts), "texts,", output.stat().st_size, "bytes")
+print(len(packages), "Cargo packages and WebView2 Loader,", len(texts), "texts,", output.stat().st_size, "bytes")

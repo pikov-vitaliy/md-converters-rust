@@ -1,4 +1,6 @@
 //! Из байтов документа получаем текст Markdown. Путей назначения здесь нет.
+use crate::locale::Topic;
+use crate::locale::{Language, Message};
 mod archive;
 mod delimited;
 mod json;
@@ -22,10 +24,10 @@ const MAX_CELLS: usize = 250_000;
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Document {
     pub markdown: String,
-    pub notices: Vec<String>,
+    pub notices: Vec<Message>,
 }
 
-type Result<T> = std::result::Result<T, String>;
+type Result<T> = std::result::Result<T, Message>;
 
 pub fn extension(path: &Path) -> String {
     path.extension()
@@ -34,55 +36,82 @@ pub fn extension(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-pub fn read_document(path: &Path) -> Result<Document> {
+pub fn read_document(path: &Path, language: Language) -> Result<Document> {
     let ext = extension(path);
     if !FORMATS.contains(&ext.as_str()) {
-        return Err("Формат файла не поддерживается. Список форматов есть в справке.".into());
+        return Err(Message::new(
+            "This file type is not supported. See Help for the full list.",
+            "Формат файла не поддерживается. Список форматов есть в справке.",
+        ));
     }
     let file = std::fs::File::open(path).map_err(|e| match e.kind() {
-        ErrorKind::NotFound => {
-            "Не удалось открыть файл. Файл не найден. Проверьте его имя и расположение."
-        }
-        ErrorKind::PermissionDenied => {
-            "Не удалось открыть файл. Проверьте, есть ли у вас право на чтение."
-        }
-        _ => "Не удалось открыть файл. Проверьте доступ к нему и повторите попытку.",
+        ErrorKind::NotFound => Message::new(
+            "File not found. Check the name and location.",
+            "Не удалось открыть файл. Файл не найден. Проверьте его имя и расположение.",
+        ),
+        ErrorKind::PermissionDenied => Message::new(
+            "Access denied. Check that you have permission to read the file.",
+            "Не удалось открыть файл. Проверьте, есть ли у вас право на чтение.",
+        ),
+        _ => Message::new(
+            "Could not open this file. Check access and try again.",
+            "Не удалось открыть файл. Проверьте доступ к нему и повторите попытку.",
+        ),
     })?;
-    let info = file
-        .metadata()
-        .map_err(|_| "Не удалось узнать размер файла. Проверьте доступ к нему.")?;
+    let info = file.metadata().map_err(|_| {
+        Message::new(
+            "Could not check the file size. Check that the file is accessible.",
+            "Не удалось узнать размер файла. Проверьте доступ к нему.",
+        )
+    })?;
     if !info.is_file() || info.len() > MAX_INPUT as u64 {
-        return Err("Выберите обычный файл размером до 48 МиБ.".into());
+        return Err(Message::new(
+            "Choose a regular file up to 48 MiB.",
+            "Выберите обычный файл размером до 48 МиБ.",
+        )
+        .help(Topic::Limits));
     }
     let mut bytes = Vec::new();
     file.take(MAX_INPUT as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(
-            |_| "Не удалось прочитать файл до конца. Проверьте доступ к нему и повторите попытку.",
-        )?;
-    convert(&ext, &bytes)
+        .map_err(|_| {
+            Message::new(
+                "Could not read the entire file. Check access and try again.",
+                "Не удалось прочитать файл до конца. Проверьте доступ к нему и повторите попытку.",
+            )
+        })?;
+    convert_with_language(&ext, &bytes, language)
 }
 
 /// Единая точка входа для файлов, буфера обмена, примера и тестов.
 pub fn convert(ext: &str, data: &[u8]) -> Result<Document> {
+    convert_with_language(ext, data, Language::default())
+}
+
+/// The language only affects generated labels. Keep the source text intact.
+pub fn convert_with_language(ext: &str, data: &[u8], language: Language) -> Result<Document> {
     if data.is_empty() {
-        return Err("Файл пуст.".into());
+        return Err(Message::new("This file is empty.", "Файл пуст."));
     }
     if data.len() > MAX_INPUT {
-        return Err("Размер файла превышает 48 МиБ.".into());
+        return Err(Message::new(
+            "This file exceeds 48 MiB.",
+            "Размер файла превышает 48 МиБ.",
+        )
+        .help(Topic::Limits));
     }
 
     let mut notices = Vec::new();
     let output = match ext {
         "docx" => office::word(data)?,
-        "pptx" => office::slides(data)?,
+        "pptx" => office::slides(data, language)?,
         "odt" => office::open_document(data)?,
         "xls" | "xlsb" | "xlsx" | "xlsm" | "ods" => office::workbook(data)?,
         "epub" => office::book(data)?,
-        "pdf" => pdf(data, &mut notices)?,
-        "eml" => text::eml(data)?,
-        "msg" => text::msg(data)?,
-        "zip" | "tar" | "7z" => archive::documents(ext, data, &mut notices)?,
+        "pdf" => pdf(data, &mut notices, language)?,
+        "eml" => text::eml(data, language)?,
+        "msg" => text::msg(data, language)?,
+        "zip" | "tar" | "7z" => archive::documents(ext, data, &mut notices, language)?,
         "html" | "htm" | "xhtml" | "csv" | "tsv" | "json" | "ipynb" | "xml" | "rss" | "atom"
         | "txt" | "md" | "markdown" => {
             let input = text::decode(data, &mut notices)?;
@@ -91,17 +120,29 @@ pub fn convert(ext: &str, data: &[u8]) -> Result<Document> {
                 "csv" | "tsv" => delimited::convert(&input, ext == "tsv", &mut notices)?,
                 "json" => text::json(&input)?,
                 "ipynb" => text::notebook(&input)?,
-                "xml" | "rss" | "atom" => text::xml(&input)?,
+                "xml" | "rss" | "atom" => text::xml(&input, language)?,
                 _ => input,
             }
         }
-        _ => return Err("Этот формат пока не поддерживается.".into()),
+        _ => {
+            return Err(Message::new(
+                "This format is not supported yet.",
+                "Этот формат пока не поддерживается.",
+            ));
+        }
     };
     if output.trim().is_empty() {
-        return Err("Не удалось найти текст для преобразования.".into());
+        return Err(Message::new(
+            "No text was found to convert.",
+            "Не удалось найти текст для преобразования.",
+        ));
     }
     if output.len() > MAX_MARKDOWN {
-        return Err("Результат больше 6 МиБ. Разделите документ на части.".into());
+        return Err(Message::new(
+            "The result exceeds 6 MiB. Split the document into smaller parts.",
+            "Результат больше 6 МиБ. Разделите документ на части.",
+        )
+        .help(Topic::Limits));
     }
     // Отступ в начале строки может задавать блок кода Markdown.
     let mut markdown = output
@@ -112,14 +153,22 @@ pub fn convert(ext: &str, data: &[u8]) -> Result<Document> {
         markdown.push('\n');
     }
     if markdown.len() > MAX_MARKDOWN {
-        return Err("Результат больше 6 МиБ. Разделите документ на части.".into());
+        return Err(Message::new(
+            "The result exceeds 6 MiB. Split the document into smaller parts.",
+            "Результат больше 6 МиБ. Разделите документ на части.",
+        )
+        .help(Topic::Limits));
     }
     Ok(Document { markdown, notices })
 }
 
-fn pdf(data: &[u8], notices: &mut Vec<String>) -> Result<String> {
-    let pages = pdf_extract::extract_text_from_mem_by_pages(data)
-        .map_err(|_| "Не удалось прочитать PDF. Проверьте целостность файла и пароль.")?;
+fn pdf(data: &[u8], notices: &mut Vec<Message>, language: Language) -> Result<String> {
+    let pages = pdf_extract::extract_text_from_mem_by_pages(data).map_err(|_| {
+        Message::new(
+            "Could not read the PDF. Check for damage or password protection.",
+            "Не удалось прочитать PDF. Проверьте целостность файла и пароль.",
+        )
+    })?;
     let mut content = Vec::new();
     let mut blank = 0;
     for (number, page) in pages.iter().enumerate() {
@@ -131,18 +180,29 @@ fn pdf(data: &[u8], notices: &mut Vec<String>) -> Result<String> {
         content.push(if pages.len() == 1 {
             text
         } else {
-            format!("## Страница {}\n\n{text}", number + 1)
+            format!(
+                "## {} {}\n\n{text}",
+                language.pick("Page", "Страница"),
+                number + 1
+            )
         });
     }
     if content.is_empty() {
-        return Err("В PDF не найден текст. Для скана сначала распознайте текст (OCR).".into());
-    }
-    if blank > 0 {
-        notices.push(format!(
-            "Страниц без текста: {blank}. Для сканов требуется OCR."
+        return Err(Message::new(
+            "No text was found in the PDF. For scans, run optical character recognition (OCR) first.",
+            "В PDF не найден текст. Для скана сначала распознайте текст (OCR).",
         ));
     }
-    notices.push("Проверьте порядок строк в колонках и таблицах PDF.".into());
+    if blank > 0 {
+        notices.push(Message::new(
+            format!("Pages without text: {blank}. Scans require OCR."),
+            format!("Страниц без текста: {blank}. Для сканов требуется OCR."),
+        ));
+    }
+    notices.push(Message::new(
+        "Check the reading order in PDF columns and tables.",
+        "Проверьте порядок строк в колонках и таблицах PDF.",
+    ));
     Ok(content.join("\n\n"))
 }
 
@@ -153,7 +213,11 @@ fn table(rows: &[Vec<String>]) -> Result<String> {
         return Ok(String::new());
     }
     if cols.saturating_mul(rows.len()) > MAX_CELLS {
-        return Err("Таблица слишком велика. Разделите её на несколько частей.".into());
+        return Err(Message::new(
+            "The table is too large. Split it into smaller parts.",
+            "Таблица слишком велика. Разделите её на несколько частей.",
+        )
+        .help(Topic::Limits));
     }
     let mut result = String::new();
     for (index, row) in rows.iter().enumerate() {
@@ -177,7 +241,10 @@ fn table(rows: &[Vec<String>]) -> Result<String> {
             result.push('\n');
         }
         if result.len() > MAX_MARKDOWN {
-            return Err("Таблица больше 6 МиБ.".into());
+            return Err(
+                Message::new("The table exceeds 6 MiB.", "Таблица больше 6 МиБ.")
+                    .help(Topic::Limits),
+            );
         }
     }
     Ok(result)
