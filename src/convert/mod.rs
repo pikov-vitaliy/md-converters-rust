@@ -108,7 +108,7 @@ pub fn convert_with_language(ext: &str, data: &[u8], language: Language) -> Resu
         "pptx" => office::slides(data, language)?,
         "odt" => office::open_document(data)?,
         "xls" | "xlsb" | "xlsx" | "xlsm" | "ods" => office::workbook(data)?,
-        "epub" => office::book(data)?,
+        "epub" => office::book(data, &mut notices)?,
         "pdf" => pdf::convert(data, &mut notices, language)?,
         "eml" => text::eml(data, language, &mut notices)?,
         "msg" => text::msg(data, language)?,
@@ -123,7 +123,8 @@ pub fn convert_with_language(ext: &str, data: &[u8], language: Language) -> Resu
             };
             let input = text::decode(data, declared, &mut notices)?;
             match ext {
-                "html" | "htm" | "xhtml" => text::html(&input)?,
+                "html" | "htm" => text::html(&input)?,
+                "xhtml" => text::xhtml(&input)?,
                 "csv" | "tsv" => delimited::convert(&input, ext == "tsv", &mut notices)?,
                 "json" => text::json(&input)?,
                 "ipynb" => text::notebook(&input)?,

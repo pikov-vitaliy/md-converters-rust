@@ -255,6 +255,72 @@ fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<Handle
     Some(out.into())
 }
 
+// Элементы, содержимое которых разбор HTML читает как сырой текст или отдельное дерево.
+// Пустой элемент такого вида в записи XML (`<title/>`) HTML принимает за открывающий тег
+// и забирает в него остаток страницы.
+const RAW_TEXT_ELEMENTS: [&str; 10] = [
+    "title", "script", "style", "template", "noscript", "textarea", "iframe", "xmp", "noembed",
+    "noframes",
+];
+
+// XHTML разбирается как HTML, поэтому пустые элементы из списка получают закрывающий тег.
+// Комментарии, CDATA и значения атрибутов не меняются.
+fn close_empty_elements(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    'scan: while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        for (open, close) in [("<!--", "-->"), ("<![CDATA[", "]]>")] {
+            if rest.starts_with(open) {
+                let end = rest.find(close).map_or(rest.len(), |at| at + close.len());
+                out.push_str(&rest[..end]);
+                rest = &rest[end..];
+                continue 'scan;
+            }
+        }
+        // Конец тега ищем вне кавычек: знак «>» бывает и в значении атрибута.
+        let mut quote = None;
+        let end = rest.bytes().enumerate().skip(1).find_map(|(at, byte)| {
+            match (quote, byte) {
+                (None, b'"' | b'\'') => quote = Some(byte),
+                (Some(open), _) if open == byte => quote = None,
+                (None, b'>') => return Some(at),
+                _ => {}
+            }
+            None
+        });
+        let Some(end) = end else {
+            break;
+        };
+        let tag = &rest[..=end];
+        let name = tag[1..]
+            .split(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>'))
+            .next()
+            .unwrap_or_default();
+        match tag.strip_suffix("/>") {
+            Some(open)
+                if RAW_TEXT_ELEMENTS
+                    .iter()
+                    .any(|raw| name.eq_ignore_ascii_case(raw)) =>
+            {
+                out.push_str(open.trim_end());
+                out.push_str("></");
+                out.push_str(name);
+                out.push('>');
+            }
+            _ => out.push_str(tag),
+        }
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+pub(super) fn xhtml(input: &str) -> Result<String> {
+    html(&close_empty_elements(input))
+}
+
 // Глубже этого уровня разметку не разбираем. В счёт входят <html> и <body>.
 const MAX_HTML_DEPTH: usize = 256;
 // Разбор рекурсивный: на уровень вложенности в отладочной сборке уходит около 5 КиБ стека.

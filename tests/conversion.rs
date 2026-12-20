@@ -2164,3 +2164,163 @@ fn deep_html_is_refused_inside_mail_and_feeds() {
     let both = multipart("alternative", "ALT", &[plain("P"), web(&deep)]);
     assert_eq!(md("eml", &mail(&both)), "# S\n\nP\n");
 }
+
+fn xhtml_page(head: &str, body: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<html xmlns=\"http://www.w3.org/1999/xhtml\"><head>{head}</head><body>{body}</body></html>"
+    )
+}
+
+#[test]
+fn xhtml_self_closing_title_and_script_keep_the_body() {
+    let page = xhtml_page(
+        r#"<title/><script type="text/javascript" src="../js/reader.js"/>"#,
+        "<h1>Head</h1><p>Para</p>",
+    );
+    assert_eq!(md("xhtml", page.as_bytes()), "# Head\n\nPara\n");
+    // Каждый тег отдельно: пустой элемент не забирает в себя остаток страницы.
+    for head in [
+        "<title/>",
+        "<title />",
+        r#"<script src="a>b.js"/>"#,
+        "<script src='r.js' />",
+        "<style/>",
+        "<template/>",
+        "<noscript/>",
+    ] {
+        let page = xhtml_page(head, "<h1>Head</h1><p>Para</p>");
+        assert_eq!(md("xhtml", page.as_bytes()), "# Head\n\nPara\n", "{head}");
+    }
+    for inside in [
+        "<textarea/>",
+        "<iframe/>",
+        "<xmp/>",
+        "<noembed/>",
+        "<noframes/>",
+    ] {
+        let page = xhtml_page(
+            "<title>T</title>",
+            &format!("<h1>Head</h1>{inside}<p>Para</p>"),
+        );
+        assert_eq!(md("xhtml", page.as_bytes()), "# Head\n\nPara\n", "{inside}");
+    }
+    // Комментарии, CDATA и значения атрибутов не меняются: вывод тот же, что до правки.
+    for (head, body, expected) in [
+        (
+            "<title>T</title><!-- <script/> -->",
+            "<h1>Head</h1><!-- <title/> --><p>Para</p><br/><p>End</p>",
+            "# Head\n\nPara\n\n  \n\nEnd\n",
+        ),
+        (
+            "<title>T</title><!-- <script/> -->",
+            "<h1>Head</h1><p>Para <![CDATA[<title/>]]></p><br/><p>End</p>",
+            "# Head\n\nPara \\]\\]>\n\n  \n\nEnd\n",
+        ),
+        (
+            "<title>T</title>",
+            "<h1>Head</h1><p title='<title/>'>Para</p><p>End</p>",
+            "# Head\n\nPara\n\nEnd\n",
+        ),
+    ] {
+        let page = xhtml_page(head, body);
+        assert_eq!(md("xhtml", page.as_bytes()), expected, "{body}");
+    }
+    // В HTML такая запись – открывающий тег, поведение прежнее.
+    let page = "<html><head><title/></head><body><h1>Head</h1><p>Para</p></body></html>";
+    assert_eq!(
+        convert("html", page.as_bytes()).unwrap_err().ru,
+        "Не удалось найти текст для преобразования."
+    );
+}
+
+#[test]
+fn epub_reports_missing_and_empty_chapters() {
+    let a = xhtml_page("<title>A</title>", "<p>Ch1</p>");
+    let c = xhtml_page("<title/>", "<p>Ch3</p>");
+    let d = xhtml_page(r#"<title>T</title><script src="r.js"/>"#, "<p>Ch4</p>");
+    let e = xhtml_page("<title>E</title>", r#"<img src="x.png"/>"#);
+    let chapters = [
+        ("a.xhtml", a.as_str()),
+        ("c.xhtml", c.as_str()),
+        ("d.xhtml", d.as_str()),
+        ("e.xhtml", e.as_str()),
+    ];
+    let doc = convert("epub", &book(&chapters, &["a", "b", "c", "d", "e"])).unwrap();
+    assert_eq!(doc.markdown, "Ch1\n\nCh3\n\nCh4\n\n");
+    assert_eq!(doc.notices.len(), 2, "{:?}", doc.notices);
+    assert_eq!(
+        doc.notices[0].ru,
+        "В порядке чтения есть главы, которых нет в списке файлов книги: 1. Первая: b."
+    );
+    assert_eq!(
+        doc.notices[0].en,
+        "The reading order lists chapters that are missing from the book's file list: 1. First: b."
+    );
+    assert_eq!(
+        doc.notices[1].ru,
+        "Глав без текста: 1. Первая: e.xhtml. Такой бывает глава из одних изображений."
+    );
+    assert_eq!(
+        doc.notices[1].en,
+        "Chapters without text: 1. First: e.xhtml. A chapter that holds only images looks like this."
+    );
+    // Тысяча ссылок на отсутствующую главу – одно уведомление.
+    let mut spine = vec!["a"];
+    spine.extend(std::iter::repeat_n("x", 1000));
+    let doc = convert("epub", &book(&chapters[..1], &spine)).unwrap();
+    assert_eq!(doc.markdown, "Ch1\n\n");
+    assert_eq!(doc.notices.len(), 1, "{:?}", doc.notices);
+    assert_eq!(
+        doc.notices[0].ru,
+        "В порядке чтения есть главы, которых нет в списке файлов книги: 1000. Первая: x."
+    );
+    // Полная книга уведомлений не даёт.
+    let doc = convert("epub", &book(&chapters[..3], &["a", "c", "d"])).unwrap();
+    assert_eq!(doc.markdown, "Ch1\n\nCh3\n\nCh4\n\n");
+    assert!(doc.notices.is_empty(), "{:?}", doc.notices);
+    // Длинное имя и ссылка без idref: в уведомление идут первые 80 знаков имени.
+    let long = "я".repeat(81);
+    for (spine, count, first) in [
+        (
+            format!(r#"<itemref idref="{long}"/><itemref/><itemref idref="a"/>"#),
+            2,
+            "я".repeat(80),
+        ),
+        (
+            r#"<itemref idref="a"/><itemref/>"#.to_owned(),
+            1,
+            "(без idref)".to_owned(),
+        ),
+    ] {
+        let opf = format!(
+            r#"<package><manifest><item id="a" href="a.xhtml"/></manifest><spine>{spine}</spine></package>"#
+        );
+        let data = package(&[
+            (
+                "META-INF/container.xml",
+                r#"<container><rootfile full-path="book.opf"/></container>"#,
+            ),
+            ("book.opf", &opf),
+            ("a.xhtml", &a),
+        ]);
+        let doc = convert("epub", &data).unwrap();
+        assert_eq!(doc.markdown, "Ch1\n\n");
+        assert_eq!(doc.notices.len(), 1, "{:?}", doc.notices);
+        assert_eq!(
+            doc.notices[0].ru,
+            format!(
+                "В порядке чтения есть главы, которых нет в списке файлов книги: {count}. Первая: {first}."
+            )
+        );
+    }
+    // Книга из одной главы с картинкой: ошибка называет главу.
+    let error = convert("epub", &book(&chapters[3..], &["e"])).unwrap_err();
+    assert_eq!(
+        error.ru,
+        "В книге не найден текст. Глав без текста: 1. Первая: e.xhtml."
+    );
+    assert_eq!(
+        error.en,
+        "No text was found in the book. Chapters without text: 1. First: e.xhtml."
+    );
+}

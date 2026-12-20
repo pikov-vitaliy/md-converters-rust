@@ -1158,7 +1158,17 @@ pub(super) fn open_document(data: &[u8]) -> Result<String> {
     Ok(parts.join("\n\n"))
 }
 
-pub(super) fn book(data: &[u8]) -> Result<String> {
+// Имя главы или её идентификатор в уведомлении: не длиннее этого числа знаков.
+const NAME_IN_NOTICE: usize = 80;
+
+// Метка для ссылки порядка чтения, у которой нет самого идентификатора.
+const NO_IDREF: &str = "";
+
+fn short(name: &str) -> String {
+    name.chars().take(NAME_IN_NOTICE).collect()
+}
+
+pub(super) fn book(data: &[u8], notices: &mut Vec<Message>) -> Result<String> {
     let mut zip = package(data)?;
     let xml = part(&mut zip, "META-INF/container.xml")?;
     let meta = parse(&xml)?;
@@ -1176,12 +1186,16 @@ pub(super) fn book(data: &[u8]) -> Result<String> {
         .filter_map(|n| Some((attr(n, "id")?, attr(n, "href")?)))
         .collect();
     let mut out = String::new();
-    for id in opf
-        .descendants()
-        .filter(|n| tag(*n) == "itemref")
-        .filter_map(|n| attr(n, "idref"))
-    {
-        let Some(&href) = map.get(id) else {
+    // Считаем пропуски, а называем только первый: число уведомлений не растёт с книгой.
+    let mut missing = (0, String::new());
+    let mut empty = (0, String::new());
+    for item in opf.descendants().filter(|n| tag(*n) == "itemref") {
+        let id = attr(item, "idref");
+        let Some(&href) = id.and_then(|id| map.get(id)) else {
+            if missing.0 == 0 {
+                missing.1 = id.map_or_else(|| NO_IDREF.to_owned(), short);
+            }
+            missing.0 += 1;
             continue;
         };
         let href = href.split(['#', '?']).next().unwrap_or_default();
@@ -1230,8 +1244,13 @@ pub(super) fn book(data: &[u8]) -> Result<String> {
             name = literal.join("/");
         }
         let source = part(&mut zip, &name)?;
-        let chapter = text::html(&source)?;
-        if !chapter.trim().is_empty() {
+        let chapter = text::xhtml(&source)?;
+        if chapter.trim().is_empty() {
+            if empty.0 == 0 {
+                empty.1 = short(&name);
+            }
+            empty.0 += 1;
+        } else {
             out.push_str(&chapter);
             out.push_str("\n\n");
         }
@@ -1242,6 +1261,39 @@ pub(super) fn book(data: &[u8]) -> Result<String> {
             )
             .help(Topic::Limits));
         }
+    }
+    let (count, first) = &empty;
+    if out.is_empty() && *count > 0 {
+        return Err(Message::new(
+            format!(
+                "No text was found in the book. Chapters without text: {count}. First: {first}."
+            ),
+            format!("В книге не найден текст. Глав без текста: {count}. Первая: {first}."),
+        ));
+    }
+    if let (count @ 1.., first) = &missing {
+        let (first_en, first_ru) = match first.as_str() {
+            NO_IDREF => ("(no idref)", "(без idref)"),
+            id => (id, id),
+        };
+        notices.push(Message::new(
+            format!(
+                "The reading order lists chapters that are missing from the book's file list: {count}. First: {first_en}."
+            ),
+            format!(
+                "В порядке чтения есть главы, которых нет в списке файлов книги: {count}. Первая: {first_ru}."
+            ),
+        ));
+    }
+    if *count > 0 {
+        notices.push(Message::new(
+            format!(
+                "Chapters without text: {count}. First: {first}. A chapter that holds only images looks like this."
+            ),
+            format!(
+                "Глав без текста: {count}. Первая: {first}. Такой бывает глава из одних изображений."
+            ),
+        ));
     }
     Ok(out)
 }
