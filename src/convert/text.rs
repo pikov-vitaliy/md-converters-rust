@@ -77,6 +77,21 @@ fn declared_encoding(bytes: &[u8], declared: Declared) -> Option<&'static Encodi
     (!unusable.contains(&encoding)).then_some(encoding)
 }
 
+// На одно повреждённое место должно приходиться не меньше стольких корректных
+// символов вне ASCII, чтобы текст считался UTF-8, а не другой кодировкой.
+const UTF8_EVIDENCE: usize = 10;
+
+// Число повреждённых мест, если остальной текст – UTF-8.
+fn damaged_utf8(bytes: &[u8]) -> Option<usize> {
+    let mut good = 0;
+    let mut bad = 0;
+    for chunk in bytes.utf8_chunks() {
+        good += chunk.valid().chars().filter(|c| !c.is_ascii()).count();
+        bad += usize::from(!chunk.invalid().is_empty());
+    }
+    (good >= UTF8_EVIDENCE * bad).then_some(bad)
+}
+
 pub(super) fn decode(
     bytes: &[u8],
     declared: Declared,
@@ -105,6 +120,16 @@ pub(super) fn decode(
             format!("Текст прочитан в кодировке {name}, указанной в файле."),
         ));
         text.into_owned()
+    } else if let Some(damaged) = damaged_utf8(bytes) {
+        notices.push(Message::new(
+            format!(
+                "The UTF-8 text has damaged places: {damaged}. They were replaced with the \u{FFFD} character."
+            ),
+            format!(
+                "В тексте UTF-8 есть повреждённые места: {damaged}. Они заменены знаком \u{FFFD}."
+            ),
+        ));
+        String::from_utf8_lossy(bytes).into_owned()
     } else {
         notices.push(Message::new(
             "The text was read as Windows-1251. Check the Cyrillic characters.",

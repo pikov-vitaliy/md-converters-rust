@@ -1741,3 +1741,71 @@ fn declared_encoding_is_honoured() {
     assert_eq!(doc.markdown, "Привет\n");
     assert!(doc.notices.is_empty());
 }
+
+#[test]
+fn mostly_utf8_text_is_not_reread_as_windows_1251() {
+    let damaged =
+        |before: &str, after: &str| joined(&[before.as_bytes(), b"\xD1", after.as_bytes()]);
+    // 20 букв и одно повреждение.
+    let doc = convert("txt", &damaged("Привет, ми", " всем и каждому")).unwrap();
+    assert_eq!(doc.markdown, "Привет, ми\u{FFFD} всем и каждому\n");
+    assert_eq!(doc.notices.len(), 1);
+    assert_eq!(
+        doc.notices[0].ru,
+        "В тексте UTF-8 есть повреждённые места: 1. Они заменены знаком \u{FFFD}."
+    );
+    assert_eq!(
+        doc.notices[0].en,
+        "The UTF-8 text has damaged places: 1. They were replaced with the \u{FFFD} character."
+    );
+    // Граница: десять букв на одно повреждение – ещё UTF-8, обрыв в конце файла.
+    let doc = convert("txt", &damaged("Приветикам", "")).unwrap();
+    assert_eq!(doc.markdown, "Приветикам\u{FFFD}\n");
+    assert!(doc.notices[0].ru.contains("повреждённые места: 1."));
+    // Девять букв – прежний путь.
+    let doc = convert("txt", &damaged("Приветики", "")).unwrap();
+    assert_eq!(
+        doc.notices[0].ru,
+        "Текст прочитан как Windows-1251. Проверьте кириллицу."
+    );
+    assert!(!doc.markdown.contains('\u{FFFD}'), "{}", doc.markdown);
+    // Два повреждения требуют двадцати букв, латиница в счёт не идёт.
+    let two = joined(&[
+        "Привет, мир и все".as_bytes(),
+        b"\xD1 ",
+        "люди".as_bytes(),
+        b"\xFF plain ascii text does not count",
+    ]);
+    let doc = convert("txt", &two).unwrap();
+    assert!(
+        doc.notices[0].ru.contains("Windows-1251"),
+        "{:?}",
+        doc.notices
+    );
+    let two = joined(&[
+        "Привет, мир и все".as_bytes(),
+        b"\xD1 ",
+        "люди, а он".as_bytes(),
+        b"\xFF",
+    ]);
+    let doc = convert("txt", &two).unwrap();
+    assert_eq!(
+        doc.markdown,
+        "Привет, мир и все\u{FFFD} люди, а он\u{FFFD}\n"
+    );
+    assert!(doc.notices[0].ru.contains("повреждённые места: 2."));
+    // Объявленная кодировка главнее: текст в KOI8-R не становится «почти UTF-8».
+    let page = joined(&[b"<meta charset=koi8-r><p>", KOI8_HELLO, b"</p>"]);
+    assert_eq!(md("html", &page), "Привет\n");
+    // Объявленный UTF-8 с одним повреждением читается как UTF-8 с пометкой.
+    let page = joined(&[
+        "<meta charset=utf-8><p>Привет, мир".as_bytes(),
+        b"\xD1",
+        " и все</p>".as_bytes(),
+    ]);
+    let doc = convert("html", &page).unwrap();
+    assert_eq!(doc.markdown, "Привет, мир\u{FFFD} и все\n");
+    assert!(doc.notices[0].ru.contains("повреждённые места: 1."));
+    // Старая кириллица по-прежнему читается.
+    assert_eq!(md("txt", b"\xcf\xf0\xe8\xe2\xe5\xf2"), "Привет\n");
+}
