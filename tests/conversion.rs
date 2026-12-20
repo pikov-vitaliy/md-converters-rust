@@ -1,6 +1,6 @@
 //! Небольшие документы строятся в памяти. Не требуется Office или сеть.
 use md_converters_rust::convert::{FORMATS, MAX_MARKDOWN, convert, convert_with_language};
-use md_converters_rust::locale::Language;
+use md_converters_rust::locale::{Language, Topic};
 use md_converters_rust::preview;
 use std::io::{Cursor, Write};
 use zip::{ZipWriter, write::SimpleFileOptions};
@@ -2119,4 +2119,48 @@ fn mail_decoding_failure_is_named() {
     // Исправный Base64 читается.
     let fine = mime(BROKEN_BASE64, "0J/RgNC40LLQtdGC");
     assert_eq!(md("eml", &mail(&fine)), "# S\n\nПривет\n");
+}
+
+const TOO_DEEP: &str =
+    "Вложенность HTML больше 256 уровней. Упростите разметку и повторите попытку.";
+
+fn nested_divs(depth: usize) -> String {
+    format!("{}дно{}", "<div>".repeat(depth), "</div>".repeat(depth))
+}
+
+#[test]
+fn deep_html_is_refused_inside_mail_and_feeds() {
+    let deep = nested_divs(2000);
+    for (ext, data) in [
+        ("html", deep.clone()),
+        ("xhtml", deep.clone()),
+        ("eml", String::from_utf8(mail(&web(&deep))).unwrap()),
+        ("rss", feed_item(&deep)),
+        // Читаемая текстовая часть не спасает письмо с такой страницей рядом.
+        (
+            "eml",
+            String::from_utf8(mail(&multipart(
+                "mixed",
+                "MIX",
+                &[plain("Body"), web(&deep)],
+            )))
+            .unwrap(),
+        ),
+    ] {
+        let error = convert(ext, data.as_bytes()).unwrap_err();
+        assert_eq!(error.ru, TOO_DEEP, "{ext}");
+        assert_eq!(error.topic, Some(Topic::Limits), "{ext}");
+    }
+    let chapter = format!("<html><body>{deep}</body></html>");
+    let error = convert("epub", &book(&[("a.xhtml", &chapter)], &["a"])).unwrap_err();
+    assert_eq!(error.ru, TOO_DEEP);
+    // В счёт входят <html> и <body>: 254 вложенных блока проходят, 255 – уже нет.
+    assert_eq!(md("html", nested_divs(254).as_bytes()), "дно\n");
+    assert_eq!(
+        convert("html", nested_divs(255).as_bytes()).unwrap_err().ru,
+        TOO_DEEP
+    );
+    // Из равнозначных версий письма берётся текстовая, глубокая страница не читается.
+    let both = multipart("alternative", "ALT", &[plain("P"), web(&deep)]);
+    assert_eq!(md("eml", &mail(&both)), "# S\n\nP\n");
 }

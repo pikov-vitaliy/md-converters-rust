@@ -1,6 +1,6 @@
 //! Проверяем настоящий дочерний процесс и его ответ, не открывая окно.
 use md_converters_rust::convert::{Document, MAX_INPUT};
-use md_converters_rust::locale::Message;
+use md_converters_rust::locale::{Message, Topic};
 use std::fs;
 use std::io::{Cursor, Write};
 use std::path::Path;
@@ -86,6 +86,33 @@ fn worker_reads_deeply_wrapped_word_paragraph() {
     let dir = directory("глубина");
     let file = dir.join("вложенность.docx");
     fs::write(&file, zip.finish().unwrap().into_inner()).unwrap();
+    assert_eq!(run(&file).unwrap().markdown, "дно\n");
+    fs::remove_file(file).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+fn nested(open: &str, close: &str, depth: usize) -> String {
+    format!("{}дно{}", open.repeat(depth), close.repeat(depth))
+}
+
+#[test]
+fn worker_reports_deep_html_instead_of_crashing() {
+    let dir = directory("вложенность HTML");
+    let file = dir.join("страница.html");
+    fs::write(&file, nested("<div>", "</div>", 2000)).unwrap();
+    let error = run(&file).unwrap_err();
+    assert_eq!(
+        error.ru,
+        "Вложенность HTML больше 256 уровней. Упростите разметку и повторите попытку."
+    );
+    assert_eq!(
+        error.en,
+        "The HTML is nested deeper than 256 levels. Simplify the markup and try again."
+    );
+    assert_eq!(error.topic, Some(Topic::Limits));
+    fs::write(&file, nested("<div>", "</div>", 250)).unwrap();
+    assert_eq!(run(&file).unwrap().markdown, "дно\n");
+    fs::write(&file, nested("<table><tr><td>", "</td></tr></table>", 60)).unwrap();
     assert_eq!(run(&file).unwrap().markdown, "дно\n");
     fs::remove_file(file).unwrap();
     fs::remove_dir(dir).unwrap();

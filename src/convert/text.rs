@@ -3,7 +3,7 @@ use crate::locale::Topic;
 use crate::locale::{Language, Message};
 use encoding_rs::{Encoding, WINDOWS_1251};
 use htmd::element_handler::{Context, HandlerResult, Handlers};
-use htmd::{Element, node::Node};
+use htmd::{Element, node::Node, options::NestingDepthLimit};
 use mailparse::{MailHeaderMap, MailParseError, ParsedMail};
 use serde_json::Value;
 use std::io::{Cursor, Read};
@@ -255,7 +255,25 @@ fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<Handle
     Some(out.into())
 }
 
+// Глубже этого уровня разметку не разбираем. В счёт входят <html> и <body>.
+const MAX_HTML_DEPTH: usize = 256;
+// Разбор рекурсивный: на уровень вложенности в отладочной сборке уходит около 5 КиБ стека.
+const HTML_STACK: usize = 16 * 1024 * 1024;
+
 pub(super) fn html(input: &str) -> Result<String> {
+    let failed = || Message::new("Could not convert HTML.", "Не удалось преобразовать HTML.");
+    // Свой поток даёт запас стека, которого нет у вызывающего.
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(HTML_STACK)
+            .spawn_scoped(scope, || markdown_from_html(input))
+            .map_err(|_| failed())?
+            .join()
+            .map_err(|_| failed())?
+    })
+}
+
+fn markdown_from_html(input: &str) -> Result<String> {
     // Загружаем только переданную строку. Внешние изображения и скрипты не нужны.
     let safe = ammonia::Builder::default()
         .add_clean_content_tags(&["title"])
@@ -263,9 +281,11 @@ pub(super) fn html(input: &str) -> Result<String> {
         .link_rel(None)
         .clean(input)
         .to_string();
-    // Текст в <pre> без <code> – такой же листинг: ограждение не даёт ему стать разметкой.
     let options = htmd::options::Options {
+        // Текст в <pre> без <code> – такой же листинг: ограждение не даёт ему стать разметкой.
         bare_pre_as_code_block: true,
+        // Библиотека проверяет глубину до обхода дерева.
+        nesting_depth_limit: NestingDepthLimit::Error(MAX_HTML_DEPTH),
         ..Default::default()
     };
     htmd::HtmlToMarkdown::builder()
@@ -273,7 +293,21 @@ pub(super) fn html(input: &str) -> Result<String> {
         .add_handler(vec!["table"], row_header_table)
         .build()
         .convert(&safe)
-        .map_err(|_| Message::new("Could not convert HTML.", "Не удалось преобразовать HTML."))
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::InvalidData {
+                Message::new(
+                    format!(
+                        "The HTML is nested deeper than {MAX_HTML_DEPTH} levels. Simplify the markup and try again."
+                    ),
+                    format!(
+                        "Вложенность HTML больше {MAX_HTML_DEPTH} уровней. Упростите разметку и повторите попытку."
+                    ),
+                )
+                .help(Topic::Limits)
+            } else {
+                Message::new("Could not convert HTML.", "Не удалось преобразовать HTML.")
+            }
+        })
 }
 
 fn code(text: &str, language: &str) -> String {

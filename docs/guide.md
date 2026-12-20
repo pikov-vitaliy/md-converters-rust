@@ -68,6 +68,7 @@ If the name exists, the app appends a number, including when you select an exist
 | One export | 6 MiB in total, including any generated metadata. Combined exports also count headings and separators. |
 | Editor and preview | Up to 160,000 UTF-8 bytes. Larger results are read-only excerpts. Saving and copying use the full text. |
 | Tables | Up to 250,000 cells. Wide, sparse sheets may reach this limit. |
+| HTML nesting | Up to 256 levels of elements inside one another. This applies to web pages, book chapters, HTML email and feed entries. |
 | ZIP, TAR, 7Z | Up to 200 files and 120 MiB of uncompressed data. Nested archives are skipped. Check the skipped count. |
 | File conversion | A separate Windows process handles each file. The app stops slow or memory-intensive jobs after about a minute or when it observes a working set over 768 MiB. The worker is not a security sandbox. |
 
