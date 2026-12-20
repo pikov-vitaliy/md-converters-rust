@@ -58,7 +58,7 @@
         <details id="jsonHelp" name="inputHelp"><summary>Fix JSON or IPYNB errors</summary>
           <p>Go to the line and character shown in the error. Both start at one. Check quotes, commas, brackets and values after field names.</p>
           <p>Keys must be unique within each object. Replace duplicate <code>"id"</code> fields with distinct names such as <code>"course_id"</code> and <code>"class_id"</code>. Separate objects can reuse names.</p>
-          <p>If the <code>cells</code> array is missing, export the notebook from Jupyter as IPYNB again. Save the corrected file and select <b>Retry</b>.</p>
+          <p>If the <code>cells</code> array is missing, export the notebook from Jupyter as IPYNB again. Do the same if the error names a cell whose <code>source</code> is missing or is not text. Save the corrected file and select <b>Retry</b>.</p>
         </details>
         <details id="limitsHelp" name="inputHelp"><summary>Size limits</summary>
           <p>Split oversized documents into smaller files. The queue holds up to 100 entries and 96 MiB of converted text. Each file, pasted note or example counts as one entry. Each input can be up to 48 MiB. Each conversion can produce up to 6 MiB of Markdown, including the final newline if added. When saving, metadata counts toward the 6 MiB export limit. Turn it off if the header would exceed the limit. A file has about one minute to finish.</p>

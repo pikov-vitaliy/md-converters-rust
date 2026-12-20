@@ -435,6 +435,9 @@ pub(super) fn json(input: &str) -> Result<String> {
     ))
 }
 
+// Сколько нарушений в ячейках блокнота называет одно сообщение.
+const NOTEBOOK_PROBLEMS: usize = 5;
+
 pub(super) fn notebook(input: &str) -> Result<String> {
     let value = super::json::parse(input, "IPYNB")?;
     let cells = value["cells"].as_array().ok_or_else(|| {
@@ -456,17 +459,55 @@ pub(super) fn notebook(input: &str) -> Result<String> {
         ""
     };
     let mut parts = Vec::new();
-    for cell in cells {
-        let text = match &cell["source"] {
-            Value::String(s) => s.clone(),
-            Value::Array(a) => a.iter().filter_map(Value::as_str).collect(),
-            _ => continue,
+    // Ячейку с неверным полем source нельзя молча пропустить: называем первые нарушения.
+    let mut problems = Vec::new();
+    for (index, cell) in cells.iter().enumerate() {
+        let number = index + 1;
+        let lines = match cell.get("source") {
+            Some(Value::String(text)) => Ok(text.clone()),
+            Some(Value::Array(items)) => match items.iter().position(|item| !item.is_string()) {
+                None => Ok(items.iter().filter_map(Value::as_str).collect()),
+                Some(at) => Err((
+                    format!("Cell {number}: item {} of source is not a string.", at + 1),
+                    format!(
+                        "Ячейка {number}: элемент {} поля source не является строкой.",
+                        at + 1
+                    ),
+                )),
+            },
+            Some(_) => Err((
+                format!("Cell {number}: source must be a string or a list of strings."),
+                format!("Ячейка {number}: поле source должно быть строкой или списком строк."),
+            )),
+            None => Err((
+                format!("Cell {number}: source is missing."),
+                format!("Ячейка {number}: нет поля source."),
+            )),
+        };
+        let text = match lines {
+            Ok(text) => text,
+            Err(problem) => {
+                if problems.len() < NOTEBOOK_PROBLEMS {
+                    problems.push(problem);
+                }
+                continue;
+            }
         };
         if cell["cell_type"] == "code" {
             parts.push(code(&text, lang));
         } else {
             parts.push(text);
         }
+    }
+    if !problems.is_empty() {
+        let list = |pick: fn(&(String, String)) -> &str| {
+            problems.iter().map(pick).collect::<Vec<_>>().join(" ")
+        };
+        return Err(Message::new(
+            format!("Invalid IPYNB. {}", list(|problem| &problem.0)),
+            format!("Ошибка в IPYNB. {}", list(|problem| &problem.1)),
+        )
+        .help(Topic::Json));
     }
     Ok(parts.join("\n\n"))
 }

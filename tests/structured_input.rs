@@ -536,6 +536,45 @@ fn notebook_uses_the_same_checks_and_preserves_valid_cells() {
 }
 
 #[test]
+fn notebook_rejects_cells_without_valid_source() {
+    let failure = convert(
+        "ipynb",
+        br#"{"cells":[{"cell_type":"markdown","source":["First",42,"Third"]},{"cell_type":"code"}]}"#,
+    )
+    .unwrap_err();
+    assert_eq!(
+        failure.ru,
+        "Ошибка в IPYNB. Ячейка 1: элемент 2 поля source не является строкой. Ячейка 2: нет поля source."
+    );
+    assert_eq!(
+        failure.en,
+        "Invalid IPYNB. Cell 1: item 2 of source is not a string. Cell 2: source is missing."
+    );
+    assert_eq!(failure.topic, Some(Topic::Json));
+    assert_eq!(
+        error(
+            "ipynb",
+            r#"{"cells":[{"source":"ok"},{"source":7},{"source":null},{"source":{"a":1}},7]}"#
+        ),
+        "Ошибка в IPYNB. Ячейка 2: поле source должно быть строкой или списком строк. Ячейка 3: поле source должно быть строкой или списком строк. Ячейка 4: поле source должно быть строкой или списком строк. Ячейка 5: нет поля source."
+    );
+    // В сообщении не больше пяти нарушений, по одному на ячейку.
+    let many = format!(r#"{{"cells":[{}]}}"#, [r#"{"source":[1,2]}"#; 7].join(","));
+    assert_eq!(
+        error("ipynb", &many),
+        "Ошибка в IPYNB. Ячейка 1: элемент 1 поля source не является строкой. Ячейка 2: элемент 1 поля source не является строкой. Ячейка 3: элемент 1 поля source не является строкой. Ячейка 4: элемент 1 поля source не является строкой. Ячейка 5: элемент 1 поля source не является строкой."
+    );
+    // Строка, список строк и пустой список – допустимые значения.
+    assert_eq!(
+        markdown(
+            "ipynb",
+            r#"{"cells":[{"cell_type":"markdown","source":["First","Third"]},{"cell_type":"code","source":"x = 1"},{"source":[]}]}"#
+        ),
+        "FirstThird\n\n```\nx = 1\n```\n\n"
+    );
+}
+
+#[test]
 fn error_location_counts_characters_on_the_correct_line() {
     for (ext, body, ln, col) in [
         ("json", "{\"Test\":,}", 1, 9),
