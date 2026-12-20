@@ -1,5 +1,6 @@
 //! Маленькие примеры, на которых можно отличить потерю данных от верной таблицы.
 use md_converters_rust::convert::convert;
+use md_converters_rust::locale::Topic;
 use md_converters_rust::preview;
 
 fn error(ext: &str, body: &str) -> String {
@@ -228,6 +229,116 @@ fn infer_separator_from_a_populated_row_without_discarding_the_first_one() {
     );
     let message = error("csv", "  , \r\nA;B\r\n1;\"незакрыто\r\n2;15");
     assert!(message.contains("строке 3"), "{message}");
+}
+
+fn guessed(input: &str) -> bool {
+    let doc = convert("csv", input.as_bytes()).unwrap();
+    let hints: Vec<_> = doc
+        .notices
+        .iter()
+        .filter(|notice| notice.ru.contains("определён неуверенно"))
+        .collect();
+    for hint in &hints {
+        assert_eq!(
+            hint.ru,
+            "Разделитель CSV определён неуверенно. Если столбцы разделены неверно, добавьте первой строкой `sep=;` или `sep=,`."
+        );
+        assert_eq!(
+            hint.en,
+            "The CSV delimiter was guessed. If the columns look wrong, add `sep=;` or `sep=,` as the first line."
+        );
+        assert_eq!(hint.topic, Some(Topic::Table));
+    }
+    assert_eq!(hints.len(), doc.notices.len(), "{:?}", doc.notices);
+    assert!(hints.len() <= 1);
+    hints.len() == 1
+}
+
+#[test]
+fn csv_semicolons_win_over_decimal_commas() {
+    let header = "Цена, руб.;Сумма, руб.\n15,5;20,3\n7,0;8,25\n";
+    assert_eq!(
+        markdown("csv", header),
+        "| Цена, руб. | Сумма, руб. |\n| --- | --- |\n| 15,5 | 20,3 |\n| 7,0 | 8,25 |\n"
+    );
+    assert!(!guessed(header));
+    let numbers = "1,5;2,5\n3,25;4,75\n";
+    assert_eq!(
+        markdown("csv", numbers),
+        "| 1,5 | 2,5 |\n| --- | --- |\n| 3,25 | 4,75 |\n"
+    );
+    assert!(!guessed(numbers));
+    // Знак, проценты и пробелы по краям числа допустимы.
+    assert_eq!(
+        markdown("csv", "a, b;c\n -1,5 ;+2,0%\n"),
+        "| a, b | c |\n| --- | --- |\n|  -1,5  | +2,0% |\n"
+    );
+}
+
+#[test]
+fn csv_separator_absent_from_data_rows_is_dropped() {
+    let input = "id,note;details\n1,red\n2,blue\n";
+    assert_eq!(
+        markdown("csv", input),
+        "| id | note;details |\n| --- | --- |\n| 1 | red |\n| 2 | blue |\n"
+    );
+    assert!(!guessed(input));
+}
+
+#[test]
+fn csv_guessed_separator_is_reported() {
+    for (input, table) in [
+        // Запятых в данных столько, что числа с десятичной запятой тут ни при чём.
+        (
+            "a,b,c;d\n1,2,3;4\n5,6,7;8\n",
+            "| a | b | c;d |\n| --- | --- | --- |\n| 1 | 2 | 3;4 |\n| 5 | 6 | 7;8 |\n",
+        ),
+        (
+            "id,name,note;details\n\"1\",red;blue\n\"2\",green;orange\n",
+            "| id | name | note;details |\n| --- | --- | --- |\n| 1 | red;blue |  |\n| 2 | green;orange |  |\n",
+        ),
+        // Запятой в данных нет, но точка с запятой ломает кавычки заголовка.
+        (
+            "\"id\",name,note;details\nred;blue\n",
+            "| id | name | note;details |\n| --- | --- | --- |\n| red;blue |  |  |\n",
+        ),
+        // В строках данных нет ни одного из двух разделителей.
+        (
+            "id,note;details\n1\n2\n",
+            "| id,note | details |\n| --- | --- |\n| 1 |  |\n| 2 |  |\n",
+        ),
+        // Текст с запятой – не число.
+        (
+            "a,b;c\nx,y;z\n",
+            "| a,b | c |\n| --- | --- |\n| x,y | z |\n",
+        ),
+        // Число точек с запятой в строке данных другое.
+        (
+            "a,b;c\n1,5;2;3\n",
+            "| a,b | c |  |\n| --- | --- | --- |\n| 1,5 | 2 | 3 |\n",
+        ),
+    ] {
+        assert_eq!(markdown("csv", input), table, "{input:?}");
+        assert!(guessed(input), "{input:?}");
+    }
+    // Один кандидат, одна запись или директива sep: гадать не о чем.
+    for input in [
+        "a;b\n1;2\n",
+        "a,b;c\n",
+        "sep=,\na,b;c\n1,2;3\n",
+        "a,b\n1;2\n",
+    ] {
+        assert!(!guessed(input), "{input:?}");
+    }
+    // Новое уведомление стоит после прежнего.
+    let doc = convert("csv", "A;B,C\n1;\"x\n2;15\"\nq,w;5\n".as_bytes()).unwrap();
+    assert_eq!(
+        doc.markdown,
+        "| A | B,C |\n| --- | --- |\n| 1 | x<br>2;15 |\n| q,w | 5 |\n"
+    );
+    assert_eq!(doc.notices.len(), 2, "{:?}", doc.notices);
+    assert!(doc.notices[0].ru.contains("кавычки в строке данных"));
+    assert!(doc.notices[1].ru.contains("определён неуверенно"));
 }
 
 #[test]
