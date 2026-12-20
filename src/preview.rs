@@ -2,8 +2,9 @@
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, html};
 
 pub const MAX_PREVIEW: usize = 160_000;
-/// Сколько вложенных цитат, списков и пунктов показывается разметкой. Файл в 160 КБ
-/// может вложить их 160 тысяч, и окно с таким деревом перестаёт отвечать.
+/// Сколько вложенных цитат, списков и пунктов показывается разметкой; столько же –
+/// вложенных выделений. Файл в 160 КБ может вложить 160 тысяч цитат или 20 тысяч
+/// выделений, и окно с таким деревом перестаёт отвечать.
 const MAX_NESTING: usize = 32;
 
 pub fn excerpt(markdown: &str) -> &str {
@@ -55,12 +56,14 @@ pub fn render(markdown: &str) -> String {
     html
 }
 
-/// Контейнеры глубже [`MAX_NESTING`] показываются без своей разметки: их текст остаётся
-/// на последнем показанном уровне. Сохранение и копирование берут исходный Markdown.
+/// Цитаты, списки и выделения глубже [`MAX_NESTING`] показываются без своей разметки:
+/// их текст остаётся на последнем показанном уровне. Сохранение и копирование берут исходный Markdown.
 #[derive(Default)]
 struct Nesting {
-    /// Для каждого открытого контейнера: показана ли его разметка.
+    /// Для каждой открытой цитаты, списка и пункта: показана ли разметка.
     shown: Vec<bool>,
+    /// Сколько открыто выделений: курсив, полужирный, зачёркнутый.
+    styles: usize,
     /// Последним выведен текст строки, а не граница блока.
     inline: bool,
 }
@@ -77,6 +80,14 @@ impl Nesting {
             }
             Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item) => {
                 self.shown.pop() == Some(false)
+            }
+            Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough) => {
+                self.styles += 1;
+                self.styles > MAX_NESTING
+            }
+            Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough) => {
+                self.styles = self.styles.saturating_sub(1);
+                self.styles >= MAX_NESTING
             }
             _ => false,
         };

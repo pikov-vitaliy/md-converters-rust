@@ -397,6 +397,61 @@ fn preview_caps_container_nesting() {
 }
 
 #[test]
+fn preview_caps_emphasis_nesting() {
+    // Обычная вложенность показывается как раньше.
+    assert_eq!(
+        preview::render("*a **b ~~c~~** d*\n"),
+        "<p><em>a <strong>b <del>c</del></strong> d</em></p>\n"
+    );
+    let nested = |n: usize| preview::render(&("*a ".repeat(n) + "x" + &"*".repeat(n) + "\n"));
+    let marked = |plain: usize| {
+        "<p>".to_owned()
+            + &"<em>a ".repeat(32)
+            + &"a ".repeat(plain)
+            + "x"
+            + &"</em>".repeat(32)
+            + "</p>\n"
+    };
+    assert_eq!(nested(3), "<p><em>a <em>a <em>a x</em></em></em></p>\n");
+    assert_eq!(nested(32), marked(0));
+    // Выделение глубже 32-го уровня остаётся текстом без своей разметки.
+    assert_eq!(nested(33), marked(1));
+    let deep = nested(20_000);
+    assert_eq!(deep.matches("<em>").count(), 32);
+    assert_eq!(deep, marked(19_968));
+    // Полужирный и зачёркнутый текст считаются вместе с курсивом.
+    assert_eq!(
+        preview::render(&("**a ~~b ".repeat(20) + "x" + &"~~**".repeat(20) + "\n")),
+        "<p>".to_owned()
+            + &"<strong>a <del>b ".repeat(16)
+            + &"a b ".repeat(4)
+            + "x"
+            + &"</del></strong>".repeat(16)
+            + "</p>\n"
+    );
+    // После скрытых уровней счёт начинается заново.
+    assert_eq!(
+        preview::render(&("*a ".repeat(40) + "x" + &"*".repeat(40) + "\n\n*after*\n")),
+        marked(8) + "<p><em>after</em></p>\n"
+    );
+    // Выделения считаются отдельно от цитат и списков.
+    assert_eq!(
+        preview::render(&(">".repeat(32) + " *x*\n")),
+        "<blockquote>\n".repeat(32) + "<p><em>x</em></p>\n" + &"</blockquote>\n".repeat(32)
+    );
+    assert_eq!(
+        preview::render(&("- ".repeat(16) + &"*a ".repeat(32) + "x" + &"*".repeat(32))),
+        "<ul>\n<li>\n".repeat(15)
+            + "<ul>\n<li>"
+            + &"<em>a ".repeat(32)
+            + "x"
+            + &"</em>".repeat(32)
+            + "</li>\n</ul>\n"
+            + &"</li>\n</ul>\n".repeat(15)
+    );
+}
+
+#[test]
 fn json_includes_extra_keys_in_original_order() {
     let out = md("json", br#"[{"b":1,"a":2},{"c":3}]"#);
     assert_eq!(
