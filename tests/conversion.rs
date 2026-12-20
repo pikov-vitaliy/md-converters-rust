@@ -2587,3 +2587,112 @@ fn atom_content_types_are_respected() {
         atom(r#"<entry><title>T</title><summary>S</summary><content type="xhtml"/></entry>"#);
     assert_eq!(md("atom", feed.as_bytes()), "## T\n\nS\n");
 }
+
+/// Запись потока свойств MSG: целое свойство с номером `id`.
+fn msg_number(id: u16, value: u32) -> Vec<u8> {
+    let mut record = vec![0x03, 0x00];
+    record.extend_from_slice(&id.to_le_bytes());
+    record.extend_from_slice(&[0x06, 0, 0, 0]);
+    record.extend_from_slice(&value.to_le_bytes());
+    record.extend_from_slice(&[0; 4]);
+    record
+}
+
+fn msg_file(properties: Option<&[Vec<u8>]>, body: &[u8]) -> Vec<u8> {
+    let mut store = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+    if let Some(records) = properties {
+        let mut stream = vec![0; 32];
+        for record in records {
+            stream.extend_from_slice(record);
+        }
+        store
+            .create_stream("/__properties_version1.0")
+            .unwrap()
+            .write_all(&stream)
+            .unwrap();
+    }
+    store
+        .create_stream("/__substg1.0_1000001E")
+        .unwrap()
+        .write_all(body)
+        .unwrap();
+    store.into_inner().into_inner()
+}
+
+#[test]
+fn msg_uses_the_message_code_page() {
+    const CODE_PAGE: u16 = 0x3FFD;
+    const INTERNET_CODE_PAGE: u16 = 0x3FDE;
+    assert_eq!(
+        msg_number(CODE_PAGE, 1252),
+        [
+            0x03, 0x00, 0xFD, 0x3F, 0x06, 0, 0, 0, 0xE4, 0x04, 0, 0, 0, 0, 0, 0
+        ]
+    );
+    let doc = convert(
+        "msg",
+        &msg_file(Some(&[msg_number(CODE_PAGE, 1252)]), b"Caf\xE9"),
+    )
+    .unwrap();
+    assert_eq!(doc.markdown, "Café\n");
+    assert!(doc.notices.is_empty(), "{:?}", doc.notices);
+    // Нужная запись может стоять не первой; кодовая страница сообщения главнее.
+    for (records, body, expected) in [
+        (
+            vec![msg_number(0x0E07, 1), msg_number(INTERNET_CODE_PAGE, 20866)],
+            KOI8_HELLO,
+            "Привет\n",
+        ),
+        (
+            vec![
+                msg_number(INTERNET_CODE_PAGE, 1251),
+                msg_number(CODE_PAGE, 20866),
+            ],
+            KOI8_HELLO,
+            "Привет\n",
+        ),
+        (
+            vec![msg_number(CODE_PAGE, 65001)],
+            "Привет".as_bytes(),
+            "Привет\n",
+        ),
+        (
+            vec![msg_number(CODE_PAGE, 866)],
+            b"\x8F\xE0\xA8\xA2\xA5\xE2",
+            "Привет\n",
+        ),
+        (
+            vec![msg_number(CODE_PAGE, 28595)],
+            b"\xBF\xE0\xD8\xD2\xD5\xE2",
+            "Привет\n",
+        ),
+        (vec![msg_number(CODE_PAGE, 28591)], b"Caf\xE9", "Café\n"),
+    ] {
+        let doc = convert("msg", &msg_file(Some(&records), body)).unwrap();
+        assert_eq!(doc.markdown, expected);
+        assert!(doc.notices.is_empty(), "{:?}", doc.notices);
+    }
+    // Кодовая страница не названа или неизвестна: Windows-1251 и уведомление.
+    for properties in [
+        None,
+        Some(vec![msg_number(CODE_PAGE, 99999)]),
+        Some(vec![msg_number(0x0E07, 1252)]),
+        Some(vec![]),
+    ] {
+        let doc = convert("msg", &msg_file(properties.as_deref(), b"Caf\xE9")).unwrap();
+        assert_eq!(doc.markdown, "Cafй\n");
+        assert_eq!(doc.notices.len(), 1, "{:?}", doc.notices);
+        assert_eq!(
+            doc.notices[0].ru,
+            "Текст письма прочитан как Windows-1251. Проверьте кириллицу."
+        );
+        assert_eq!(
+            doc.notices[0].en,
+            "The message text was read as Windows-1251. Check the Cyrillic characters."
+        );
+    }
+    // Латиница читается одинаково в любой из этих кодировок: проверять нечего.
+    let doc = convert("msg", &msg_file(None, b"Plain body")).unwrap();
+    assert_eq!(doc.markdown, "Plain body\n");
+    assert!(doc.notices.is_empty(), "{:?}", doc.notices);
+}

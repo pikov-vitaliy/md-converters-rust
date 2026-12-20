@@ -111,7 +111,7 @@ pub fn convert_with_language(ext: &str, data: &[u8], language: Language) -> Resu
         "epub" => office::book(data, &mut notices)?,
         "pdf" => pdf::convert(data, &mut notices, language)?,
         "eml" => text::eml(data, language, &mut notices)?,
-        "msg" => text::msg(data, language)?,
+        "msg" => text::msg(data, language, &mut notices)?,
         "zip" | "tar" | "7z" => archive::documents(ext, data, &mut notices, language)?,
         "html" | "htm" | "xhtml" | "csv" | "tsv" | "json" | "ipynb" | "xml" | "rss" | "atom"
         | "txt" | "md" | "markdown" => {

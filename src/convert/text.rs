@@ -793,9 +793,57 @@ pub(super) fn eml(data: &[u8], language: Language, notices: &mut Vec<Message>) -
     letter(language, &get("Subject"), &get("From"), &get("Date"), &body)
 }
 
-pub(super) fn msg(data: &[u8], language: Language) -> Result<String> {
+// Кодировка однобайтовых строк письма по номеру кодовой страницы Windows.
+fn code_page(number: u32) -> Option<&'static Encoding> {
+    let label = match number {
+        1250..=1258 => format!("windows-{number}"),
+        866 => "ibm866".to_owned(),
+        20866 => "koi8-r".to_owned(),
+        21866 => "koi8-u".to_owned(),
+        28591 => "windows-1252".to_owned(),
+        28592..=28606 => format!("iso-8859-{}", number - 28590),
+        65001 => "utf-8".to_owned(),
+        932 => "shift_jis".to_owned(),
+        936 => "gbk".to_owned(),
+        949 => "euc-kr".to_owned(),
+        950 => "big5".to_owned(),
+        _ => return None,
+    };
+    Encoding::for_label(label.as_bytes())
+}
+
+// Кодовая страница сообщения из потока свойств: заголовок, затем записи по 16 байт
+// (вид и номер свойства, флаги, значение). Сначала PidTagMessageCodepage,
+// при его отсутствии PidTagInternetCodepage.
+fn message_code_page(properties: &[u8]) -> Option<u32> {
+    const HEADER: usize = 32;
+    let (records, _) = properties.get(HEADER..)?.as_chunks::<16>();
+    [0x3FFD_0003_u32, 0x3FDE_0003].into_iter().find_map(|tag| {
+        let record = records
+            .iter()
+            .find(|record| record[..4] == tag.to_le_bytes())?;
+        Some(u32::from_le_bytes([
+            record[8], record[9], record[10], record[11],
+        ]))
+    })
+}
+
+pub(super) fn msg(data: &[u8], language: Language, notices: &mut Vec<Message>) -> Result<String> {
     let mut file = cfb::CompoundFile::open(Cursor::new(data))
         .map_err(|_| Message::new("Could not open the MSG file.", "Не удалось открыть MSG."))?;
+    let mut properties = Vec::new();
+    if let Ok(stream) = file.open_stream("/__properties_version1.0") {
+        // Нечитаемый поток свойств – то же, что его отсутствие.
+        if stream
+            .take(MAX_MARKDOWN as u64)
+            .read_to_end(&mut properties)
+            .is_err()
+        {
+            properties.clear();
+        }
+    }
+    let declared = message_code_page(&properties).and_then(code_page);
+    let mut guessed = false;
     let mut property = |id: &str| -> String {
         for encoding in ["001F", "001E"] {
             let path = format!("/__substg1.0_{id}{encoding}");
@@ -816,7 +864,13 @@ pub(super) fn msg(data: &[u8], language: Language) -> Result<String> {
                     let wide: Vec<_> = pairs.iter().copied().map(u16::from_le_bytes).collect();
                     String::from_utf16_lossy(&wide)
                 } else {
-                    WINDOWS_1251.decode(&raw).0.into_owned()
+                    // Латиница во всех этих кодировках одна: гадать приходится о прочем.
+                    guessed |= declared.is_none() && !raw.is_ascii();
+                    declared
+                        .unwrap_or(WINDOWS_1251)
+                        .decode_without_bom_handling(&raw)
+                        .0
+                        .into_owned()
                 };
                 return s.trim_end_matches('\0').to_owned();
             }
@@ -826,5 +880,11 @@ pub(super) fn msg(data: &[u8], language: Language) -> Result<String> {
     let subject = property("0037");
     let from = property("0C1A");
     let body = property("1000");
+    if guessed {
+        notices.push(Message::new(
+            "The message text was read as Windows-1251. Check the Cyrillic characters.",
+            "Текст письма прочитан как Windows-1251. Проверьте кириллицу.",
+        ));
+    }
     letter(language, &subject, &from, "", &body)
 }
