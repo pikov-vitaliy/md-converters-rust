@@ -392,7 +392,7 @@ struct Cited {
 struct WordPart<'a> {
     info: &'a WordInfo,
     skipped: Branches,
-    /// Основной текст: в нём действуют адреса ссылок документа и отметки сносок.
+    /// Основной текст: только в нём действуют адреса ссылок документа.
     main: bool,
     cited: RefCell<Cited>,
 }
@@ -408,9 +408,10 @@ impl<'a> WordPart<'a> {
     }
 
     /// Номер сноски для отметки. Ссылка на сноску, текста которой нет, номера не получает.
+    /// Пока читаются сами сноски, их список ещё пуст, поэтому отметок в них не бывает.
     fn cite(&self, kind: Note, id: Option<&str>) -> Option<usize> {
         let key = (kind, id?.to_owned());
-        if !self.main || !self.info.notes.contains_key(&key) {
+        if !self.info.notes.contains_key(&key) {
             return None;
         }
         let mut cited = self.cited.borrow_mut();

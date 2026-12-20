@@ -564,6 +564,17 @@ fn word_merged_cells_keep_the_following_column() {
                 table(&[&wide, &wide, &wide]),
                 too_large,
             ),
+            // Без проверки до создания ячеек такой запрос памяти обрывает программу.
+            (
+                "gridSpan больше адресуемой памяти отклоняется до создания ячеек",
+                table(&[&row("", &[spanned("18446744073709551615", "X")])]),
+                too_large,
+            ),
+            (
+                "gridBefore больше адресуемой памяти отклоняется до создания ячеек",
+                table(&[&row(&before("18446744073709551615"), &[cell("X")])]),
+                too_large,
+            ),
         ],
     );
 }
@@ -1526,5 +1537,25 @@ fn odt_note_text_counts_towards_the_size_limit() {
             .unwrap_err()
             .ru
             .contains("6 МиБ")
+    );
+    // Счёт пробелов проверяется до выделения памяти: иначе такой запрос обрывает программу.
+    let huge = r#"<text:s text:c="18446744073709551615"/>"#;
+    expect_all(
+        "odt",
+        &[
+            (
+                "пробелы в абзаце",
+                odt(&format!("<text:p>A{huge}</text:p>")),
+                "ERROR: Текст ODT больше 6 МиБ.",
+            ),
+            (
+                "пробелы в сноске",
+                odt(&format!(
+                    "<text:p>A{}</text:p>",
+                    odt_note("1", &format!("<text:p>Note{huge}</text:p>"))
+                )),
+                "ERROR: Текст ODT больше 6 МиБ.",
+            ),
+        ],
     );
 }
