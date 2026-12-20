@@ -471,6 +471,9 @@ pub(super) fn notebook(input: &str) -> Result<String> {
     Ok(parts.join("\n\n"))
 }
 
+// Atom 1.0 и Atom 0.3.
+const ATOM: [&str; 2] = ["http://www.w3.org/2005/Atom", "http://purl.org/atom/ns#"];
+
 pub(super) fn xml(input: &str, language: Language) -> Result<String> {
     // DOCTYPE есть в plist, DocBook и старых лентах. Внешние определения библиотека
     // не загружает, а лавину вложенных сущностей останавливает ошибкой.
@@ -488,7 +491,14 @@ pub(super) fn xml(input: &str, language: Language) -> Result<String> {
             ),
         )
     })?;
-    if !matches!(doc.root_element().tag_name().name(), "rss" | "feed" | "RDF") {
+    // Корень feed бывает и в обычных данных, поэтому лента Atom узнаётся по пространству имён.
+    let root = doc.root_element().tag_name();
+    let is_feed = match root.name() {
+        "rss" | "RDF" => true,
+        "feed" => root.namespace().is_some_and(|space| ATOM.contains(&space)),
+        _ => false,
+    };
+    if !is_feed {
         return Ok(code(input, "xml"));
     }
     let mut parts = Vec::new();

@@ -2376,3 +2376,42 @@ fn xml_with_doctype_is_kept() {
         "Ошибка в структуре XML. Проверьте строку 2, позицию 4."
     );
 }
+
+const ATOM: &str = "http://www.w3.org/2005/Atom";
+
+#[test]
+fn plain_xml_named_feed_is_not_a_feed() {
+    let data = r#"<feed><header>H</header><entry id="1"><user>A</user></entry></feed>"#;
+    assert_eq!(md("xml", data.as_bytes()), format!("```xml\n{data}\n```\n"));
+    let other =
+        r#"<feed xmlns="urn:other"><entry><title>T</title><summary>S</summary></entry></feed>"#;
+    assert_eq!(
+        md("atom", other.as_bytes()),
+        format!("```xml\n{other}\n```\n")
+    );
+    // Ленты Atom обеих версий, с префиксом и без, читаются как раньше.
+    for feed in [
+        format!(r#"<feed xmlns="{ATOM}"><entry><title>T</title><summary>S</summary></entry></feed>"#),
+        r#"<feed xmlns="http://purl.org/atom/ns#"><entry><title>T</title><summary>S</summary></entry></feed>"#.to_owned(),
+        format!(
+            r#"<a:feed xmlns:a="{ATOM}"><a:entry><a:title>T</a:title><a:summary>S</a:summary></a:entry></a:feed>"#
+        ),
+    ] {
+        assert_eq!(md("xml", feed.as_bytes()), "## T\n\nS\n", "{feed}");
+    }
+    // RSS и RDF распознаются по имени корня, как раньше.
+    assert_eq!(
+        md(
+            "xml",
+            b"<RDF><item><title>T</title><description>Body</description></item></RDF>"
+        ),
+        "## T\n\nBody\n"
+    );
+    assert_eq!(
+        md(
+            "xml",
+            b"<rss><item><title>T</title><content>Body</content></item></rss>"
+        ),
+        "## T\n\nBody\n"
+    );
+}
