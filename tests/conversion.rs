@@ -181,6 +181,99 @@ fn archive_skips_broken_tables_and_reports_both_sources() {
     assert!(doc.notices[2].ru.contains("bad.json") && doc.notices[2].ru.contains("повтор"));
 }
 
+/// Renames an archive entry without moving a byte: once in its local header and once in the
+/// central directory.
+fn rename_entry(zip: &mut [u8], from: &str, to: &str) {
+    assert_eq!(from.len(), to.len());
+    let mut places = 0;
+    let mut at = 0;
+    while at + from.len() <= zip.len() {
+        if &zip[at..at + from.len()] == from.as_bytes() {
+            zip[at..at + from.len()].copy_from_slice(to.as_bytes());
+            places += 1;
+            at += from.len();
+        } else {
+            at += 1;
+        }
+    }
+    assert_eq!(places, 2, "{from}");
+}
+
+#[test]
+fn zip_with_repeated_names_reports_the_loss() {
+    const SAME_NAME_EN: &str = "The archive has entries with the same name. Only one entry of each name was considered, so some data may be missing.";
+    const SAME_NAME_RU: &str = "В архиве есть записи с одинаковыми именами. Из одноимённых записей учтена только одна, часть данных могла быть пропущена.";
+
+    let mut two = package(&[("a.txt", "One"), ("b.txt", "Two")]);
+    rename_entry(&mut two, "b.txt", "a.txt");
+    let doc = convert("zip", &two).unwrap();
+    assert_eq!(doc.markdown, "# a.txt\n\nTwo\n");
+    assert_eq!(doc.notices.len(), 2);
+    assert_eq!(doc.notices[0].en, "Files combined: 1. Skipped: 0.");
+    assert_eq!(
+        doc.notices[0].ru,
+        "В одном документе собрано файлов: 1. Пропущено: 0."
+    );
+    assert_eq!(doc.notices[1].en, SAME_NAME_EN);
+    assert_eq!(doc.notices[1].ru, SAME_NAME_RU);
+
+    let mut three = package(&[("a.txt", "One"), ("b.txt", "Two"), ("c.txt", "Three")]);
+    rename_entry(&mut three, "b.txt", "a.txt");
+    rename_entry(&mut three, "c.txt", "a.txt");
+    let doc = convert("zip", &three).unwrap();
+    assert_eq!(doc.markdown, "# a.txt\n\nThree\n");
+    assert_eq!(doc.notices.len(), 2);
+    assert_eq!(
+        doc.notices[0].ru,
+        "В одном документе собрано файлов: 1. Пропущено: 0."
+    );
+    assert_eq!(doc.notices[1].ru, SAME_NAME_RU);
+
+    // The repeated name belongs to a format that is skipped: the text of the other file stays
+    // and the notice is still there.
+    let mut skipped = package(&[("good.txt", "Good"), ("a.bmp", "One"), ("b.bmp", "Two")]);
+    rename_entry(&mut skipped, "b.bmp", "a.bmp");
+    let doc = convert("zip", &skipped).unwrap();
+    assert_eq!(doc.markdown, "# good.txt\n\nGood\n");
+    assert_eq!(doc.notices.len(), 2);
+    assert_eq!(
+        doc.notices[0].ru,
+        "В одном документе собрано файлов: 1. Пропущено: 1."
+    );
+    assert_eq!(doc.notices[1].ru, SAME_NAME_RU);
+
+    // Three files with notices of their own do not push the notice about names out.
+    let mut noisy = package(&[
+        ("bad1.csv", "A,B\n1,\"unfinished\n2,3"),
+        ("bad.json", r#"{"x":1,"x":2}"#),
+        ("bad2.csv", "A,B\n1,\"unfinished\n2,3"),
+        ("a.txt", "One"),
+        ("b.txt", "Two"),
+    ]);
+    rename_entry(&mut noisy, "b.txt", "a.txt");
+    let doc = convert("zip", &noisy).unwrap();
+    assert_eq!(doc.markdown, "# a.txt\n\nTwo\n");
+    assert_eq!(doc.notices.len(), 5);
+    assert_eq!(
+        doc.notices[0].ru,
+        "В одном документе собрано файлов: 1. Пропущено: 3."
+    );
+    assert_eq!(doc.notices[1].ru, SAME_NAME_RU);
+    assert!(doc.notices[2].ru.contains("bad1.csv") && doc.notices[2].ru.contains("кавычк"));
+    assert!(doc.notices[3].ru.contains("bad.json") && doc.notices[3].ru.contains("повтор"));
+    assert!(doc.notices[4].ru.contains("bad2.csv") && doc.notices[4].ru.contains("кавычк"));
+
+    // Different names: both files are read and nothing is said about names.
+    let doc = convert("zip", &package(&[("a.txt", "One"), ("b.txt", "Two")])).unwrap();
+    assert_eq!(doc.markdown, "# a.txt\n\nOne\n\n\n---\n\n# b.txt\n\nTwo\n");
+    assert_eq!(doc.notices.len(), 1);
+    assert_eq!(doc.notices[0].en, "Files combined: 2. Skipped: 0.");
+    assert_eq!(
+        doc.notices[0].ru,
+        "В одном документе собрано файлов: 2. Пропущено: 0."
+    );
+}
+
 #[test]
 fn binary_empty_and_unknown_are_refused() {
     assert!(convert("txt", b"one\0two").is_err());
