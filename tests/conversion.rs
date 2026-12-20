@@ -458,3 +458,111 @@ fn word_keeps_non_breaking_hyphen() {
         "| A\u{2011}123 |\n| --- |\n"
     );
 }
+
+/// Сверяет все случаи и показывает каждое расхождение, а не только первое.
+/// Ошибка преобразования записывается как `ERROR: текст`.
+fn expect_all(ext: &str, cases: &[(&str, Vec<u8>, &str)]) {
+    let wrong: Vec<String> = cases
+        .iter()
+        .filter_map(|(name, data, expected)| {
+            let actual = match convert(ext, data) {
+                Ok(doc) => doc.markdown,
+                Err(error) => format!("ERROR: {}", error.ru),
+            };
+            (actual != *expected)
+                .then(|| format!("{name}:\n  получено {actual:?}\n  ожидалось {expected:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+fn cell(text: &str) -> String {
+    format!("<w:tc><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>")
+}
+
+fn row(properties: &str, cells: &[String]) -> String {
+    format!("<w:tr>{properties}{}</w:tr>", cells.concat())
+}
+
+fn spanned(span: &str, text: &str) -> String {
+    format!(
+        r#"<w:tc><w:tcPr><w:gridSpan w:val="{span}"/></w:tcPr><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>"#
+    )
+}
+
+#[test]
+fn word_table_rows_and_cells_inside_content_controls_are_kept() {
+    let table = format!(
+        r#"<w:tbl>{}<w:sdt><w:sdtPr><w:id w:val="1"/></w:sdtPr><w:sdtContent>{}</w:sdtContent></w:sdt><w:tr><w:sdt><w:sdtPr><w:id w:val="2"/></w:sdtPr><w:sdtContent>{}</w:sdtContent></w:sdt>{}</w:tr>{}</w:tbl>"#,
+        row("", &[cell("Шапка 1"), cell("Шапка 2")]),
+        row("", &[cell("Строка 1"), cell("Строка 2")]),
+        cell("Ячейка"),
+        cell("обычная"),
+        row("", &[cell("низ 1"), cell("низ 2")]),
+    );
+    assert_eq!(
+        md("docx", &docx(&table)),
+        "| Шапка 1 | Шапка 2 |\n| --- | --- |\n| Строка 1 | Строка 2 |\n| Ячейка | обычная |\n| низ 1 | низ 2 |\n"
+    );
+}
+
+#[test]
+fn word_merged_cells_keep_the_following_column() {
+    let header3 = row("", &[cell("К1"), cell("К2"), cell("К3")]);
+    let header2 = row("", &[cell("К1"), cell("К2")]);
+    let table = |rows: &[&str]| docx(&format!("<w:tbl>{}</w:tbl>", rows.concat()));
+    let before = |n: &str| format!(r#"<w:trPr><w:gridBefore w:val="{n}"/></w:trPr>"#);
+    let after = |n: &str| format!(r#"<w:trPr><w:gridAfter w:val="{n}"/></w:trPr>"#);
+    let wide = row("", &[spanned("100000", "X")]);
+    let too_large = "ERROR: Таблица слишком велика. Разделите её на несколько частей.";
+    expect_all(
+        "docx",
+        &[
+            (
+                "нулевой gridSpan читается как одна ячейка",
+                table(&[&header3, &row("", &[spanned("0", "A+B"), cell("C2")])]),
+                "| К1 | К2 | К3 |\n| --- | --- | --- |\n| A+B | C2 |  |\n",
+            ),
+            (
+                "нечисловой gridSpan читается как одна ячейка",
+                table(&[&header3, &row("", &[spanned("x", "A+B"), cell("C2")])]),
+                "| К1 | К2 | К3 |\n| --- | --- | --- |\n| A+B | C2 |  |\n",
+            ),
+            (
+                "gridBefore 0 не сдвигает строку",
+                table(&[&header2, &row(&before("0"), &[cell("X"), cell("Y")])]),
+                "| К1 | К2 |\n| --- | --- |\n| X | Y |\n",
+            ),
+            (
+                "gridAfter 0 не добавляет столбец",
+                table(&[&header2, &row(&after("0"), &[cell("X"), cell("Y")])]),
+                "| К1 | К2 |\n| --- | --- |\n| X | Y |\n",
+            ),
+            (
+                "gridSpan 2 оставляет следующую ячейку в третьем столбце",
+                table(&[&header3, &row("", &[spanned("2", "A+B"), cell("C2")])]),
+                "| К1 | К2 | К3 |\n| --- | --- | --- |\n| A+B |  | C2 |\n",
+            ),
+            (
+                "gridBefore 1 даёт пустую ячейку в начале",
+                table(&[&header2, &row(&before("1"), &[cell("Y")])]),
+                "| К1 | К2 |\n| --- | --- |\n|  | Y |\n",
+            ),
+            (
+                "gridAfter 1 даёт пустую ячейку в конце",
+                table(&[&header2, &row(&after("1"), &[cell("X"), cell("Y")])]),
+                "| К1 | К2 |  |\n| --- | --- | --- |\n| X | Y |  |\n",
+            ),
+            (
+                "gridSpan 300000 отклоняется",
+                table(&[&row("", &[spanned("300000", "X")])]),
+                too_large,
+            ),
+            (
+                "три строки с gridSpan 100000 отклоняются",
+                table(&[&wide, &wide, &wide]),
+                too_large,
+            ),
+        ],
+    );
+}

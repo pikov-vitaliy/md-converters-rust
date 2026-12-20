@@ -163,6 +163,14 @@ pub fn convert_with_language(ext: &str, data: &[u8], language: Language) -> Resu
     Ok(Document { markdown, notices })
 }
 
+fn table_too_large() -> Message {
+    Message::new(
+        "The table is too large. Split it into smaller parts.",
+        "Таблица слишком велика. Разделите её на несколько частей.",
+    )
+    .help(Topic::Limits)
+}
+
 /// Общий вывод для таблиц Word, Excel, CSV и JSON.
 fn table(rows: &[Vec<String>]) -> Result<String> {
     let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
@@ -170,11 +178,7 @@ fn table(rows: &[Vec<String>]) -> Result<String> {
         return Ok(String::new());
     }
     if cols.saturating_mul(rows.len()) > MAX_CELLS {
-        return Err(Message::new(
-            "The table is too large. Split it into smaller parts.",
-            "Таблица слишком велика. Разделите её на несколько частей.",
-        )
-        .help(Topic::Limits));
+        return Err(table_too_large());
     }
     let mut result = String::new();
     for (index, row) in rows.iter().enumerate() {

@@ -1,5 +1,5 @@
 //! Документы Office и EPUB читаются в памяти, без запуска редакторов.
-use super::{MAX_CELLS, MAX_MARKDOWN, Result, table, text};
+use super::{MAX_CELLS, MAX_MARKDOWN, Result, table, table_too_large, text};
 use crate::locale::Topic;
 use crate::locale::{Language, Message};
 use calamine::{Data, Reader, open_workbook_auto_from_rs};
@@ -93,21 +93,70 @@ fn text_runs(p: Node<'_, '_>) -> String {
     out
 }
 
+/// Ближайший предок с одним из названных имён. Сам узел не считается.
+fn nearest<'a, 'i>(n: Node<'a, 'i>, names: &[&str]) -> Option<Node<'a, 'i>> {
+    n.ancestors().skip(1).find(|a| names.contains(&tag(*a)))
+}
+
+/// Число из `w:val` у свойства строки или ячейки таблицы Word.
+fn grid(node: Node<'_, '_>, properties: &str, name: &str) -> Option<usize> {
+    node.children()
+        .find(|n| tag(*n) == properties)?
+        .children()
+        .find(|n| tag(*n) == name)
+        .and_then(|n| attr(n, "val"))?
+        .parse()
+        .ok()
+}
+
+/// Поместится ли ещё одна строка шириной `width` в предел ячеек таблицы.
+/// Проверяется до создания пустых ячеек объединения.
+fn row_fits(max_width: usize, rows: usize, width: usize) -> bool {
+    max_width.max(width).saturating_mul(rows.saturating_add(1)) <= MAX_CELLS
+}
+
 fn doc_table(node: Node<'_, '_>, word: Option<&WordInfo>) -> Result<String> {
-    let mut rows = Vec::new();
-    for row in node.children().filter(|n| tag(*n) == "tr") {
-        let cells = row
-            .children()
-            .filter(|n| tag(*n) == "tc")
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut max_width = 0usize;
+    // Строка и ячейка могут лежать в элементе управления содержимым (w:sdt),
+    // поэтому берём потомков, а вложенные таблицы отсекаем по ближайшему предку.
+    for row in node
+        .descendants()
+        .filter(|n| tag(*n) == "tr" && nearest(*n, &["tbl"]) == Some(node))
+    {
+        let before = grid(row, "trPr", "gridBefore").unwrap_or(0);
+        let after = grid(row, "trPr", "gridAfter").unwrap_or(0);
+        let cells: Vec<_> = row
+            .descendants()
+            .filter(|n| tag(*n) == "tc" && nearest(*n, &["tr"]) == Some(row))
             .map(|cell| {
+                let span = grid(cell, "tcPr", "gridSpan").filter(|&n| n > 0);
+                (cell, span.unwrap_or(1))
+            })
+            .collect();
+        let width = cells
+            .iter()
+            .fold(before.saturating_add(after), |sum, (_, span)| {
+                sum.saturating_add(*span)
+            });
+        if !row_fits(max_width, rows.len(), width) {
+            return Err(table_too_large());
+        }
+        max_width = max_width.max(width);
+        let mut line = vec![String::new(); before];
+        for (cell, span) in cells {
+            line.push(
                 cell.descendants()
                     .filter(|n| tag(*n) == "p")
                     .map(|p| word.map_or_else(|| text_runs(p), |info| word_runs(p, info)))
                     .collect::<Vec<_>>()
-                    .join("\n")
-            })
-            .collect();
-        rows.push(cells);
+                    .join("\n"),
+            );
+            // Объединённая по горизонтали ячейка занимает несколько столбцов сетки.
+            line.extend(std::iter::repeat_n(String::new(), span - 1));
+        }
+        line.extend(std::iter::repeat_n(String::new(), after));
+        rows.push(line);
     }
     table(&rows)
 }
@@ -632,11 +681,21 @@ pub(super) fn book(data: &[u8]) -> Result<String> {
 }
 #[cfg(test)]
 mod tests {
-    use super::excel_time;
+    use super::{excel_time, row_fits};
     use calamine::{
         ExcelDateTime,
         ExcelDateTimeType::{DateTime, TimeDelta},
     };
+
+    #[test]
+    fn row_limit_counts_the_widest_row_and_the_new_one() {
+        assert!(!row_fits(100_000, 2, 100_000));
+        assert!(row_fits(2, 124_999, 2));
+        assert!(!row_fits(2, 125_000, 2));
+        assert!(!row_fits(2, 1, 125_001));
+        assert!(!row_fits(125_001, 1, 2));
+        assert!(!row_fits(usize::MAX, usize::MAX, usize::MAX));
+    }
 
     #[test]
     fn excel_epochs_fractional_seconds_and_elapsed_hours_are_distinct() {
