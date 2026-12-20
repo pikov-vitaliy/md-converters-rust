@@ -47,7 +47,7 @@
         <p>Images, macros and email attachments are skipped. Word and ODT footnotes are kept as <code>[^1]</code> markers with their text at the end of the document. Comments, Word headers and footers, and text deleted with tracked changes are skipped. Speaker notes follow the text of their slide. Formulas are not recalculated. Negative Excel date values stay numeric. Each archive becomes one document. Nested archives are skipped.</p>
         <p>A leading Excel directive such as <code>sep=;</code> sets the CSV delimiter. Quote it if it belongs in the data.</p>
         <p>Cell values from CSV, TSV and JSON tables are shown as typed. In the Markdown, a backslash precedes characters such as <code>*</code>, <code>[</code> or <code>&lt;</code>. JSON numbers keep the digits written in the file. A JSON list whose text contains a null character stays a code block.</p>
-        <p>If a text file looks like binary data, check its format or save it as UTF-8. For XML, check matching tags and quotes around attributes.</p>
+        <p>Text is read as UTF-8 or in the encoding declared in an HTML <code>meta</code> tag or an XML declaration. Other text is read as Windows-1251, and a note says so. If a text file looks like binary data, check its format or save it as UTF-8. For XML, check matching tags and quotes around attributes.</p>
         <details id="tableHelp" name="inputHelp"><summary>Fix CSV or TSV errors</summary>
           <p>Open the original in a text editor. At least one cell needs a value. Zero counts as a value.</p>
           <p>For a quoting error, go to the line shown. A cell starting with a double quote needs a closing quote and may contain several lines. To keep the text <code>Room "A"</code>, write <code>"Room ""A"""</code>.</p>

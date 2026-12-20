@@ -6,7 +6,82 @@ use mailparse::{MailHeaderMap, ParsedMail};
 use serde_json::Value;
 use std::io::{Cursor, Read};
 
-pub(super) fn decode(bytes: &[u8], notices: &mut Vec<Message>) -> Result<String> {
+/// Где формат файла позволяет назвать свою кодировку.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Declared {
+    None,
+    Html,
+    Xml,
+    Xhtml,
+}
+
+// Объявление HTML ищем только в начале файла, как это делают браузеры.
+const META_PRESCAN: usize = 1024;
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window.eq_ignore_ascii_case(needle))
+}
+
+// Значение после имени: пробелы, знак равенства, пробелы, кавычки по желанию.
+fn label_after<'a>(text: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
+    let rest = text[find(text, name)? + name.len()..].trim_ascii_start();
+    let rest = rest.strip_prefix(b"=")?.trim_ascii_start();
+    let (rest, quote) = match rest.first()? {
+        quote @ (b'"' | b'\'') => (&rest[1..], Some(*quote)),
+        _ => (rest, None),
+    };
+    let end = rest.iter().position(|byte| match quote {
+        Some(quote) => *byte == quote,
+        None => byte.is_ascii_whitespace() || matches!(byte, b';' | b'/' | b'>' | b'"' | b'\''),
+    });
+    match (end, quote) {
+        (Some(end), _) => Some(&rest[..end]),
+        (None, None) => Some(rest),
+        (None, Some(_)) => None,
+    }
+}
+
+fn xml_label(bytes: &[u8]) -> Option<&[u8]> {
+    let rest = bytes.strip_prefix(b"<?xml")?;
+    label_after(&rest[..find(rest, b"?>")?], b"encoding")
+}
+
+fn meta_label(bytes: &[u8]) -> Option<&[u8]> {
+    let mut rest = &bytes[..bytes.len().min(META_PRESCAN)];
+    loop {
+        rest = &rest[find(rest, b"<meta")? + 5..];
+        let tag = &rest[..find(rest, b">")?];
+        if let Some(label) = label_after(tag, b"charset") {
+            return Some(label);
+        }
+    }
+}
+
+// Кодировка, которую файл называет сам. UTF-16 без BOM здесь быть не может:
+// объявление такого файла не читалось бы как однобайтовый текст.
+fn declared_encoding(bytes: &[u8], declared: Declared) -> Option<&'static Encoding> {
+    let label = match declared {
+        Declared::None => None,
+        Declared::Html => meta_label(bytes),
+        Declared::Xml => xml_label(bytes),
+        Declared::Xhtml => xml_label(bytes).or_else(|| meta_label(bytes)),
+    }?;
+    let encoding = Encoding::for_label(label)?;
+    let unusable = [
+        encoding_rs::UTF_16LE,
+        encoding_rs::UTF_16BE,
+        encoding_rs::REPLACEMENT,
+    ];
+    (!unusable.contains(&encoding)).then_some(encoding)
+}
+
+pub(super) fn decode(
+    bytes: &[u8],
+    declared: Declared,
+    notices: &mut Vec<Message>,
+) -> Result<String> {
     let result = if let Some((enc, size)) = Encoding::for_bom(bytes) {
         let (s, failed) = enc.decode_without_bom_handling(&bytes[size..]);
         if failed {
@@ -18,6 +93,18 @@ pub(super) fn decode(bytes: &[u8], notices: &mut Vec<Message>) -> Result<String>
         s.into_owned()
     } else if let Ok(s) = std::str::from_utf8(bytes) {
         s.to_owned()
+    } else if let Some((encoding, text)) = declared_encoding(bytes, declared).and_then(|encoding| {
+        Some((
+            encoding,
+            encoding.decode_without_bom_handling_and_without_replacement(bytes)?,
+        ))
+    }) {
+        let name = encoding.name();
+        notices.push(Message::new(
+            format!("The text was read as {name}, the encoding declared in the file."),
+            format!("Текст прочитан в кодировке {name}, указанной в файле."),
+        ));
+        text.into_owned()
     } else {
         notices.push(Message::new(
             "The text was read as Windows-1251. Check the Cyrillic characters.",

@@ -1592,3 +1592,152 @@ fn odt_note_text_counts_towards_the_size_limit() {
         ],
     );
 }
+
+/// «Привет» в KOI8-R.
+const KOI8_HELLO: &[u8] = b"\xF0\xD2\xC9\xD7\xC5\xD4";
+
+fn joined(parts: &[&[u8]]) -> Vec<u8> {
+    parts.concat()
+}
+
+#[test]
+fn declared_encoding_is_honoured() {
+    // Три записи одного объявления в HTML.
+    for meta in [
+        "<meta charset=windows-1252>",
+        r#"<meta charset="windows-1252">"#,
+        "<meta charset='windows-1252'>",
+        "<META CharSet = \"Windows-1252\" />",
+    ] {
+        let page = joined(&[
+            b"<html><head>",
+            meta.as_bytes(),
+            b"</head><body><p>Caf\xE9 Z\xFCrich na\xEFve</p></body></html>",
+        ]);
+        let doc = convert("html", &page).unwrap();
+        assert_eq!(doc.markdown, "Café Zürich naïve\n", "{meta}");
+        assert_eq!(doc.notices.len(), 1, "{meta}");
+        assert_eq!(
+            doc.notices[0].en,
+            "The text was read as windows-1252, the encoding declared in the file."
+        );
+        assert_eq!(
+            doc.notices[0].ru,
+            "Текст прочитан в кодировке windows-1252, указанной в файле."
+        );
+    }
+    let page = joined(&[
+        br#"<html><head><meta http-equiv="Content-Type" content="text/html; charset=koi8-r"></head><body><p>"#,
+        KOI8_HELLO,
+        b"</p></body></html>",
+    ]);
+    let doc = convert("htm", &page).unwrap();
+    assert_eq!(doc.markdown, "Привет\n");
+    assert!(doc.notices[0].ru.contains("KOI8-R"), "{:?}", doc.notices);
+
+    let xml = joined(&[
+        br#"<?xml version="1.0" encoding="koi8-r"?><root>"#,
+        KOI8_HELLO,
+        b"</root>",
+    ]);
+    for ext in ["xml", "rss", "atom"] {
+        let doc = convert(ext, &xml).unwrap();
+        assert_eq!(
+            doc.markdown,
+            "```xml\n<?xml version=\"1.0\" encoding=\"koi8-r\"?><root>Привет</root>\n```\n",
+            "{ext}"
+        );
+        assert!(doc.notices[0].ru.contains("KOI8-R"), "{:?}", doc.notices);
+    }
+    // Одинарные кавычки и пробел перед концом объявления.
+    let xml = joined(&[
+        b"<?xml version='1.0' encoding='KOI8-R' ?><root>",
+        KOI8_HELLO,
+        b"</root>",
+    ]);
+    assert!(md("xml", &xml).contains("<root>Привет</root>"));
+
+    let body = joined(&[b"<body><p>", KOI8_HELLO, b"</p></body></html>"]);
+    for head in [
+        // Только объявление XML.
+        &br#"<?xml version="1.0" encoding="koi8-r"?><html><head><title>T</title></head>"#[..],
+        // Только meta.
+        &b"<html><head><meta charset=koi8-r /><title>T</title></head>"[..],
+        // Оба: объявление XML главнее.
+        &br#"<?xml version="1.0" encoding="koi8-r"?><html><head><meta charset="windows-1251"/><title>T</title></head>"#[..],
+    ] {
+        let doc = convert("xhtml", &joined(&[head, &body])).unwrap();
+        assert_eq!(doc.markdown, "Привет\n");
+        assert!(doc.notices[0].ru.contains("KOI8-R"), "{:?}", doc.notices);
+    }
+
+    // Объявление читается только там, где оно положено формату.
+    let old = "Текст прочитан как Windows-1251. Проверьте кириллицу.";
+    for (ext, data) in [
+        // В HTML объявление XML не действует.
+        (
+            "html",
+            joined(&[
+                br#"<?xml version="1.0" encoding="koi8-r"?><p>"#,
+                KOI8_HELLO,
+                b"</p>",
+            ]),
+        ),
+        // В XML meta не действует.
+        (
+            "xml",
+            joined(&[b"<root><meta charset=\"koi8-r\"/>", KOI8_HELLO, b"</root>"]),
+        ),
+        // В обычном тексте объявлений нет.
+        ("txt", joined(&[b"<meta charset=koi8-r> ", KOI8_HELLO])),
+        // Объявление дальше первых 1024 байт не ищется.
+        (
+            "html",
+            joined(&[
+                &b" ".repeat(1024)[..],
+                b"<meta charset=koi8-r><p>",
+                KOI8_HELLO,
+                b"</p>",
+            ]),
+        ),
+        // Слово charset вне тега meta – не объявление.
+        (
+            "html",
+            joined(&[b"<p>charset=koi8-r ", KOI8_HELLO, b"</p>"]),
+        ),
+        // Неизвестная метка.
+        (
+            "html",
+            joined(&[b"<meta charset=no-such-thing><p>", KOI8_HELLO, b"</p>"]),
+        ),
+        // UTF-16 без BOM объявить нельзя: такой файл не начинался бы с читаемого тега.
+        (
+            "html",
+            joined(&[b"<meta charset=utf-16le><p>", KOI8_HELLO, b"</p>"]),
+        ),
+        // Объявленный UTF-8 при неверных байтах не принимается на веру.
+        (
+            "html",
+            joined(&[b"<meta charset=utf-8><p>", KOI8_HELLO, b"</p>"]),
+        ),
+    ] {
+        let doc = convert(ext, &data).unwrap();
+        assert!(!doc.markdown.contains("Привет"), "{ext}: {}", doc.markdown);
+        assert_eq!(doc.notices.len(), 1, "{ext}");
+        assert_eq!(doc.notices[0].ru, old, "{ext}");
+    }
+    // Корректный UTF-8 главнее объявления, BOM главнее обоих.
+    let doc = convert("html", "<meta charset=koi8-r><p>Привет</p>".as_bytes()).unwrap();
+    assert_eq!(doc.markdown, "Привет\n");
+    assert!(doc.notices.is_empty());
+    let doc = convert(
+        "html",
+        &joined(&[
+            b"\xEF\xBB\xBF",
+            "<meta charset=koi8-r><p>Привет</p>".as_bytes(),
+        ]),
+    )
+    .unwrap();
+    assert_eq!(doc.markdown, "Привет\n");
+    assert!(doc.notices.is_empty());
+}

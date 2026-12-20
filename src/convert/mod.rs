@@ -115,7 +115,13 @@ pub fn convert_with_language(ext: &str, data: &[u8], language: Language) -> Resu
         "zip" | "tar" | "7z" => archive::documents(ext, data, &mut notices, language)?,
         "html" | "htm" | "xhtml" | "csv" | "tsv" | "json" | "ipynb" | "xml" | "rss" | "atom"
         | "txt" | "md" | "markdown" => {
-            let input = text::decode(data, &mut notices)?;
+            let declared = match ext {
+                "html" | "htm" => text::Declared::Html,
+                "xhtml" => text::Declared::Xhtml,
+                "xml" | "rss" | "atom" => text::Declared::Xml,
+                _ => text::Declared::None,
+            };
+            let input = text::decode(data, declared, &mut notices)?;
             match ext {
                 "html" | "htm" | "xhtml" => text::html(&input)?,
                 "csv" | "tsv" => delimited::convert(&input, ext == "tsv", &mut notices)?,

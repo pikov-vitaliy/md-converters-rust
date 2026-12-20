@@ -59,7 +59,7 @@ fn part(zip: &mut Package<'_>, name: &str) -> Result<String> {
         )
         .help(Topic::Limits));
     }
-    text::decode(&bytes, &mut Vec::new())
+    text::decode(&bytes, text::Declared::None, &mut Vec::new())
 }
 
 fn damaged_markup() -> Message {
