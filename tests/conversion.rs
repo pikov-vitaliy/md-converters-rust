@@ -6,10 +6,18 @@ use std::io::{Cursor, Write};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 fn package(parts: &[(&str, &str)]) -> Vec<u8> {
+    let parts: Vec<_> = parts
+        .iter()
+        .map(|(name, body)| (*name, body.as_bytes()))
+        .collect();
+    package_bytes(&parts)
+}
+
+fn package_bytes(parts: &[(&str, &[u8])]) -> Vec<u8> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     for (name, body) in parts {
         zip.start_file(*name, SimpleFileOptions::default()).unwrap();
-        zip.write_all(body.as_bytes()).unwrap();
+        zip.write_all(body).unwrap();
     }
     zip.finish().unwrap().into_inner()
 }
@@ -153,18 +161,138 @@ fn csv_does_not_eat_a_normal_first_row() {
     );
 }
 
+/// A TAR archive as the `tar` library writes it: a folder entry, then one file.
+fn tar_archive(name: &str, body: &str) -> Vec<u8> {
+    let mut tar = tar::Builder::new(Vec::new());
+    let mut folder = tar::Header::new_gnu();
+    folder.set_entry_type(tar::EntryType::Directory);
+    folder.set_mode(0o755);
+    folder.set_size(0);
+    tar.append_data(&mut folder, "empty/", std::io::empty())
+        .unwrap();
+    let mut file = tar::Header::new_gnu();
+    file.set_mode(0o644);
+    file.set_size(body.len() as u64);
+    tar.append_data(&mut file, name, body.as_bytes()).unwrap();
+    tar.into_inner().unwrap()
+}
+
+/// An archive made by 7-Zip 26.00 (x64) with default settings, LZMA2 and a compressed header.
+/// It was packed from `a.txt` with the seven bytes `7Z TEXT` and an empty folder `empty`:
+/// `7z a -t7z a.7z a.txt empty`
+const SEVEN_ZIP: &[u8] = &[
+    0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 0x00, 0x04, 0x4a, 0x62, 0xdd, 0x49, 0x68, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xdc, 0x72, 0x51, 0x83,
+    0x01, 0x00, 0x06, 0x37, 0x5a, 0x20, 0x54, 0x45, 0x58, 0x54, 0x00, 0x00, 0x00, 0x81, 0x33, 0x07,
+    0xae, 0x0f, 0xce, 0x85, 0xae, 0x92, 0xf7, 0xa0, 0x6d, 0xf3, 0x97, 0xf0, 0x9f, 0xe0, 0x73, 0xa3,
+    0xf4, 0x8b, 0xb7, 0x60, 0x70, 0xc9, 0x6b, 0x84, 0xc0, 0x4b, 0x96, 0xee, 0x5a, 0x57, 0xb4, 0xe2,
+    0xa7, 0xc4, 0xc1, 0x5f, 0x0f, 0xc5, 0xd9, 0xe6, 0x34, 0x9c, 0x38, 0xc2, 0xaf, 0x38, 0xea, 0x5c,
+    0xcc, 0x2c, 0x98, 0x6a, 0x16, 0x90, 0x8a, 0x36, 0x5d, 0xbd, 0x88, 0xe3, 0x4a, 0x14, 0x17, 0x63,
+    0x5d, 0x76, 0x3f, 0xb3, 0xef, 0xfa, 0xfb, 0x61, 0x00, 0x61, 0xa2, 0xa2, 0x99, 0xed, 0xa8, 0x66,
+    0x38, 0xdd, 0x20, 0x3b, 0x14, 0xb4, 0x00, 0x00, 0x17, 0x06, 0x0b, 0x01, 0x09, 0x5d, 0x00, 0x07,
+    0x0b, 0x01, 0x00, 0x01, 0x23, 0x03, 0x01, 0x01, 0x05, 0x5d, 0x00, 0x10, 0x00, 0x00, 0x0c, 0x6e,
+    0x0a, 0x01, 0x55, 0x53, 0xd3, 0x1f, 0x00, 0x00,
+];
+
 #[test]
 fn archive_keeps_text_and_excludes_nested_archives() {
-    let body = package(&[
-        ("data/day.txt", "Первый"),
-        ("a.md", "Второй"),
-        ("z.zip", "SKIP1"),
-        ("a.bmp", "SKIP2"),
+    // The nested archive is a real one: a file that only carries the extension would be
+    // skipped as unreadable even if nested archives were opened.
+    let inner = package(&[("inner.txt", "INNER TEXT")]);
+    assert_eq!(md("zip", &inner), "# inner.txt\n\nINNER TEXT\n");
+    let body = package_bytes(&[
+        ("data/day.txt", "Первый".as_bytes()),
+        ("a.md", "Второй".as_bytes()),
+        ("z.zip", &inner),
+        ("a.bmp", b"SKIP2"),
     ]);
     let d = convert("zip", &body).unwrap();
     assert!(d.markdown.contains("Первый") && d.markdown.contains("Второй"));
     assert!(!d.markdown.contains("SKIP"));
+    assert!(!d.markdown.contains("INNER TEXT") && !d.markdown.contains("inner.txt"));
+    assert_eq!(
+        d.markdown,
+        "# data/day.txt\n\nПервый\n\n\n---\n\n# a.md\n\nВторой\n"
+    );
     assert!(d.notices[0].ru.contains("Пропущено: 2"));
+    assert_eq!(d.notices.len(), 1);
+
+    // The same holds for TAR and 7z inside a ZIP.
+    let tar = tar_archive("in-tar.txt", "TAR INNER");
+    assert_eq!(md("tar", &tar), "# in-tar.txt\n\nTAR INNER\n");
+    assert_eq!(md("7z", SEVEN_ZIP), "# a.txt\n\n7Z TEXT\n");
+    let body = package_bytes(&[("a.txt", b"Outer"), ("in.tar", &tar), ("in.7z", SEVEN_ZIP)]);
+    let d = convert("zip", &body).unwrap();
+    assert_eq!(d.markdown, "# a.txt\n\nOuter\n");
+    assert_eq!(d.notices.len(), 1);
+    assert_eq!(d.notices[0].en, "Files combined: 1. Skipped: 2.");
+}
+
+#[test]
+fn tar_and_7z_archives_are_read() {
+    // The folder entry of each archive is neither read nor counted as skipped.
+    for (ext, data, text) in [
+        (
+            "tar",
+            tar_archive("a.txt", "TAR TEXT"),
+            "# a.txt\n\nTAR TEXT\n",
+        ),
+        ("7z", SEVEN_ZIP.to_vec(), "# a.txt\n\n7Z TEXT\n"),
+    ] {
+        let doc = convert(ext, &data).unwrap();
+        assert_eq!(doc.markdown, text, "{ext}");
+        assert_eq!(doc.notices.len(), 1, "{ext}");
+        assert_eq!(doc.notices[0].en, "Files combined: 1. Skipped: 0.", "{ext}");
+        assert_eq!(
+            doc.notices[0].ru, "В одном документе собрано файлов: 1. Пропущено: 0.",
+            "{ext}"
+        );
+    }
+}
+
+fn position(data: &[u8], mark: &[u8]) -> usize {
+    data.windows(mark.len())
+        .position(|window| window == mark)
+        .unwrap()
+}
+
+#[test]
+fn archive_entry_with_overstated_size_is_damaged() {
+    const DAMAGED_EN: &str = "A file in the archive is damaged.";
+    const DAMAGED_RU: &str = "Повреждён файл внутри архива.";
+    let text = "HELLO WORLD HELLO WORLD HELLO WORLD";
+
+    // A stored ZIP entry of 35 bytes whose headers claim 60 bytes of data.
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let stored = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file("a.txt", stored).unwrap();
+    zip.write_all(text.as_bytes()).unwrap();
+    let mut data = zip.finish().unwrap().into_inner();
+    assert_eq!(
+        md("zip", &data),
+        "# a.txt\n\nHELLO WORLD HELLO WORLD HELLO WORLD\n"
+    );
+    // The size after unpacking: once in the local header and once in the central directory.
+    let local = position(&data, b"PK\x03\x04") + 22;
+    let central = position(&data, b"PK\x01\x02") + 24;
+    for at in [local, central] {
+        assert_eq!(data[at..at + 4], 35u32.to_le_bytes());
+        data[at..at + 4].copy_from_slice(&60u32.to_le_bytes());
+    }
+    let error = convert("zip", &data).unwrap_err();
+    assert_eq!(error.en, DAMAGED_EN);
+    assert_eq!(error.ru, DAMAGED_RU);
+
+    // A TAR file cut off inside the data of its entry: the header promises 600 bytes and
+    // 100 of them are there.
+    let whole = tar_archive("a.txt", &"T".repeat(600));
+    assert_eq!(
+        md("tar", &whole),
+        format!("# a.txt\n\n{}\n", "T".repeat(600))
+    );
+    let error = convert("tar", &whole[..2 * 512 + 100]).unwrap_err();
+    assert_eq!(error.en, DAMAGED_EN);
+    assert_eq!(error.ru, DAMAGED_RU);
 }
 
 #[test]
