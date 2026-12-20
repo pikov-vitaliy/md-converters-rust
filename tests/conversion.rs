@@ -1965,3 +1965,158 @@ fn html_table_row_headers_keep_every_cell() {
         assert_eq!(md("html", source.as_bytes()), expected, "{source}");
     }
 }
+
+/// Одна часть письма: заголовки и тело.
+fn mime(headers: &str, body: &str) -> String {
+    format!("{headers}\r\n\r\n{body}\r\n")
+}
+
+fn multipart(kind: &str, boundary: &str, parts: &[String]) -> String {
+    let mut body = String::new();
+    for part in parts {
+        body.push_str(&format!("--{boundary}\r\n{part}"));
+    }
+    body.push_str(&format!("--{boundary}--"));
+    mime(
+        &format!(r#"Content-Type: multipart/{kind}; boundary="{boundary}""#),
+        &body,
+    )
+}
+
+fn plain(text: &str) -> String {
+    mime("Content-Type: text/plain; charset=utf-8", text)
+}
+
+fn web(text: &str) -> String {
+    mime("Content-Type: text/html; charset=utf-8", text)
+}
+
+const BROKEN_BASE64: &str =
+    "Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64";
+
+fn mail(part: &str) -> Vec<u8> {
+    format!("Subject: S\r\nMIME-Version: 1.0\r\n{part}").into_bytes()
+}
+
+#[test]
+fn multipart_mail_keeps_every_text_part() {
+    let pdf = mime("Content-Type: application/pdf", "%PDF-1.4 FAKE");
+    let attached = mime(
+        "Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"a.pdf\"",
+        "%PDF-1.4 FAKE",
+    );
+    for binary in [pdf, attached] {
+        let letter = multipart("mixed", "MIX", &[plain("First"), binary, plain("Second")]);
+        assert_eq!(md("eml", &mail(&letter)), "# S\n\nFirst\n\nSecond\n");
+    }
+    // Письмо рассылки: основной текст в двух версиях и подвал списка.
+    let both = multipart(
+        "alternative",
+        "ALT",
+        &[plain("MAIN BODY"), web("<p>MAIN BODY</p>")],
+    );
+    let footer = mime(
+        "Content-Type: text/plain; charset=us-ascii\r\nContent-Disposition: inline",
+        "LIST FOOTER",
+    );
+    let list = format!(
+        "From: list@example.org\r\nSubject: S\r\nMIME-Version: 1.0\r\n{}",
+        multipart("mixed", "MIX", &[both, footer])
+    );
+    assert_eq!(
+        md("eml", list.as_bytes()),
+        "# S\n\n**From:** list@example.org\n\nMAIN BODY\n\nLIST FOOTER\n"
+    );
+    // Текстовое вложение – всё равно вложение.
+    let notes = mime(
+        "Content-Type: text/plain; charset=utf-8\r\nContent-Disposition: attachment; filename=\"notes.txt\"",
+        "SECRET NOTES",
+    );
+    let letter = multipart("mixed", "MIX", &[plain("Body"), notes.clone()]);
+    assert_eq!(md("eml", &mail(&letter)), "# S\n\nBody\n");
+    // Письмо из одного вложения текста не имеет.
+    assert_eq!(
+        convert("eml", &mail(&multipart("mixed", "MIX", &[notes])))
+            .unwrap_err()
+            .ru,
+        "Не удалось найти текст письма. Вложения не обрабатываются."
+    );
+    // Из равнозначных версий берётся одна: текстовая, а без неё – HTML.
+    let both = multipart("alternative", "ALT", &[plain("P"), web("<p>H</p>")]);
+    assert_eq!(md("eml", &mail(&both)), "# S\n\nP\n");
+    let both = multipart("alternative", "ALT", &[web("<p>H</p>"), plain("P")]);
+    assert_eq!(md("eml", &mail(&both)), "# S\n\nP\n");
+    let both = multipart("alternative", "ALT", &[plain(" "), web("<p>H</p>")]);
+    assert_eq!(md("eml", &mail(&both)), "# S\n\nH\n");
+    // HTML с картинкой внутри равнозначных версий, затем подпись.
+    let related = multipart(
+        "related",
+        "REL",
+        &[web("<p>H</p>"), mime("Content-Type: image/png", "PNGDATA")],
+    );
+    let both = multipart("alternative", "ALT", &[related]);
+    let letter = multipart("mixed", "MIX", &[both, plain("Sign")]);
+    assert_eq!(md("eml", &mail(&letter)), "# S\n\nH\n\nSign\n");
+    // Обычное письмо из одной части.
+    assert_eq!(md("eml", &mail(&plain("Only"))), "# S\n\nOnly\n");
+    assert_eq!(
+        md("eml", &mail(&web("<h2>T</h2><p>x</p>"))),
+        "# S\n\n## T\n\nx\n"
+    );
+}
+
+#[test]
+fn mail_decoding_failure_is_named() {
+    let broken = mime(BROKEN_BASE64, "%%%%");
+    let error = convert("eml", &mail(&broken)).unwrap_err();
+    assert_eq!(
+        error.ru,
+        "Не удалось декодировать текст письма: повреждены данные Base64."
+    );
+    assert_eq!(
+        error.en,
+        "Could not decode the message text: the Base64 data is damaged."
+    );
+    // Нарушения в quoted-printable библиотека не считает ошибкой: текст читается как есть.
+    let quoted = mime(
+        "Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable",
+        "caf=ZZ =D0=9F",
+    );
+    assert_eq!(md("eml", &mail(&quoted)), "# S\n\ncaf=ZZ П\n");
+    // Читаемая версия того же текста заменяет повреждённую без уведомления.
+    let both = multipart("alternative", "ALT", &[broken.clone(), web("<p>H</p>")]);
+    let doc = convert("eml", &mail(&both)).unwrap();
+    assert_eq!(doc.markdown, "# S\n\nH\n");
+    assert!(doc.notices.is_empty(), "{:?}", doc.notices);
+    // Самостоятельная часть пропала: текст остаётся, пропуск назван.
+    let letter = multipart("mixed", "MIX", &[plain("First"), broken.clone()]);
+    let doc = convert("eml", &mail(&letter)).unwrap();
+    assert_eq!(doc.markdown, "# S\n\nFirst\n");
+    assert_eq!(doc.notices.len(), 1);
+    assert_eq!(
+        doc.notices[0].ru,
+        "Часть текста письма не удалось декодировать, она пропущена."
+    );
+    assert_eq!(
+        doc.notices[0].en,
+        "Part of the message text could not be decoded and was skipped."
+    );
+    // Обе версии повреждены, другого текста нет.
+    let both = multipart("alternative", "ALT", &[broken.clone(), broken.clone()]);
+    assert_eq!(
+        convert("eml", &mail(&both)).unwrap_err().ru,
+        "Не удалось декодировать текст письма: повреждены данные Base64."
+    );
+    // Повреждённое вложение текстом не считается.
+    let attachment = mime(
+        &format!("{BROKEN_BASE64}\r\nContent-Disposition: attachment"),
+        "%%%%",
+    );
+    let letter = multipart("mixed", "MIX", &[plain("First"), attachment]);
+    let doc = convert("eml", &mail(&letter)).unwrap();
+    assert_eq!(doc.markdown, "# S\n\nFirst\n");
+    assert!(doc.notices.is_empty(), "{:?}", doc.notices);
+    // Исправный Base64 читается.
+    let fine = mime(BROKEN_BASE64, "0J/RgNC40LLQtdGC");
+    assert_eq!(md("eml", &mail(&fine)), "# S\n\nПривет\n");
+}

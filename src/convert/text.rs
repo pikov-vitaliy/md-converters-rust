@@ -4,7 +4,7 @@ use crate::locale::{Language, Message};
 use encoding_rs::{Encoding, WINDOWS_1251};
 use htmd::element_handler::{Context, HandlerResult, Handlers};
 use htmd::{Element, node::Node};
-use mailparse::{MailHeaderMap, ParsedMail};
+use mailparse::{MailHeaderMap, MailParseError, ParsedMail};
 use serde_json::Value;
 use std::io::{Cursor, Read};
 
@@ -417,19 +417,72 @@ pub(super) fn xml(input: &str, language: Language) -> Result<String> {
     Ok(parts.join("\n\n"))
 }
 
-fn mail_body(mail: &ParsedMail<'_>) -> Option<String> {
-    if mail.get_content_disposition().disposition == mailparse::DispositionType::Attachment {
-        return None;
+// Почему текстовую часть письма не удалось прочитать.
+enum Undecoded {
+    Base64,
+    QuotedPrintable,
+    Other,
+}
+
+fn part_text(part: &ParsedMail<'_>, failures: &mut Vec<Undecoded>) -> Option<String> {
+    match part.get_body() {
+        Ok(text) => Some(text),
+        Err(error) => {
+            failures.push(match error {
+                MailParseError::Base64DecodeError(_) => Undecoded::Base64,
+                MailParseError::QuotedPrintableDecodeError(_) => Undecoded::QuotedPrintable,
+                _ => Undecoded::Other,
+            });
+            None
+        }
     }
-    match mail.ctype.mimetype.as_str() {
-        "text/plain" => mail.get_body().ok().filter(|s| !s.trim().is_empty()),
-        "text/html" => mail.get_body().ok().and_then(|s| html(&s).ok()),
-        _ => mail
-            .subparts
-            .iter()
-            .filter(|p| p.ctype.mimetype == "text/plain")
-            .find_map(mail_body)
-            .or_else(|| mail.subparts.iter().find_map(mail_body)),
+}
+
+// Текст письма без вложений. Части, которые не удалось декодировать, попадают в `failures`.
+fn mail_body(part: &ParsedMail<'_>, failures: &mut Vec<Undecoded>) -> Result<String> {
+    if part.get_content_disposition().disposition == mailparse::DispositionType::Attachment {
+        return Ok(String::new());
+    }
+    match part.ctype.mimetype.as_str() {
+        "text/plain" => Ok(part_text(part, failures)
+            .unwrap_or_default()
+            .trim()
+            .to_owned()),
+        "text/html" => match part_text(part, failures) {
+            Some(source) => Ok(html(&source)?.trim().to_owned()),
+            None => Ok(String::new()),
+        },
+        // Одно и то же письмо в нескольких видах: берём один, сначала обычный текст.
+        // Нечитаемый вид не мешает, если читается другой.
+        "multipart/alternative" => {
+            let mut unread = Vec::new();
+            let kinds: [fn(&ParsedMail<'_>) -> bool; 3] = [
+                |p| p.ctype.mimetype == "text/plain",
+                |p| p.ctype.mimetype == "text/html",
+                |p| !p.subparts.is_empty(),
+            ];
+            for kind in kinds {
+                for version in part.subparts.iter().filter(|p| kind(p)) {
+                    let text = mail_body(version, &mut unread)?;
+                    if !text.is_empty() {
+                        return Ok(text);
+                    }
+                }
+            }
+            failures.append(&mut unread);
+            Ok(String::new())
+        }
+        // Остальные составные части: тексты по порядку, картинки и файлы пропускаются.
+        _ => {
+            let mut texts = Vec::new();
+            for inner in &part.subparts {
+                let text = mail_body(inner, failures)?;
+                if !text.is_empty() {
+                    texts.push(text);
+                }
+            }
+            Ok(texts.join("\n\n"))
+        }
     }
 }
 
@@ -454,17 +507,36 @@ fn letter(language: Language, subject: &str, from: &str, date: &str, body: &str)
     Ok(parts.join("\n\n"))
 }
 
-pub(super) fn eml(data: &[u8], language: Language) -> Result<String> {
+pub(super) fn eml(data: &[u8], language: Language, notices: &mut Vec<Message>) -> Result<String> {
     let mail = mailparse::parse_mail(data)
         .map_err(|_| Message::new("Could not read the EML file.", "Ошибка чтения EML."))?;
+    let mut failures = Vec::new();
+    let body = mail_body(&mail, &mut failures)?;
+    if let Some(first) = failures.first() {
+        if body.is_empty() {
+            let (en, ru) = match first {
+                Undecoded::Base64 => ("the Base64 data is damaged", "повреждены данные Base64"),
+                Undecoded::QuotedPrintable => (
+                    "the quoted-printable data is damaged",
+                    "повреждены данные quoted-printable",
+                ),
+                Undecoded::Other => (
+                    "check whether the file is damaged",
+                    "проверьте, не повреждён ли файл",
+                ),
+            };
+            return Err(Message::new(
+                format!("Could not decode the message text: {en}."),
+                format!("Не удалось декодировать текст письма: {ru}."),
+            ));
+        }
+        notices.push(Message::new(
+            "Part of the message text could not be decoded and was skipped.",
+            "Часть текста письма не удалось декодировать, она пропущена.",
+        ));
+    }
     let get = |key| mail.headers.get_first_value(key).unwrap_or_default();
-    letter(
-        language,
-        &get("Subject"),
-        &get("From"),
-        &get("Date"),
-        &mail_body(&mail).unwrap_or_default(),
-    )
+    letter(language, &get("Subject"), &get("From"), &get("Date"), &body)
 }
 
 pub(super) fn msg(data: &[u8], language: Language) -> Result<String> {

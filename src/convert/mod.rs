@@ -110,7 +110,7 @@ pub fn convert_with_language(ext: &str, data: &[u8], language: Language) -> Resu
         "xls" | "xlsb" | "xlsx" | "xlsm" | "ods" => office::workbook(data)?,
         "epub" => office::book(data)?,
         "pdf" => pdf::convert(data, &mut notices, language)?,
-        "eml" => text::eml(data, language)?,
+        "eml" => text::eml(data, language, &mut notices)?,
         "msg" => text::msg(data, language)?,
         "zip" | "tar" | "7z" => archive::documents(ext, data, &mut notices, language)?,
         "html" | "htm" | "xhtml" | "csv" | "tsv" | "json" | "ipynb" | "xml" | "rss" | "atom"
