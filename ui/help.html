@@ -43,7 +43,7 @@
       <section id="guide-formats" hidden>
         <h3>Supported formats</h3>
         <dl id="support"></dl>
-        <p>PDFs need a text layer. Use an OCR tool first for scans. Check the reading order in tables and columns.</p>
+        <p>PDFs need a text layer. Use an OCR tool first for scans. Check the reading order in tables and columns. A PDF with damaged page content is not converted, and the error names the page.</p>
         <p>Images, macros and email attachments are skipped. Word and ODT footnotes are kept as <code>[^1]</code> markers with their text at the end of the document. Comments, Word headers and footers, and text deleted with tracked changes are skipped. Speaker notes follow the text of their slide. Formulas are not recalculated. Negative Excel date values stay numeric. Each archive becomes one document. Nested archives are skipped.</p>
         <p>A feed entry gives its summary and its full text. In an email, the text parts are read in their order. From equivalent versions of one text, the plain one is used. If a part cannot be decoded, a note or an error says so.</p>
         <p>A leading Excel directive such as <code>sep=;</code> sets the CSV delimiter. Quote it if it belongs in the data.</p>

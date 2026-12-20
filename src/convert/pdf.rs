@@ -275,6 +275,80 @@ fn unreadable() -> Message {
     )
 }
 
+// Checking a page keeps all of its operations in memory at once: up to about
+// 290 bytes for each byte of content made of one-letter operators. The reader
+// process is stopped at 768 MiB, so larger content is left unchecked.
+const CHECKED_PAGE_BYTES: usize = 1 << 20;
+
+fn strict_check_applies(len: usize) -> bool {
+    len <= CHECKED_PAGE_BYTES
+}
+
+// White space and delimiters end a token; `/` in front makes it a name.
+fn regular(byte: u8) -> bool {
+    !b"\0\t\n\x0c\r ()<>[]{}/%".contains(&byte)
+}
+
+// A comment counts as white space, but lopdf accepts one only in front of an
+// operation. Blank the comments out, keeping every other byte in place.
+// Returns None for content with an inline image: the length of its binary
+// data is not known here, so nothing after `BI` can be told from a comment.
+fn without_comments(content: &[u8]) -> Option<Vec<u8>> {
+    let mut result = content.to_vec();
+    let mut at = 0;
+    while let Some(&byte) = content.get(at) {
+        at += 1;
+        match byte {
+            b'%' => {
+                at -= 1;
+                while content.get(at).is_some_and(|&b| b != b'\n' && b != b'\r') {
+                    result[at] = b' ';
+                    at += 1;
+                }
+            }
+            b'(' => {
+                let mut depth = 1;
+                while depth > 0 && at < content.len() {
+                    match content[at] {
+                        b'\\' => at += 1,
+                        b'(' => depth += 1,
+                        b')' => depth -= 1,
+                        _ => {}
+                    }
+                    at += 1;
+                }
+            }
+            // `<<` opens a dictionary, a single `<` a hexadecimal string.
+            b'<' if content.get(at) == Some(&b'<') => at += 1,
+            b'<' => {
+                while content.get(at).is_some_and(|&b| b != b'>') {
+                    at += 1;
+                }
+            }
+            b'B' if content.get(at) == Some(&b'I')
+                && !content.get(at + 1).is_some_and(|&b| regular(b))
+                && (at < 2 || !regular(content[at - 2]) && content[at - 2] != b'/') =>
+            {
+                return None;
+            }
+            _ => {}
+        }
+    }
+    Some(result)
+}
+
+// The extractor reads as many operations as it can parse and silently drops
+// the rest of the page. A strict parse of the same bytes fails exactly then.
+fn page_content_is_whole(content: &[u8]) -> bool {
+    if !strict_check_applies(content.len()) || Content::decode_strict(content).is_ok() {
+        return true;
+    }
+    match without_comments(content) {
+        Some(plain) => plain != content && Content::decode_strict(&plain).is_ok(),
+        None => true,
+    }
+}
+
 fn page_text(doc: &Document, id: ObjectId, number: u32) -> Option<String> {
     // A blank page may omit Contents. A broken reference would also appear
     // blank because lopdf silently skips missing streams when concatenating.
@@ -292,6 +366,9 @@ fn page_text(doc: &Document, id: ObjectId, number: u32) -> Option<String> {
             }
             _ => return None,
         }
+    }
+    if !page_content_is_whole(&doc.get_page_content(id)) {
+        return None;
     }
     let mut text = String::new();
     output_doc_page(doc, &mut PlainTextOutput::new(&mut text), number).ok()?;
@@ -432,5 +509,38 @@ mod tests {
         let (expanded, added) = expanded_widths(&widest, WIDTH_BUDGET).unwrap();
         assert_eq!(added, 65_536);
         assert_eq!(expanded[1].as_array().unwrap().len(), 65_536);
+    }
+
+    #[test]
+    fn comments_are_blanked_outside_strings() {
+        let plain = |content: &[u8]| without_comments(content).map(String::from_utf8);
+        let text = |expected: &str| Some(Ok(expected.to_owned()));
+        assert_eq!(plain(b"1 % width\nw"), text("1        \nw"));
+        assert_eq!(plain(b"1 % width\r\nw % end"), text("1        \r\nw      "));
+        assert_eq!(
+            plain(b"(100% sure) Tj % note\nET"),
+            text("(100% sure) Tj       \nET")
+        );
+        assert_eq!(plain(b"<25> Tj"), text("<25> Tj"));
+        assert_eq!(
+            plain(b"(a \\) % b (c) % d) Tj"),
+            text("(a \\) % b (c) % d) Tj")
+        );
+        assert_eq!(plain(b"<< /A (%) >> % x"), text("<< /A (%) >>    "));
+        assert_eq!(
+            plain(b"/BI gs (BI ) Tj % BI \nBIx xBI"),
+            text("/BI gs (BI ) Tj      \nBIx xBI")
+        );
+        assert_eq!(plain(b"q BI /W 1 ID x EI Q"), None);
+        assert_eq!(plain(b"BI\n/W 1 ID x EI"), None);
+        assert_eq!(plain(b"q\nBI"), None);
+        assert_eq!(plain(b"(x) Tj BI/W 1/H 1 ID x EI"), None);
+        assert_eq!(plain(b"[(x)] TJ\rBI\r/W 1"), None);
+    }
+
+    #[test]
+    fn only_pages_up_to_one_mebibyte_are_checked() {
+        assert!(strict_check_applies(1024 * 1024));
+        assert!(!strict_check_applies(1024 * 1024 + 1));
     }
 }

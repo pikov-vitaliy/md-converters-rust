@@ -367,3 +367,96 @@ fn oversized_form_does_not_hide_a_nested_label() {
     let error = convert("pdf", &padded_figures(12, 4097)).unwrap_err();
     assert!(error.en.contains("nested") && error.ru.contains("вложенных"));
 }
+
+// Three pages; the content of the second one is replaced by the given streams.
+fn middle_page(streams: &[&[u8]]) -> Vec<u8> {
+    fixture(&["First", "Middle", "Last"], |doc, _, _, pages| {
+        let ids: Vec<Object> = streams
+            .iter()
+            .map(|body| {
+                doc.add_object(Stream::new(dictionary! {}, body.to_vec()))
+                    .into()
+            })
+            .collect();
+        let page = doc.get_dictionary_mut(pages[1]).unwrap();
+        match ids.as_slice() {
+            [single] => page.set("Contents", single.clone()),
+            _ => page.set("Contents", ids),
+        }
+    })
+}
+
+#[test]
+fn damaged_page_content_is_not_reported_as_readable() {
+    let single: &[&[u8]] = &[b"BT /F1 12 Tf 32 720 Td (Line one) Tj ET (((( >>>> ]]]] \
+        BT /F1 12 Tf 32 700 Td (Line two) Tj ET"];
+    let first_of_three: &[&[u8]] = &[
+        b"BT /F1 12 Tf 32 720 Td (Line one) Tj ET (((( >>>> ]]]]",
+        b"BT /F1 12 Tf 32 700 Td (Line two) Tj ET",
+        b"BT /F1 12 Tf 32 680 Td (Line three) Tj ET",
+    ];
+    let trailing_operands: &[&[u8]] = &[b"BT /F1 12 Tf 32 720 Td (Line one) Tj ET 1 0 0"];
+    for streams in [single, first_of_three, trailing_operands] {
+        let error = convert("pdf", &middle_page(streams)).unwrap_err();
+        assert_eq!(
+            error.ru,
+            "Не удалось прочитать страницу 2 PDF. Проверьте целостность файла."
+        );
+        assert_eq!(
+            error.en,
+            "Could not read page 2 of the PDF. Check the file for damage."
+        );
+    }
+}
+
+#[test]
+fn comments_and_split_operators_do_not_reject_a_page() {
+    let page = |streams: &[&[u8]]| {
+        let markdown = convert("pdf", &middle_page(streams)).unwrap().markdown;
+        let (before, after) = markdown
+            .strip_prefix("## Page 1\n\nFirst\n\n## Page 2\n\n")
+            .and_then(|rest| rest.split_once("## Page 3\n\nLast\n"))
+            .unwrap();
+        assert_eq!(after, "");
+        before.trim_end().to_owned()
+    };
+    for (streams, expected) in [
+        (
+            &[&b"BT /F1 12 Tf 32 720 Td (OK) Tj ET 1 % width\nw"[..]][..],
+            "OK",
+        ),
+        (&[b"BT /F1 12 Tf 32 720 Td (OK) Tj ET\n% end"], "OK"),
+        (&[b"BT /F1 12 Tf 32 720 Td (OK) Tj ET\r\n% end\r\n"], "OK"),
+        (&[b"BT /F1 12 Tf 32 720 Td (100% sure) Tj ET"], "100% sure"),
+        (
+            &[b"BT /F1 12 Tf 32 720 Td (a \\) % b) Tj ET 1 % w\nw"],
+            "a ) % b",
+        ),
+        (&[b"BT /F1 12 Tf 32 720 Td <25> Tj ET 1 % w\nw"], "%"),
+        (
+            &[b"/Span << /MCID 0 >> BDC BT /F1 12 Tf 32 720 Td (OK) Tj ET EMC 1 % w\nw"],
+            "OK",
+        ),
+        (&[b"BT /F1 12 Tf 32 720 Td (Split)", b"Tj ET"], "Split"),
+    ] {
+        assert_eq!(page(streams), expected);
+    }
+    // Six image bytes that look like the end of the image and a comment.
+    let image = b"BT /F1 12 Tf 32 720 Td (OK) Tj ET q BI /W 6 /H 1 /BPC 8 /CS /G ID A EI % EI Q";
+    assert_eq!(page(&[image]), "OK");
+    let with_comment = [&image[..], b" 1 % width\nw"].concat();
+    assert_eq!(page(&[&with_comment]), "OK");
+}
+
+#[test]
+fn oversized_page_content_is_read_as_before() {
+    // Checking every operation of a page takes memory in proportion to its
+    // content, so content above 1 MiB is passed to the extractor unchecked.
+    let mut body = b" ".repeat(1024 * 1024);
+    body.extend_from_slice(b"BT /F1 12 Tf 32 720 Td (Big) Tj ET ((((");
+    let markdown = convert("pdf", &middle_page(&[&body])).unwrap().markdown;
+    assert_eq!(
+        markdown,
+        "## Page 1\n\nFirst\n\n## Page 2\n\nBig\n\n## Page 3\n\nLast\n"
+    );
+}
