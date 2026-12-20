@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 // anymd-pdf-extract stops following Form XObjects at this depth.
 const FORM_DEPTH: usize = 12;
 const SMALL_FORM_BYTES: usize = 4096;
+const LARGE_FORM_BYTES: usize = 1 << 20;
 
 fn is_form(stream: &Stream) -> bool {
     stream.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Form")
@@ -42,10 +43,20 @@ fn form_link(doc: &Document, form: &Stream) -> Option<(ObjectId, bool)> {
         .as_dict()
         .ok()?;
     let objects = resources.get_deref(b"XObject", doc).ok()?.as_dict().ok()?;
-    let mut plain = untransformed(form);
+    // A form above the small limit is never bypassed or joined, but the form
+    // it calls still counts towards the depth. Skipping it here would hide the
+    // rest of the chain and lose the innermost text without an error.
+    let (content, small) = match small_form(form) {
+        Some(content) => (content, true),
+        None => {
+            let bytes = form.get_plain_content_with_limit(LARGE_FORM_BYTES).ok()?;
+            (Content::decode_strict(&bytes).ok()?, false)
+        }
+    };
+    let mut plain = small && untransformed(form);
     let mut child = None;
     let mut saves = 0;
-    for op in small_form(form)?.operations {
+    for op in content.operations {
         match op.operator.as_str() {
             "q" if op.operands.is_empty() => saves += 1,
             "Q" if op.operands.is_empty() && saves > 0 => saves -= 1,

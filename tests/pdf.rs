@@ -323,3 +323,47 @@ fn width_ranges_are_expanded_within_a_document_budget() {
     let exceeds = digits_in_a_composite_font(wide(), false, 15);
     assert_eq!(convert("pdf", &exceeds).unwrap().markdown, "3 5 2 4 1 3\n");
 }
+
+// Blank padding brings one nested form to the given size and changes nothing else.
+fn padded_figures(form: usize, size: usize) -> Vec<u8> {
+    let mut doc = Document::load_mem(&nested_figures(Figures::Labels)).unwrap();
+    let label = format!("(L{form}) Tj ET\n");
+    let mut found = 0;
+    for object in doc.objects.values_mut() {
+        if let Ok(stream) = object.as_stream_mut()
+            && let Ok(text) = String::from_utf8(stream.content.clone())
+            && text.contains(&label)
+        {
+            let padding = " ".repeat(size - text.len());
+            let padded = text.replace(&label, &format!("{label}{padding}"));
+            assert_eq!(padded.len(), size);
+            stream.set_plain_content(padded.into_bytes());
+            found += 1;
+        }
+    }
+    assert_eq!(found, 1);
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn oversized_form_does_not_hide_a_nested_label() {
+    // Forms up to 4096 bytes were always followed. Larger ones were not, and
+    // the label at the bottom of the chain was silently lost.
+    for (form, size) in [(0, 4096), (0, 4097), (5, 4097), (0, 1 << 20)] {
+        let doc = convert("pdf", &padded_figures(form, size)).unwrap();
+        assert_eq!(
+            doc.markdown
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+            "TOP L0 L1 L2 L3 L4 L5 L6 L7 L8 L9 L10 L11 L12 BOTTOM",
+            "form {form} of {size} bytes"
+        );
+    }
+    // Text of a large innermost form cannot move into its caller, so the
+    // chain stays too deep and is refused as before.
+    let error = convert("pdf", &padded_figures(12, 4097)).unwrap_err();
+    assert!(error.en.contains("nested") && error.ru.contains("вложенных"));
+}
