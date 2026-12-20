@@ -46,6 +46,34 @@ fn slides_respect_main_order_and_ignore_section_indexes() {
 }
 
 #[test]
+fn slide_table_and_text_survive() {
+    let body = package(&[
+        (
+            "ppt/presentation.xml",
+            r#"<p:presentation xmlns:p="p" xmlns:r="rels"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#,
+        ),
+        (
+            "ppt/_rels/presentation.xml.rels",
+            r#"<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/></Relationships>"#,
+        ),
+        (
+            "ppt/slides/slide1.xml",
+            r#"<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+            <p:sp><p:txBody><a:p><a:r><a:t>Итог</a:t></a:r></a:p></p:txBody></p:sp>
+            <p:graphicFrame><a:graphic><a:graphicData><a:tbl>
+              <a:tr><a:tc><a:txBody><a:p><a:r><a:t>A</a:t></a:r></a:p></a:txBody></a:tc><a:tc><a:txBody><a:p><a:r><a:t>B</a:t></a:r></a:p></a:txBody></a:tc></a:tr>
+              <a:tr><a:tc><a:txBody><a:p><a:r><a:t>1</a:t></a:r></a:p></a:txBody></a:tc><a:tc><a:txBody><a:p><a:r><a:t>2</a:t></a:r></a:p></a:txBody></a:tc></a:tr>
+            </a:tbl></a:graphicData></a:graphic></p:graphicFrame>
+            </p:spTree></p:cSld></p:sld>"#,
+        ),
+    ]);
+    assert_eq!(
+        md("pptx", &body),
+        "## Slide 1\n\nИтог\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n"
+    );
+}
+
+#[test]
 fn epub_decodes_url_encoded_cyrillic_in_chapter_name() {
     let body = package(&[
         (

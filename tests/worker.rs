@@ -2,8 +2,10 @@
 use md_converters_rust::convert::{Document, MAX_INPUT};
 use md_converters_rust::locale::Message;
 use std::fs;
+use std::io::{Cursor, Write};
 use std::path::Path;
 use std::process::Command;
+use zip::{ZipWriter, write::SimpleFileOptions};
 
 fn run(path: &Path) -> Result<Document, Message> {
     let output = Command::new(env!("CARGO_BIN_EXE_md-converters-rust"))
@@ -65,6 +67,26 @@ fn worker_rejects_an_oversized_input_before_parsing() {
         .set_len(MAX_INPUT as u64 + 1)
         .unwrap();
     assert!(run(&file).unwrap_err().ru.contains("48 МиБ"));
+    fs::remove_file(file).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn worker_reads_deeply_wrapped_word_paragraph() {
+    let depth = 200_000;
+    let xml = format!(
+        r#"<w:document xmlns:w="w"><w:body>{}<w:p><w:r><w:t>дно</w:t></w:r></w:p>{}</w:body></w:document>"#,
+        "<w:x>".repeat(depth),
+        "</w:x>".repeat(depth)
+    );
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("word/document.xml", SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(xml.as_bytes()).unwrap();
+    let dir = directory("глубина");
+    let file = dir.join("вложенность.docx");
+    fs::write(&file, zip.finish().unwrap().into_inner()).unwrap();
+    assert_eq!(run(&file).unwrap().markdown, "дно\n");
     fs::remove_file(file).unwrap();
     fs::remove_dir(dir).unwrap();
 }
