@@ -231,3 +231,95 @@ fn text_operators_outside_text_objects_are_not_transparent_wrappers() {
         assert!(error.en.contains("nested") && error.ru.contains("вложенных"));
     }
 }
+
+// Chromium (Skia/PDF) writes glyph widths as `first last width` ranges.
+fn digits_in_a_composite_font(widths: Vec<Object>, indirect: bool, fillers: usize) -> Vec<u8> {
+    fixture(&[""], |doc, root, _, pages| {
+        for _ in 0..fillers {
+            doc.add_object(dictionary! {
+                "Type" => "Font", "Subtype" => "CIDFontType0", "BaseFont" => "Filler",
+                "W" => vec![0.into(), 65_535.into(), Object::Integer(500)],
+            });
+        }
+        let widths = if indirect {
+            Object::Reference(doc.add_object(widths))
+        } else {
+            widths.into()
+        };
+        let map = b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap
+            /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+            /CMapName /Test def /CMapType 2 def
+            1 begincodespacerange <0000> <FFFF> endcodespacerange
+            5 beginbfchar <0001> <0031> <0002> <0032> <0003> <0033>
+            <0004> <0034> <0005> <0035> endbfchar
+            endcmap CMapName currentdict /CMap defineresource pop end end";
+        let mapping = doc.add_object(Stream::new(dictionary! {}, map.to_vec()));
+        let descriptor = doc.add_object(dictionary! {
+            "Type" => "FontDescriptor", "FontName" => "Test", "Flags" => 4,
+            "FontBBox" => vec![0.into(), 0.into(), 1000.into(), 1000.into()],
+            "ItalicAngle" => 0, "Ascent" => 800, "Descent" => -200,
+            "CapHeight" => 700, "StemV" => 80,
+        });
+        let descendant = doc.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "CIDFontType2", "BaseFont" => "Test",
+            "CIDSystemInfo" => dictionary! {
+                "Registry" => Object::string_literal("Adobe"),
+                "Ordering" => Object::string_literal("Identity"),
+                "Supplement" => 0,
+            },
+            "FontDescriptor" => descriptor, "DW" => 0, "W" => widths,
+        });
+        let font = doc.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "Test",
+            "Encoding" => "Identity-H",
+            "DescendantFonts" => vec![Object::Reference(descendant)],
+            "ToUnicode" => mapping,
+        });
+        // Every code is followed by one more glyph placed exactly one glyph
+        // width further, so a lost width for any code shows up as a space.
+        let body = b"BT /F2 10 Tf 32 720 Td <0003> Tj 5 0 Td <0005> Tj 5 0 Td <0002> Tj \
+            5 0 Td <0004> Tj 5 0 Td <0001> Tj 5 0 Td <0003> Tj ET";
+        let id = doc.add_object(Stream::new(dictionary! {}, body.to_vec()));
+        doc.get_dictionary_mut(pages[0])
+            .unwrap()
+            .set("Contents", id);
+        doc.get_dictionary_mut(root).unwrap().set(
+            "Resources",
+            dictionary! { "Font" => dictionary! { "F2" => font } },
+        );
+    })
+}
+
+#[test]
+fn chromium_style_width_ranges_do_not_split_digits() {
+    let list: Vec<Object> = vec![1.into(), vec![500.into(); 5].into()];
+    let ranges: Vec<Object> = vec![
+        1.into(),
+        vec![500.into()].into(),
+        2.into(),
+        3.into(),
+        500.into(),
+        4.into(),
+        5.into(),
+        Object::Real(499.5),
+    ];
+    for (widths, indirect) in [(list, false), (ranges.clone(), false), (ranges, true)] {
+        let bytes = digits_in_a_composite_font(widths, indirect, 0);
+        assert_eq!(convert("pdf", &bytes).unwrap().markdown, "352413\n");
+    }
+}
+
+#[test]
+fn width_ranges_are_expanded_within_a_document_budget() {
+    // Each filler font takes 65 536 of the 1 000 000 widths a document may
+    // gain. After fifteen of them the next range no longer fits and its font
+    // is read as before.
+    let range = || -> Vec<Object> { vec![1.into(), 5.into(), 500.into()] };
+    let fits = digits_in_a_composite_font(range(), false, 15);
+    assert_eq!(convert("pdf", &fits).unwrap().markdown, "352413\n");
+    let wide = || -> Vec<Object> { vec![0.into(), 65_535.into(), 500.into()] };
+    let fits = digits_in_a_composite_font(wide(), false, 14);
+    assert_eq!(convert("pdf", &fits).unwrap().markdown, "352413\n");
+    let exceeds = digits_in_a_composite_font(wide(), false, 15);
+    assert_eq!(convert("pdf", &exceeds).unwrap().markdown, "3 5 2 4 1 3\n");
+}

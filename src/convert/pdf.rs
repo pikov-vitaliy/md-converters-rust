@@ -193,6 +193,70 @@ fn compact_forms(doc: &mut Document) -> Result<()> {
     Ok(())
 }
 
+// anymd-pdf-extract keeps glyph widths written as `first [w1 w2 ...]` but
+// loses those written as `first last width`, the form Chromium uses. Text
+// placed glyph by glyph then gets a space after every glyph. Rewrite ranges
+// into lists and leave an array alone unless every entry of it is understood.
+const WIDTH_RANGE: usize = 65_536;
+const WIDTH_BUDGET: usize = 1_000_000;
+
+fn expanded_widths(widths: &[Object], budget: usize) -> Option<(Vec<Object>, usize)> {
+    let mut result = Vec::with_capacity(widths.len());
+    let mut added = 0;
+    let mut entries = widths.iter();
+    while let Some(first) = entries.next() {
+        let first = first.as_i64().ok()?;
+        result.push(first.into());
+        match entries.next()? {
+            list @ Object::Array(_) => result.push(list.clone()),
+            last => {
+                let width = entries.next()?;
+                width.as_float().ok()?;
+                let last = last.as_i64().ok()?;
+                let count = usize::try_from(last.checked_sub(first)?.checked_add(1)?).ok()?;
+                if count == 0 || count > WIDTH_RANGE || count > budget - added {
+                    return None;
+                }
+                added += count;
+                result.push(vec![width.clone(); count].into());
+            }
+        }
+    }
+    (added > 0).then_some((result, added))
+}
+
+fn expand_width_ranges(doc: &mut Document) {
+    let mut budget = WIDTH_BUDGET;
+    let fonts: Vec<_> = doc
+        .objects
+        .iter()
+        .filter_map(|(&id, object)| {
+            let subtype = object
+                .as_dict()
+                .ok()?
+                .get(b"Subtype")
+                .ok()?
+                .as_name()
+                .ok()?;
+            matches!(subtype, b"CIDFontType0" | b"CIDFontType2").then_some(id)
+        })
+        .collect();
+    for id in fonts {
+        let expanded = doc
+            .get_dictionary(id)
+            .and_then(|font| font.get_deref(b"W", doc))
+            .and_then(Object::as_array)
+            .ok()
+            .and_then(|widths| expanded_widths(widths, budget));
+        if let Some((widths, added)) = expanded
+            && let Ok(font) = doc.get_dictionary_mut(id)
+        {
+            font.set("W", widths);
+            budget -= added;
+        }
+    }
+}
+
 fn unreadable() -> Message {
     Message::new(
         "Could not read the PDF. Check for damage or password protection.",
@@ -228,6 +292,7 @@ fn read_pages(data: &[u8], language: Language) -> Result<(String, usize)> {
     if doc.is_encrypted() {
         doc.decrypt("").map_err(|_| unreadable())?;
     }
+    expand_width_ranges(&mut doc);
     compact_forms(&mut doc)?;
     // The crate's convenience function treats a page error as end of file.
     // Check the page tree and read each page explicitly to avoid partial output.
@@ -301,4 +366,60 @@ pub(super) fn convert(
         "Проверьте порядок строк в колонках и таблицах PDF.",
     ));
     Ok(content)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn real(value: f32) -> Object {
+        Object::Real(value)
+    }
+
+    #[test]
+    fn width_ranges_become_lists() {
+        let mixed: Vec<Object> = vec![
+            1.into(),
+            vec![500.into()].into(),
+            2.into(),
+            3.into(),
+            500.into(),
+            4.into(),
+            5.into(),
+            real(499.5),
+        ];
+        let lists: Vec<Object> = vec![
+            1.into(),
+            vec![500.into()].into(),
+            2.into(),
+            vec![500.into(), 500.into()].into(),
+            4.into(),
+            vec![real(499.5), real(499.5)].into(),
+        ];
+        assert_eq!(expanded_widths(&mixed, WIDTH_BUDGET), Some((lists, 4)));
+        // A budget that is one value short leaves the whole array alone.
+        assert_eq!(expanded_widths(&mixed, 3), None);
+
+        let untouched: [Vec<Object>; 6] = [
+            vec![
+                1.into(),
+                3.into(),
+                500.into(),
+                7.into(),
+                Object::string_literal("x"),
+            ],
+            vec![5.into(), 1.into(), 500.into()],
+            vec![0.into(), 70000.into(), 500.into()],
+            vec![1.into(), 3.into()],
+            vec![1.into(), 3.into(), Object::Reference((9, 0))],
+            vec![1.into(), vec![500.into()].into()],
+        ];
+        for widths in untouched {
+            assert_eq!(expanded_widths(&widths, WIDTH_BUDGET), None);
+        }
+        let widest: Vec<Object> = vec![0.into(), 65_535.into(), 500.into()];
+        let (expanded, added) = expanded_widths(&widest, WIDTH_BUDGET).unwrap();
+        assert_eq!(added, 65_536);
+        assert_eq!(expanded[1].as_array().unwrap().len(), 65_536);
+    }
 }
