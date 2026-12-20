@@ -314,6 +314,98 @@ fn run_text(r: Node<'_, '_>, part: &WordPart<'_>) -> String {
     out
 }
 
+/// Отрезок абзаца с одним начертанием. У готовой ссылки начертания нет.
+struct Span {
+    bold: bool,
+    italic: bool,
+    link: bool,
+    text: String,
+}
+
+impl Span {
+    fn marker(&self) -> &'static str {
+        match (self.link, self.bold, self.italic) {
+            (false, true, true) => "***",
+            (false, true, false) => "**",
+            (false, false, true) => "*",
+            _ => "",
+        }
+    }
+
+    /// Отрезок выводится без маркеров, как есть.
+    fn plain(&self) -> bool {
+        self.link || self.marker().is_empty() || self.text.trim().is_empty()
+    }
+
+    /// Вплотную к соседу стоит буква или цифра. У выделенного отрезка и у ссылки
+    /// на краю стоит знак разметки.
+    fn touches_with_letter(&self, end: bool) -> bool {
+        let edge = if end {
+            self.text.chars().next_back()
+        } else {
+            self.text.chars().next()
+        };
+        !self.link && self.plain() && edge.is_some_and(char::is_alphanumeric)
+    }
+}
+
+/// Word делит слово на фрагменты после правки и проверки орфографии. Соседние
+/// фрагменты с одним начертанием склеиваются, чтобы маркеры не попали внутрь слова.
+fn push_span(spans: &mut Vec<Span>, bold: bool, italic: bool, text: String) {
+    if text.is_empty() {
+        return;
+    }
+    match spans.last_mut() {
+        Some(last) if !last.link && (last.bold, last.italic) == (bold, italic) => {
+            last.text.push_str(&text);
+        }
+        _ => spans.push(Span {
+            bold,
+            italic,
+            link: false,
+            text,
+        }),
+    }
+}
+
+/// Расставляет маркеры начертания. Пробелы по краям выносятся за маркеры. Знаки
+/// препинания тоже, если вплотную к ним стоит буква или цифра: иначе по правилам
+/// CommonMark маркер не сработает и в тексте останутся звёздочки.
+fn emphasize(spans: &[Span]) -> String {
+    let mut out = String::new();
+    for (index, span) in spans.iter().enumerate() {
+        if span.plain() {
+            out.push_str(&span.text);
+            continue;
+        }
+        let text = span.text.as_str();
+        let lead = &text[..text.len() - text.trim_start().len()];
+        let trail = &text[text.trim_end().len()..];
+        let mut core = text.trim();
+        let (mut before, mut after) = ("", "");
+        if core.chars().any(char::is_alphanumeric) {
+            let previous = index.checked_sub(1).and_then(|i| spans.get(i));
+            if lead.is_empty() && previous.is_some_and(|s| s.touches_with_letter(true)) {
+                let cut = core.find(char::is_alphanumeric).unwrap_or(0);
+                (before, core) = core.split_at(cut);
+            }
+            let next = spans.get(index + 1);
+            if trail.is_empty() && next.is_some_and(|s| s.touches_with_letter(false)) {
+                let cut = core
+                    .char_indices()
+                    .rfind(|(_, c)| c.is_alphanumeric())
+                    .map_or(core.len(), |(i, c)| i + c.len_utf8());
+                (core, after) = core.split_at(cut);
+            }
+        }
+        let marker = span.marker();
+        for piece in [lead, before, marker, core, marker, after, trail] {
+            out.push_str(piece);
+        }
+    }
+    out
+}
+
 /// Содержимое абзаца без содержимого вложенных в него абзацев надписи.
 fn word_inline(p: Node<'_, '_>, part: &WordPart<'_>) -> String {
     let own = |n: Node<'_, '_>| {
@@ -321,7 +413,7 @@ fn word_inline(p: Node<'_, '_>, part: &WordPart<'_>) -> String {
             && !n.ancestors().any(|a| tag(a) == "del")
             && !part.skipped.skips(n)
     };
-    let mut s = String::new();
+    let mut spans: Vec<Span> = Vec::new();
     // Гиперссылка может содержать несколько фрагментов с разным начертанием.
     for r in p
         .descendants()
@@ -341,39 +433,29 @@ fn word_inline(p: Node<'_, '_>, part: &WordPart<'_>) -> String {
                     .replace('\\', "\\\\")
                     .replace('[', "\\[")
                     .replace(']', "\\]");
-                s.push_str(&format!("[{label}]({target})"));
+                spans.push(Span {
+                    bold: false,
+                    italic: false,
+                    link: true,
+                    text: format!("[{label}]({target})"),
+                });
             } else {
-                s.push_str(&label);
+                push_span(&mut spans, false, false, label);
             }
             continue;
         }
         if nearest(r, &["hyperlink", "p"]).is_some_and(|a| tag(a) == "hyperlink") {
             continue;
         }
-        let run = run_text(r, part);
         let style = |name| {
             r.children()
                 .filter(|n| tag(*n) == "rPr")
                 .flat_map(|n| n.descendants())
                 .any(|n| tag(n) == name && !matches!(attr(n, "val"), Some("false" | "0" | "off")))
         };
-        let marker = match (style("b"), style("i")) {
-            (true, true) => "***",
-            (true, false) => "**",
-            (false, true) => "*",
-            _ => "",
-        };
-        if marker.is_empty() || run.trim().is_empty() {
-            s.push_str(&run);
-        } else {
-            s.push_str(&run[..run.len() - run.trim_start().len()]);
-            s.push_str(marker);
-            s.push_str(run.trim());
-            s.push_str(marker);
-            s.push_str(&run[run.trim_end().len()..]);
-        }
+        push_span(&mut spans, style("b"), style("i"), run_text(r, part));
     }
-    s
+    emphasize(&spans)
 }
 
 /// Свойство абзаца лежит прямо в нём или в его `pPr`. Во всех потомках искать нельзя:

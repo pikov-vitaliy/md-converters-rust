@@ -829,3 +829,102 @@ fn slide_alternate_content_yields_one_branch() {
         ],
     );
 }
+
+fn styled(properties: &str, text: &str) -> String {
+    format!(r#"<w:r><w:rPr>{properties}</w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>"#)
+}
+
+#[test]
+fn word_adjacent_runs_with_the_same_emphasis_share_markers() {
+    let bold = |text: &str| styled("<w:b/>", text);
+    let italic = |text: &str| styled("<w:i/>", text);
+    let plain = |text: &str| styled("", text);
+    let paragraph = |runs: &[String]| docx(&format!("<w:p>{}</w:p>", runs.concat()));
+    let important = paragraph(&[bold("Важно:"), plain("текст")]);
+    let total = paragraph(&[styled("<w:b/><w:i/>", "To"), styled("<w:b/><w:i/>", "tal")]);
+    let linked = package(&[
+        (
+            "word/document.xml",
+            &word_xml(&format!(
+                r#"<w:p>{}<w:hyperlink r:id="a">{}</w:hyperlink>{}</w:p>"#,
+                bold("до"),
+                bold("сайт"),
+                bold("после")
+            )),
+        ),
+        (
+            "word/_rels/document.xml.rels",
+            r#"<Relationships><Relationship Id="a" Type="rels/hyperlink" Target="https://example.org/"/></Relationships>"#,
+        ),
+    ]);
+    expect_all(
+        "docx",
+        &[
+            (
+                "пробел выносится за маркер, как раньше",
+                paragraph(&[bold("Итого "), plain("по")]),
+                "**Итого** по\n",
+            ),
+            (
+                "отрезок из одних знаков остаётся как есть",
+                paragraph(&[bold("---")]),
+                "**---**\n",
+            ),
+            (
+                "обычный пробел между жирными словами их не склеивает",
+                paragraph(&[bold("раз"), plain(" "), bold("два")]),
+                "**раз** **два**\n",
+            ),
+            (
+                "знак перед пробелом остаётся внутри выделения",
+                paragraph(&[bold("Важно:"), plain(" текст")]),
+                "**Важно:** текст\n",
+            ),
+            (
+                "слово из двух жирных фрагментов",
+                paragraph(&[
+                    plain("Слово "),
+                    bold("полу"),
+                    r#"<w:proofErr w:type="spellEnd"/>"#.into(),
+                    bold("жирное"),
+                    plain(" целиком."),
+                ]),
+                "Слово **полужирное** целиком.\n",
+            ),
+            (
+                "слово из двух курсивных фрагментов",
+                paragraph(&[italic("кур"), italic("сив")]),
+                "*курсив*\n",
+            ),
+            (
+                "жирный курсив из двух фрагментов",
+                total.clone(),
+                "***Total***\n",
+            ),
+            (
+                "знак на краю выделения перед буквой",
+                important.clone(),
+                "**Важно**:текст\n",
+            ),
+            (
+                "знаки с обеих сторон между буквами",
+                paragraph(&[plain("а"), bold("(б)"), plain("в")]),
+                "а(**б**)в\n",
+            ),
+            (
+                "ссылка между жирными фрагментами остаётся отдельной",
+                linked,
+                "**до**[сайт](https://example.org/)**после**\n",
+            ),
+        ],
+    );
+    let shown = preview::render(&md("docx", &important));
+    assert!(shown.contains("<strong>Важно</strong>:текст"), "{shown}");
+    let shown = preview::render(&md("docx", &total));
+    assert!(!shown.contains('*'), "{shown}");
+    assert!(
+        shown.contains("<em><strong>Total</strong></em>")
+            || shown.contains("<strong><em>Total</em></strong>"),
+        "{shown}"
+    );
+}
