@@ -1673,6 +1673,7 @@ dependencies = [
  "cfb",
  "csv",
  "encoding_rs",
+ "flate2",
  "htmd",
  "mailparse",
  "percent-encoding",

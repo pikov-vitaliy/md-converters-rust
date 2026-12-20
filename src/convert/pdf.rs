@@ -1,9 +1,12 @@
 use super::{MAX_MARKDOWN, Result};
 use crate::locale::{Language, Message, Topic};
+use flate2::read::{DeflateDecoder, ZlibDecoder};
 use pdf_extract::{
-    Document, Object, ObjectId, PlainTextOutput, Stream, content::Content, output_doc_page,
+    Document, Object, ObjectId, PlainTextOutput, Stream, content::Content, dictionary,
+    output_doc_page,
 };
 use std::collections::BTreeMap;
+use std::io::{self, Read};
 
 // anymd-pdf-extract stops following Form XObjects at this depth.
 const FORM_DEPTH: usize = 12;
@@ -349,19 +352,68 @@ fn page_content_is_whole(content: &[u8]) -> bool {
     }
 }
 
+fn inflates(mut data: impl Read) -> bool {
+    io::copy(&mut data, &mut io::sink()).is_ok()
+}
+
+// lopdf keeps whatever a damaged Flate stream yields before the error, even
+// nothing at all, and reports success. The page then looks blank or ends
+// early. Decode the compressed data the two ways lopdf does, as zlib and as
+// raw deflate behind the two-byte header: the stream is damaged when both
+// fail. In front of the Flate stage only the two text encodings are followed;
+// lopdf itself decodes them here, so the bytes are the ones it will inflate.
+fn flate_data_is_whole(stream: &Stream) -> bool {
+    let Ok(filters) = stream.filters() else {
+        return true;
+    };
+    let Some(stage) = filters.iter().position(|&name| name == b"FlateDecode") else {
+        return true;
+    };
+    let text = &filters[..stage];
+    if !text
+        .iter()
+        .all(|&name| name == b"ASCII85Decode" || name == b"ASCIIHexDecode")
+    {
+        return true;
+    }
+    let decoded;
+    let data = if text.is_empty() {
+        &stream.content
+    } else {
+        let names: Vec<Object> = text
+            .iter()
+            .map(|&name| Object::Name(name.to_vec()))
+            .collect();
+        let encoded = Stream::new(dictionary! { "Filter" => names }, stream.content.clone());
+        match encoded.decompressed_content() {
+            Ok(bytes) => decoded = bytes,
+            Err(_) => return true,
+        }
+        &decoded
+    };
+    data.is_empty()
+        || inflates(ZlibDecoder::new(&data[..]))
+        || data.len() > 2 && inflates(DeflateDecoder::new(&data[2..]))
+}
+
 fn page_text(doc: &Document, id: ObjectId, number: u32) -> Option<String> {
     // A blank page may omit Contents. A broken reference would also appear
     // blank because lopdf silently skips missing streams when concatenating.
     let page = doc.get_dictionary(id).ok()?;
     if page.has(b"Contents") {
         match page.get_deref(b"Contents", doc).ok()? {
+            Object::Stream(stream) if !flate_data_is_whole(stream) => return None,
             Object::Stream(_) | Object::Null => {}
             Object::Array(streams) => {
                 for stream in streams {
-                    doc.get_object(stream.as_reference().ok()?)
+                    let stream = doc
+                        .get_object(stream.as_reference().ok()?)
                         .ok()?
                         .as_stream()
                         .ok()?;
+                    if !flate_data_is_whole(stream) {
+                        return None;
+                    }
                 }
             }
             _ => return None,

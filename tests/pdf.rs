@@ -1,7 +1,13 @@
 //! Small, deterministic PDFs with no external font or file dependencies.
+use flate2::{
+    Compression,
+    read::{DeflateDecoder, ZlibDecoder},
+    write::ZlibEncoder,
+};
 use md_converters_rust::convert::{convert, convert_with_language};
 use md_converters_rust::locale::Language;
-use pdf_extract::{Document, Object, ObjectId, Stream, dictionary};
+use pdf_extract::{Document, Object, ObjectId, Stream, content::Content, dictionary};
+use std::io::{Read, Write};
 
 fn fixture(
     labels: &[&str],
@@ -459,4 +465,183 @@ fn oversized_page_content_is_read_as_before() {
         markdown,
         "## Page 1\n\nFirst\n\n## Page 2\n\nBig\n\n## Page 3\n\nLast\n"
     );
+}
+
+const LINE_ONE: &[u8] = b"BT /F1 12 Tf 32 720 Td (Line one) Tj ET\n";
+const LINE_TWO: &[u8] = b"BT /F1 12 Tf 32 700 Td (Line two) Tj ET\n";
+const LINE_THREE: &[u8] = b"BT /F1 12 Tf 32 680 Td (Line three) Tj ET\n";
+const LINE_FOUR: &[u8] = b"BT /F1 12 Tf 32 660 Td (Line four) Tj ET\n";
+
+fn zlib(data: &[u8]) -> Vec<u8> {
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
+}
+
+// A compressed stream that decodes to its first part and then breaks: the
+// encoder is flushed after that part, and the bytes behind that point are
+// overwritten.
+fn zlib_broken_after(first: &[u8], rest: &[u8]) -> Vec<u8> {
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(first).unwrap();
+    encoder.flush().unwrap();
+    let whole = encoder.get_ref().len();
+    encoder.write_all(rest).unwrap();
+    let mut bytes = encoder.finish().unwrap();
+    bytes[whole..].fill(0xff);
+    bytes
+}
+
+fn inflates(mut reader: impl Read) -> bool {
+    reader.read_to_end(&mut Vec::new()).is_ok()
+}
+
+fn ascii85(data: &[u8]) -> Vec<u8> {
+    let mut text = Vec::new();
+    for group in data.chunks(4) {
+        let mut bytes = [0; 4];
+        bytes[..group.len()].copy_from_slice(group);
+        let mut value = u32::from_be_bytes(bytes);
+        let mut digits = [0; 5];
+        for digit in digits.iter_mut().rev() {
+            *digit = b'!' + (value % 85) as u8;
+            value /= 85;
+        }
+        text.extend_from_slice(&digits[..group.len() + 1]);
+    }
+    text.extend_from_slice(b"~>");
+    text
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Filter {
+    Name,
+    List,
+    Ascii85,
+}
+
+fn compressed(doc: &mut Document, filter: Filter, data: Vec<u8>) -> Object {
+    let stream = match filter {
+        Filter::Name => Stream::new(dictionary! { "Filter" => "FlateDecode" }, data),
+        Filter::List => Stream::new(
+            dictionary! { "Filter" => vec![Object::Name(b"FlateDecode".to_vec())] },
+            data,
+        ),
+        Filter::Ascii85 => Stream::new(
+            dictionary! {
+                "Filter" => vec![
+                    Object::Name(b"ASCII85Decode".to_vec()),
+                    Object::Name(b"FlateDecode".to_vec()),
+                ],
+            },
+            ascii85(&data),
+        ),
+    };
+    doc.add_object(stream).into()
+}
+
+// Three pages. The second one has either one compressed stream, or the same
+// stream between two whole ones. `data` is the compressed content of that
+// stream; whole, it holds the second and the third line.
+fn compressed_middle_page(filter: Filter, neighbours: bool, data: Vec<u8>) -> Vec<u8> {
+    fixture(&["First", "Middle", "Last"], |doc, _, _, pages| {
+        let contents = if neighbours {
+            let first = compressed(doc, filter, zlib(LINE_ONE));
+            let middle = compressed(doc, filter, data);
+            let last = compressed(doc, filter, zlib(LINE_FOUR));
+            Object::Array(vec![first, middle, last])
+        } else {
+            compressed(doc, filter, data)
+        };
+        doc.get_dictionary_mut(pages[1])
+            .unwrap()
+            .set("Contents", contents);
+    })
+}
+
+#[test]
+fn damaged_compressed_page_content_is_not_reported_as_readable() {
+    // Any prefix of the drawing operations is valid content on its own, so
+    // the part lopdf decodes before the damage cannot give the damage away.
+    let drawing = b"q Q ".repeat(4096);
+    let lines = [LINE_TWO, LINE_THREE].concat();
+    let whole = zlib(&[&drawing[..], &lines].concat());
+    let broken = zlib_broken_after(&drawing, &lines);
+    let zeroed = vec![0; whole.len()];
+    // Neither attempt lopdf makes can decode the damaged data to the end.
+    for damaged in [&broken, &zeroed] {
+        assert!(inflates(ZlibDecoder::new(&whole[..])));
+        assert!(!inflates(ZlibDecoder::new(&damaged[..])));
+        assert!(!inflates(DeflateDecoder::new(&damaged[2..])));
+    }
+    for filter in [Filter::Name, Filter::List, Filter::Ascii85] {
+        for neighbours in [true, false] {
+            let case = format!("{filter:?}, neighbours: {neighbours}");
+            let bytes = compressed_middle_page(filter, neighbours, whole.clone());
+            let markdown = convert("pdf", &bytes).unwrap().markdown;
+            let page = if neighbours {
+                "Line one\n\nLine two\n\nLine three\n\nLine four"
+            } else {
+                "Line two\n\nLine three"
+            };
+            assert_eq!(
+                markdown,
+                format!("## Page 1\n\nFirst\n\n## Page 2\n\n{page}\n\n## Page 3\n\nLast\n"),
+                "{case}"
+            );
+            for damaged in [&broken, &zeroed] {
+                let bytes = compressed_middle_page(filter, neighbours, damaged.clone());
+                // What lopdf makes of the page is valid content, so only a
+                // check of the compressed data itself can notice the damage.
+                let doc = Document::load_mem(&bytes).unwrap();
+                let content = doc.get_page_content(doc.get_pages()[&2]);
+                assert!(Content::decode_strict(&content).is_ok(), "{case}");
+                let text = String::from_utf8(content).unwrap();
+                assert!(!text.contains("Line t"), "{case}");
+                // lopdf keeps what it decoded before the damage, if anything.
+                assert_eq!(text.contains("q Q q Q"), damaged == &broken, "{case}");
+                let error = convert("pdf", &bytes).unwrap_err();
+                assert_eq!(
+                    error.ru, "Не удалось прочитать страницу 2 PDF. Проверьте целостность файла.",
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unusual_but_whole_compressed_content_is_read() {
+    let blank = "## Page 1\n\nFirst\n\n## Page 3\n\nLast\n";
+    let full = "## Page 1\n\nFirst\n\n## Page 2\n\nLine two\n\n## Page 3\n\nLast\n";
+    // Only the checksum at the end is wrong; every byte of text is there.
+    let mut checksum = zlib(LINE_TWO);
+    let end = checksum.len() - 1;
+    checksum[end] ^= 0xff;
+    assert!(!inflates(ZlibDecoder::new(&checksum[..])));
+    assert!(inflates(DeflateDecoder::new(&checksum[2..])));
+    for filter in [Filter::Name, Filter::List, Filter::Ascii85] {
+        for (data, expected) in [
+            (zlib(b""), blank),
+            (Vec::new(), blank),
+            (checksum.clone(), full),
+        ] {
+            let bytes = compressed_middle_page(filter, false, data);
+            let result = convert("pdf", &bytes).unwrap();
+            assert_eq!(result.markdown, expected, "{filter:?}");
+        }
+    }
+    // Hexadecimal data that is empty before the end mark, alone and in front
+    // of the compression stage.
+    for names in [&["ASCIIHexDecode"][..], &["ASCIIHexDecode", "FlateDecode"]] {
+        let bytes = fixture(&["First", "Middle", "Last"], |doc, _, _, pages| {
+            let filters: Vec<Object> = names.iter().map(|&name| name.into()).collect();
+            let stream = Stream::new(dictionary! { "Filter" => filters }, b"   >".to_vec());
+            let id = doc.add_object(stream);
+            doc.get_dictionary_mut(pages[1])
+                .unwrap()
+                .set("Contents", id);
+        });
+        assert_eq!(convert("pdf", &bytes).unwrap().markdown, blank);
+    }
 }
