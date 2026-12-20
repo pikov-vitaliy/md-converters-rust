@@ -2324,3 +2324,55 @@ fn epub_reports_missing_and_empty_chapters() {
         "No text was found in the book. Chapters without text: 1. First: e.xhtml."
     );
 }
+
+#[test]
+fn xml_with_doctype_is_kept() {
+    let plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Имя</key><string>Значение</string></dict></plist>";
+    assert_eq!(
+        md("xml", plist.as_bytes()),
+        format!("```xml\n{plist}\n```\n")
+    );
+    let note = r#"<!DOCTYPE note SYSTEM "note.dtd"><note>x</note>"#;
+    assert_eq!(md("xml", note.as_bytes()), format!("```xml\n{note}\n```\n"));
+    // Внутренняя сущность не мешает показать файл как есть.
+    let inner = r#"<!DOCTYPE a [<!ENTITY who "мир">]><a>Привет, &who;</a>"#;
+    assert_eq!(
+        md("xml", inner.as_bytes()),
+        format!("```xml\n{inner}\n```\n")
+    );
+    // Лавина вложенных сущностей – ошибка с местом, а не долгий разбор.
+    let mut bomb = String::from(r#"<!DOCTYPE a [<!ENTITY a "aaaaaaaaaa">"#);
+    for (name, previous) in [
+        ("b", "a"),
+        ("c", "b"),
+        ("d", "c"),
+        ("e", "d"),
+        ("f", "e"),
+        ("g", "f"),
+        ("h", "g"),
+    ] {
+        bomb.push_str(&format!(
+            r#"<!ENTITY {name} "{}">"#,
+            format!("&{previous};").repeat(10)
+        ));
+    }
+    bomb.push_str("]><a>&h;</a>");
+    assert_eq!(
+        convert("xml", bomb.as_bytes()).unwrap_err().ru,
+        "Ошибка в структуре XML. Проверьте строку 1, позицию 68."
+    );
+    // Сущность, которая ссылается на себя.
+    let cycle = r#"<!DOCTYPE a [<!ENTITY x "&y;"><!ENTITY y "&x;">]><a>&x;</a>"#;
+    let message = convert("xml", cycle.as_bytes()).unwrap_err().ru;
+    assert!(
+        message.starts_with("Ошибка в структуре XML. Проверьте строку 1, позицию "),
+        "{message}"
+    );
+    // Ошибка в самом XML по-прежнему называет своё место.
+    assert_eq!(
+        convert("xml", "<!DOCTYPE a>\n<a></b>".as_bytes())
+            .unwrap_err()
+            .ru,
+        "Ошибка в структуре XML. Проверьте строку 2, позицию 4."
+    );
+}

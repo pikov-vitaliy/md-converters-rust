@@ -472,7 +472,13 @@ pub(super) fn notebook(input: &str) -> Result<String> {
 }
 
 pub(super) fn xml(input: &str, language: Language) -> Result<String> {
-    let doc = roxmltree::Document::parse(input).map_err(|e| {
+    // DOCTYPE есть в plist, DocBook и старых лентах. Внешние определения библиотека
+    // не загружает, а лавину вложенных сущностей останавливает ошибкой.
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..Default::default()
+    };
+    let doc = roxmltree::Document::parse_with_options(input, options).map_err(|e| {
         let pos = e.pos();
         Message::new(
             format!("Invalid XML. Check line {}, column {}.", pos.row, pos.col),
