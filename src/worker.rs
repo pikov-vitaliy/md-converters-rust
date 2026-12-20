@@ -184,3 +184,233 @@ fn supervise(mut command: Command, limits: Limits, cancel: &AtomicBool) -> Reply
         )
     })?
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+    use std::fs;
+
+    const STOPPED_EN: &str = "Reading stopped. Try splitting the document into smaller parts.";
+    const STOPPED_RU: &str = "Чтение остановлено. Попробуйте разделить документ на части.";
+    /// What the reader prints for a document it has read.
+    const REPLY: &str =
+        r#"{"Ok":{"markdown":"Привет\n","notices":[{"en":"Note","ru":"Заметка"}]}}"#;
+    const NOT_STOPPED: Limits = Limits {
+        timeout: Duration::from_secs(60),
+        memory: usize::MAX,
+    };
+
+    /// A folder with `reply.json`, which the stand-in readers print.
+    fn folder(test: &str) -> PathBuf {
+        let dir = env::temp_dir().join(format!(
+            "md-worker-{test}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("reply.json"), REPLY).unwrap();
+        dir
+    }
+
+    fn remove(dir: PathBuf) {
+        fs::remove_file(dir.join("reply.json")).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    /// A stand-in reader: one line for `cmd.exe`, run in `dir`.
+    fn shell(dir: &Path, line: &str) -> Command {
+        let mut command = Command::new("cmd.exe");
+        command
+            .current_dir(dir)
+            .raw_arg(format!("/d /c \"{line}\""));
+        command
+    }
+
+    /// A stand-in reader that prints nothing useful for about half a minute.
+    fn stalled() -> Command {
+        let mut command = Command::new("ping.exe");
+        command.args(["-n", "30", "127.0.0.1"]);
+        command
+    }
+
+    fn idle() -> AtomicBool {
+        AtomicBool::new(false)
+    }
+
+    #[test]
+    fn standard_limits_match_the_guide() {
+        assert_eq!(Limits::STANDARD.timeout, Duration::from_secs(60));
+        assert_eq!(Limits::STANDARD.memory, 805_306_368);
+        assert!(include_str!("../docs/guide.md").contains(
+            "stops slow or memory-intensive jobs after about a minute or when it observes a working set over 768 MiB"
+        ));
+        assert!(include_str!("../docs/guide.ru.md").contains(
+            "останавливает его примерно через минуту или при обнаружении рабочего набора памяти свыше 768 МиБ"
+        ));
+    }
+
+    #[test]
+    fn run_passes_the_standard_limits() {
+        let path = PathBuf::from(r"C:\Документы\План занятия.docx");
+        let task = Task {
+            id: 7,
+            path: path.clone(),
+            language: Language::Ru,
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        let mut seen = None;
+        let reply = run_using(&task, |command, limits, cancel| {
+            cancel.store(true, Ordering::Relaxed);
+            seen = Some((command, limits));
+            Err(Message::new("Probe", "Проба"))
+        });
+        // The reply of the launcher comes back as is, and the launcher holds the flag of this task.
+        assert_eq!(reply.unwrap_err(), Message::new("Probe", "Проба"));
+        assert!(task.cancel.load(Ordering::Relaxed));
+        let (command, limits) = seen.unwrap();
+        assert_eq!(limits.timeout, Duration::from_secs(60));
+        assert_eq!(limits.memory, 805_306_368);
+        assert_eq!(command.get_program(), env::current_exe().unwrap());
+        assert_eq!(command.get_args().count(), 0);
+        let settings: Vec<_> = command.get_envs().collect();
+        assert_eq!(settings.len(), 3);
+        assert!(settings.contains(&(
+            OsStr::new("MD_CONVERTERS_INTERNAL_DOCUMENT_PATH"),
+            Some(path.as_os_str())
+        )));
+        assert!(settings.contains(&(OsStr::new("MD_CONVERTERS_LANGUAGE"), Some(OsStr::new("ru")))));
+        assert!(settings.contains(&(OsStr::new("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"), None)));
+    }
+
+    #[test]
+    fn reply_of_a_finished_reader_is_passed_on() {
+        let dir = folder("reply");
+        let doc = supervise(shell(&dir, "type reply.json"), Limits::STANDARD, &idle()).unwrap();
+        assert_eq!(doc.markdown, "Привет\n");
+        assert_eq!(doc.notices, [Message::new("Note", "Заметка")]);
+
+        // The reader's own refusal is passed on too.
+        fs::write(
+            dir.join("reply.json"),
+            r#"{"Err":{"topic":"limits","en":"Too large.","ru":"Слишком большой."}}"#,
+        )
+        .unwrap();
+        let error =
+            supervise(shell(&dir, "type reply.json"), Limits::STANDARD, &idle()).unwrap_err();
+        assert_eq!(
+            error,
+            Message::new("Too large.", "Слишком большой.")
+                .help(md_converters_rust::locale::Topic::Limits)
+        );
+
+        // Output that is not a reply is an error of its own.
+        fs::write(dir.join("reply.json"), "not a reply").unwrap();
+        let error =
+            supervise(shell(&dir, "type reply.json"), Limits::STANDARD, &idle()).unwrap_err();
+        assert_eq!(error.en, "The document reader did not respond.");
+        assert_eq!(error.ru, "Нет ответа от обработчика документа.");
+        remove(dir);
+    }
+
+    #[test]
+    fn reader_that_ends_with_an_error_code_is_not_trusted() {
+        // The reader prints a complete reply and then ends with code 3, as a crash would.
+        let dir = folder("code");
+        let error = supervise(
+            shell(&dir, "type reply.json & exit 3"),
+            Limits::STANDARD,
+            &idle(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.en,
+            "Could not read the file. Check its format and make sure it is intact."
+        );
+        assert_eq!(
+            error.ru,
+            "Документ не удалось прочитать. Проверьте формат и целостность."
+        );
+        // The same reader that ends with code 0 is believed.
+        let doc = supervise(
+            shell(&dir, "type reply.json & exit 0"),
+            Limits::STANDARD,
+            &idle(),
+        )
+        .unwrap();
+        assert_eq!(doc.markdown, "Привет\n");
+        remove(dir);
+    }
+
+    #[test]
+    fn slow_reader_is_stopped_at_the_time_limit() {
+        let limits = Limits {
+            timeout: Duration::from_millis(300),
+            memory: usize::MAX,
+        };
+        let started = Instant::now();
+        let error = supervise(stalled(), limits, &idle()).unwrap_err();
+        let elapsed = started.elapsed();
+        assert_eq!(error.en, STOPPED_EN);
+        assert_eq!(error.ru, STOPPED_RU);
+        assert!(elapsed > Duration::from_millis(300), "{elapsed:?}");
+        assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+
+        // A reader that needs about a second is stopped by the same short limit and is left
+        // alone by the standard one.
+        let dir = folder("time");
+        let slow = "ping -n 2 127.0.0.1 >nul & type reply.json";
+        let error = supervise(shell(&dir, slow), limits, &idle()).unwrap_err();
+        assert_eq!(error.ru, STOPPED_RU);
+        let doc = supervise(shell(&dir, slow), Limits::STANDARD, &idle()).unwrap();
+        assert_eq!(doc.markdown, "Привет\n");
+        remove(dir);
+    }
+
+    #[test]
+    fn reader_over_the_memory_limit_is_stopped() {
+        // Any running process holds more than one byte.
+        let limits = Limits {
+            timeout: Duration::from_secs(60),
+            memory: 1,
+        };
+        let started = Instant::now();
+        let error = supervise(stalled(), limits, &idle()).unwrap_err();
+        let elapsed = started.elapsed();
+        assert_eq!(error.en, STOPPED_EN);
+        assert_eq!(error.ru, STOPPED_RU);
+        assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+
+        // The same kind of reader fits into 256 MiB and is left alone.
+        let dir = folder("memory");
+        let limits = Limits {
+            timeout: Duration::from_secs(60),
+            memory: 256 * 1024 * 1024,
+        };
+        let slow = "ping -n 2 127.0.0.1 >nul & type reply.json";
+        let doc = supervise(shell(&dir, slow), limits, &idle()).unwrap();
+        assert_eq!(doc.markdown, "Привет\n");
+        remove(dir);
+    }
+
+    #[test]
+    fn cancelled_reader_is_stopped() {
+        let cancel = AtomicBool::new(false);
+        let started = Instant::now();
+        let error = thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(300));
+                cancel.store(true, Ordering::Relaxed);
+            });
+            supervise(stalled(), NOT_STOPPED, &cancel).unwrap_err()
+        });
+        let elapsed = started.elapsed();
+        assert_eq!(error.en, STOPPED_EN);
+        assert_eq!(error.ru, STOPPED_RU);
+        assert!(elapsed >= Duration::from_millis(300), "{elapsed:?}");
+        assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+    }
+}
