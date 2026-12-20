@@ -1,7 +1,7 @@
 //! Create new Markdown files without overwriting existing documents.
 use crate::{convert::MAX_MARKDOWN, locale::Language};
 use std::{
-    fs::{self, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
 };
@@ -23,19 +23,8 @@ pub fn save_new(requested: &Path, content: &str) -> io::Result<PathBuf> {
         } else {
             parent.join(format!("{} ({index}).md", name.to_string_lossy()))
         };
-        // Exclusive creation also handles two saves racing for the same path.
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut file) => {
-                let result = file
-                    .write_all(content.as_bytes())
-                    .and_then(|_| file.sync_all());
-                if let Err(error) = result {
-                    drop(file);
-                    let _ = fs::remove_file(&path);
-                    return Err(error);
-                }
-                return Ok(path);
-            }
+        match write_or_remove(&path, |file| file.write_all(content.as_bytes())) {
+            Ok(written) => return written.map(|()| path),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
         }
@@ -44,6 +33,22 @@ pub fn save_new(requested: &Path, content: &str) -> io::Result<PathBuf> {
         io::ErrorKind::AlreadyExists,
         "Choose a different file name",
     ))
+}
+
+/// Creates a new file and fills it. The outer error means that the file was not created.
+/// The inner one means that writing failed and the partial file has been removed.
+fn write_or_remove(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<io::Result<()>> {
+    // Exclusive creation also handles two saves racing for the same path.
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    let result = write(&mut file).and_then(|_| file.sync_all());
+    if result.is_err() {
+        drop(file);
+        let _ = fs::remove_file(path);
+    }
+    Ok(result)
 }
 
 fn metadata_header(name: &str) -> String {
