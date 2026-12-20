@@ -332,7 +332,12 @@ fn width_ranges_are_expanded_within_a_document_budget() {
 
 // Blank padding brings one nested form to the given size and changes nothing else.
 fn padded_figures(form: usize, size: usize) -> Vec<u8> {
-    let mut doc = Document::load_mem(&nested_figures(Figures::Labels)).unwrap();
+    padded(&nested_figures(Figures::Labels), form, size, true)
+}
+
+// Without its label the form only calls the next one.
+fn padded(figures: &[u8], form: usize, size: usize, keep_label: bool) -> Vec<u8> {
+    let mut doc = Document::load_mem(figures).unwrap();
     let label = format!("(L{form}) Tj ET\n");
     let mut found = 0;
     for object in doc.objects.values_mut() {
@@ -340,8 +345,16 @@ fn padded_figures(form: usize, size: usize) -> Vec<u8> {
             && let Ok(text) = String::from_utf8(stream.content.clone())
             && text.contains(&label)
         {
+            let text = if keep_label {
+                text.as_str()
+            } else {
+                "/Next Do"
+            };
             let padding = " ".repeat(size - text.len());
-            let padded = text.replace(&label, &format!("{label}{padding}"));
+            let padded = match text.split_once(&label) {
+                Some((before, after)) => format!("{before}{label}{padding}{after}"),
+                None => format!("{padding}{text}"),
+            };
             assert_eq!(padded.len(), size);
             stream.set_plain_content(padded.into_bytes());
             found += 1;
@@ -372,6 +385,35 @@ fn oversized_form_does_not_hide_a_nested_label() {
     // chain stays too deep and is refused as before.
     let error = convert("pdf", &padded_figures(12, 4097)).unwrap_err();
     assert!(error.en.contains("nested") && error.ru.contains("вложенных"));
+}
+
+#[test]
+fn large_form_always_counts_as_a_level() {
+    // Twelve labelled forms that cannot be joined are as deep as the
+    // extractor follows. A small form on top that only calls the next one is
+    // bypassed. A large one is followed but never bypassed, so the chain is
+    // one level too deep and is refused instead of losing the last label.
+    let labels = nested_figures(Figures::DifferentFonts);
+    for size in [8, 4096] {
+        let doc = convert("pdf", &padded(&labels, 0, size, false)).unwrap();
+        assert_eq!(
+            doc.markdown
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+            "TOP L1 L2 L3 L4 L5 L6 L7 L8 L9 L10 L11 L12 BOTTOM",
+            "form of {size} bytes"
+        );
+    }
+    for size in [4097, 1 << 20] {
+        let error = convert("pdf", &padded(&labels, 0, size, false)).unwrap_err();
+        assert_eq!(
+            error.ru,
+            "Не удалось прочитать весь текст во вложенных рисунках PDF. \
+             Упростите вложенные рисунки и повторите попытку.",
+            "form of {size} bytes"
+        );
+    }
 }
 
 // Three pages; the content of the second one is replaced by the given streams.
