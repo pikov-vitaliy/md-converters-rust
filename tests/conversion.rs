@@ -2606,6 +2606,22 @@ fn atom_content_types_are_respected() {
         md("atom", feed.as_bytes()),
         "## T\n\n### Head\n\nBody *word*\n"
     );
+    // Теги XHTML с префиксом разбор HTML не узнаёт: абзацы берутся из дерева и не склеиваются.
+    // Префикс может совпасть с именем самого тега.
+    for prefix in ["x", "p"] {
+        let feed = atom(&format!(
+            r#"<entry><title>T</title><content type="xhtml"><{prefix}:div xmlns:{prefix}="{xhtml}"><{prefix}:p>A</{prefix}:p><{prefix}:p>B <{prefix}:b>bold</{prefix}:b></{prefix}:p></{prefix}:div></content></entry>"#
+        ));
+        assert_eq!(
+            md("atom", feed.as_bytes()),
+            "## T\n\nA\n\nB bold\n",
+            "{prefix}"
+        );
+    }
+    let feed = atom(&format!(
+        r#"<entry><title>T</title><content type="xhtml"><p:p xmlns:p="{xhtml}">A</p:p><p:p xmlns:p="{xhtml}">B</p:p></content></entry>"#
+    ));
+    assert_eq!(md("atom", feed.as_bytes()), "## T\n\nA\n\nB\n");
     // Если в ленте объявлены сущности, текст берётся из разобранного дерева.
     let with_entities = |entity: &str, content: &str| {
         format!(

@@ -590,8 +590,19 @@ fn feed_text(node: roxmltree::Node<'_, '_>, input: &str, entities: bool) -> Resu
     let markdown = match kind {
         "html" | "text/html" => html(text)?,
         "xhtml" | "application/xhtml+xml" => {
+            // Тег с префиксом (`<x:p>`) разбор HTML принял бы за неизвестный элемент.
+            let prefixed = || {
+                node.descendants().skip(1).any(|inner| {
+                    // Сразу за «<» должно идти само имя, а не префикс с двоеточием.
+                    inner.is_element()
+                        && !input
+                            .get(inner.range().start + 1..)
+                            .and_then(|rest| rest.strip_prefix(inner.tag_name().name()))
+                            .is_some_and(|tail| !tail.starts_with(':'))
+                })
+            };
             let source = match (node.first_child(), node.last_child()) {
-                (Some(first), Some(last)) if !entities => {
+                (Some(first), Some(last)) if !entities && !prefixed() => {
                     let (start, end) = (first.range().start, last.range().end);
                     let outer = node.range();
                     (outer.start <= start && start <= end && end <= outer.end)
