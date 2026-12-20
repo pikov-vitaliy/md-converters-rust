@@ -386,6 +386,46 @@ fn preview_caps_container_nesting() {
             + "<ul>\n<li>t<br />\na<br />\nb</li>\n</ul>\n"
             + &"</li>\n</ul>\n".repeat(15)
     );
+    // Разрыв строки ставится один раз и только после текста строки: после абзаца он
+    // не нужен, а выделение, код, ссылка, картинка и сноска в конце строки его не отменяют.
+    let hidden = |tail: &str| {
+        let mut list = String::new();
+        for level in 0..15 {
+            list += &("  ".repeat(level) + "- t\n");
+        }
+        preview::render(&(list + &"  ".repeat(15) + tail))
+    };
+    let shown = |item: &str| {
+        "<ul>\n<li>t\n".repeat(15)
+            + "<ul>\n<li>"
+            + item
+            + "</li>\n</ul>\n"
+            + &"</li>\n</ul>\n".repeat(15)
+    };
+    let deeper = "\n".to_owned() + &"  ".repeat(16);
+    assert_eq!(hidden(&format!("- t{deeper}- - a\n")), shown("t<br />\na"));
+    assert_eq!(
+        hidden(&format!("- t{deeper}- a\n{deeper}- b\n")),
+        shown("t<br />\n<p>a</p>\n<p>b</p>\n")
+    );
+    for (source, text) in [
+        ("t *e*", "t <em>e</em>"),
+        ("t `c`", "t <code>c</code>"),
+        ("t [l](https://example.org/)", "t l"),
+        ("t ![i](https://example.org/i.png)", "t i"),
+        ("t <b>", "t &lt;b&gt;"),
+    ] {
+        assert_eq!(
+            hidden(&format!("- {source}{deeper}- a\n")),
+            shown(&format!("{text}<br />\na")),
+            "{source}"
+        );
+    }
+    assert_eq!(
+        hidden(&format!("- t[^1]{deeper}- a\n\n[^1]: n\n")),
+        shown("t[^1]<br />\na")
+            + "<div class=\"footnote-definition\"><span class=\"footnote-definition-label\">[^1]</span>\n<p>n</p>\n</div>\n"
+    );
     // Список не показывается без своих пунктов: десять троек «цитата, список, пункт»
     // занимают 30 уровней, одиннадцатая цитата – 31-й, для списка с пунктом места нет.
     assert_eq!(

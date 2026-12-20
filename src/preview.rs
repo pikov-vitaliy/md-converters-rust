@@ -57,7 +57,8 @@ pub fn render(markdown: &str) -> String {
 }
 
 /// Цитаты, списки и выделения глубже [`MAX_NESTING`] показываются без своей разметки:
-/// их текст остаётся на последнем показанном уровне. Сохранение и копирование берут исходный Markdown.
+/// их текст остаётся на последнем показанном уровне. Сохранение и копирование берут
+/// исходный Markdown.
 #[derive(Default)]
 struct Nesting {
     /// Для каждой открытой цитаты, списка и пункта: показана ли разметка.
@@ -115,9 +116,7 @@ impl Nesting {
                 | TagEnd::Strikethrough
                 | TagEnd::Link
                 | TagEnd::Image,
-            )
-            | Event::SoftBreak
-            | Event::TaskListMarker(_) => self.inline,
+            ) => self.inline,
             _ => false,
         };
         Some(event)
