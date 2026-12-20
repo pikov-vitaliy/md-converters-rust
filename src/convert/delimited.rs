@@ -204,23 +204,17 @@ fn detect_separator(input: &str) -> (u8, bool) {
     let chosen = match alive.as_slice() {
         [only] => Some(SEPARATORS[*only] as u8),
         // Запятая и точка с запятой: так Excel сохраняет числа с десятичной запятой.
-        [0, 1] => {
-            let mut numbers = 0;
-            let decimal = rest.iter().all(|record| {
+        // Запятая есть хотя бы в одной из этих записей, поэтому при успехе проверки
+        // в них найдётся хотя бы одно такое число.
+        [0, 1] => rest
+            .iter()
+            .all(|record| {
                 record.counts[1] == first.counts[1]
-                    && input[record.start..record.end].split(';').all(|field| {
-                        match decimal_comma(field) {
-                            None => true,
-                            Some(true) => {
-                                numbers += 1;
-                                true
-                            }
-                            Some(false) => false,
-                        }
-                    })
-            });
-            (decimal && numbers > 0).then_some(b';')
-        }
+                    && input[record.start..record.end]
+                        .split(';')
+                        .all(|field| decimal_comma(field) != Some(false))
+            })
+            .then_some(b';'),
         _ => None,
     };
     match chosen {
