@@ -1059,6 +1059,33 @@ fn word_footnotes_and_endnotes_are_kept() {
                 "| Cell[^1] |\n| --- |\n\n\n[site](https://example.org/)[^2]\n\n[^1]: In cell\n\n[^2]: In link\n",
             ),
             (
+                "адрес ссылки документа не подставляется в сноску",
+                with_notes(
+                    &format!("<w:p>{}{}</w:p>", run("A"), note_ref("footnote", "1")),
+                    &[(
+                        "1",
+                        r#"<w:p><w:r><w:footnoteRef/></w:r><w:hyperlink r:id="a"><w:r><w:t>site</w:t></w:r></w:hyperlink></w:p>"#,
+                    )],
+                    &[],
+                ),
+                "A[^1]\n\n[^1]: site\n",
+            ),
+            (
+                "ссылка на сноску внутри сноски отметки не даёт",
+                with_notes(
+                    &format!("<w:p>{}{}</w:p>", run("A"), note_ref("footnote", "1")),
+                    &[
+                        (
+                            "1",
+                            &format!("<w:p>{}{}</w:p>", run("One"), note_ref("footnote", "2")),
+                        ),
+                        ("2", &note_para("footnote", "Two")),
+                    ],
+                    &[],
+                ),
+                "A[^1]\n\n[^1]: One\n",
+            ),
+            (
                 "строки и таблица внутри сноски идут с отступом",
                 with_notes(
                     &format!("<w:p>{}{}</w:p>", run("A"), note_ref("footnote", "1")),
