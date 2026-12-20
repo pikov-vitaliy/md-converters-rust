@@ -328,6 +328,75 @@ fn preview_never_cuts_a_character_or_changes_the_document() {
 }
 
 #[test]
+fn preview_caps_container_nesting() {
+    let quotes =
+        |n: usize, body: &str| "<blockquote>\n".repeat(n) + body + &"</blockquote>\n".repeat(n);
+    // Обычная вложенность показывается как раньше.
+    assert_eq!(
+        preview::render("> a\n> > b\n"),
+        "<blockquote>\n<p>a</p>\n<blockquote>\n<p>b</p>\n</blockquote>\n</blockquote>\n"
+    );
+    assert_eq!(
+        preview::render(&(">".repeat(32) + " x\n")),
+        quotes(32, "<p>x</p>\n")
+    );
+    // Цитата глубже 32-го уровня остаётся текстом на 32-м.
+    assert_eq!(
+        preview::render(&(">".repeat(33) + " x\n")),
+        quotes(32, "<p>x</p>\n")
+    );
+    let deep = preview::render(&(">".repeat(159_990) + " x\n"));
+    assert_eq!(deep.matches("<blockquote>").count(), 32);
+    assert_eq!(deep, quotes(32, "<p>x</p>\n"));
+    assert!(deep.len() < 4096);
+    // После скрытых уровней разметка закрывается там же, где открыта.
+    assert_eq!(
+        preview::render(&(">".repeat(40) + " x\n\nafter\n")),
+        quotes(32, "<p>x</p>\n") + "<p>after</p>\n"
+    );
+    assert_eq!(
+        preview::render(&("> ".repeat(34) + "deep\n>\n> back\n")),
+        "<blockquote>\n".repeat(32)
+            + "<p>deep</p>\n"
+            + &"</blockquote>\n".repeat(31)
+            + "<p>back</p>\n</blockquote>\n"
+    );
+
+    // Список занимает два уровня: сам список и его пункт.
+    let lists = |body: &str| {
+        "<ul>\n<li>\n".repeat(15)
+            + "<ul>\n<li>"
+            + body
+            + "</li>\n</ul>\n"
+            + &"</li>\n</ul>\n".repeat(15)
+    };
+    assert_eq!(preview::render(&("- ".repeat(16) + "x")), lists("x"));
+    let nested = preview::render(&("- ".repeat(100) + "x"));
+    assert_eq!(nested.matches("<ul>").count(), 16);
+    assert_eq!(nested, lists("x"));
+    // Пункты скрытого списка не склеиваются в одно слово.
+    let mut siblings = String::new();
+    for level in 0..16 {
+        siblings += &("  ".repeat(level) + "- t\n");
+    }
+    siblings += &("  ".repeat(16) + "- a\n" + &"  ".repeat(16) + "- b\n");
+    assert_eq!(
+        preview::render(&siblings),
+        "<ul>\n<li>t\n".repeat(15)
+            + "<ul>\n<li>t<br />\na<br />\nb</li>\n</ul>\n"
+            + &"</li>\n</ul>\n".repeat(15)
+    );
+    // Список не показывается без своих пунктов: десять троек «цитата, список, пункт»
+    // занимают 30 уровней, одиннадцатая цитата – 31-й, для списка с пунктом места нет.
+    assert_eq!(
+        preview::render(&("> - ".repeat(60) + "x")),
+        "<blockquote>\n<ul>\n<li>\n".repeat(10)
+            + "<blockquote>\nx</blockquote>\n"
+            + &"</li>\n</ul>\n</blockquote>\n".repeat(10)
+    );
+}
+
+#[test]
 fn json_includes_extra_keys_in_original_order() {
     let out = md("json", br#"[{"b":1,"a":2},{"c":3}]"#);
     assert_eq!(
