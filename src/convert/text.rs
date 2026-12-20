@@ -2,6 +2,8 @@ use super::{Cells, MAX_CELLS, MAX_MARKDOWN, Result, table};
 use crate::locale::Topic;
 use crate::locale::{Language, Message};
 use encoding_rs::{Encoding, WINDOWS_1251};
+use htmd::element_handler::{Context, HandlerResult, Handlers};
+use htmd::{Element, node::Node};
 use mailparse::{MailHeaderMap, ParsedMail};
 use serde_json::Value;
 use std::io::{Cursor, Read};
@@ -146,6 +148,113 @@ pub(super) fn decode(
     Ok(result)
 }
 
+// Пробелы, которые HTML не считает текстом.
+fn trim_cell(text: &str) -> &str {
+    text.trim_matches(['\t', '\n', '\r', ' '])
+}
+
+fn named(node: &Node<'_>, names: &[&str]) -> bool {
+    node.tag_name().is_some_and(|tag| names.contains(&tag))
+}
+
+// Строки таблицы по порядку: из разделов и лежащие прямо в таблице.
+fn table_rows(table: &Node<'_>, visit: &mut dyn FnMut(&Node<'_>)) {
+    for child in table.children().iter() {
+        if named(&child, &["thead", "tbody", "tfoot"]) {
+            for row in child.children().iter().filter(|row| named(row, &["tr"])) {
+                visit(&row);
+            }
+        } else if named(&child, &["tr"]) {
+            visit(&child);
+        }
+    }
+}
+
+// Библиотека берёт в строку заголовка только <th>, а в строки данных только <td>.
+// Таблицу с заголовками строк собираем сами: в каждой строке все ячейки по порядку.
+// Остальные таблицы, в том числе вложенные в ячейку, выводит библиотека.
+fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
+    let mut inside = element.node.parent();
+    while let Some(node) = inside {
+        if named(&node, &["td", "th"]) {
+            return handlers.fallback(element);
+        }
+        inside = node.parent();
+    }
+    // Заголовок строки: <th> рядом с <td> либо <th> ниже первой строки.
+    let mut seen = 0;
+    let mut row_headers = false;
+    table_rows(element.node, &mut |row| {
+        let cells = row.children();
+        let headers = cells.iter().any(|cell| named(&cell, &["th"]));
+        let data = cells.iter().any(|cell| named(&cell, &["td"]));
+        if headers || data {
+            row_headers |= headers && (data || seen > 0);
+            seen += 1;
+        }
+    });
+    if !row_headers {
+        return handlers.fallback(element);
+    }
+    let mut rows = Vec::new();
+    table_rows(element.node, &mut |row| {
+        let cells: Vec<String> = row
+            .children()
+            .iter()
+            .filter(|cell| named(cell, &["td", "th"]))
+            .map(|cell| {
+                let text = handlers
+                    .handle(&cell, Context::BLOCK)
+                    .map(|result| result.content)
+                    .unwrap_or_default();
+                let line = trim_cell(&text)
+                    .replace('\r', "")
+                    .replace('\n', " ")
+                    .replace('|', "\\|");
+                trim_cell(&line).to_owned()
+            })
+            .collect();
+        if !cells.is_empty() {
+            rows.push(cells);
+        }
+    });
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let mut widths = vec![1; columns];
+    for row in &rows {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(cell.chars().count());
+        }
+    }
+    let mut out = String::from("\n\n");
+    // Подпись – абзац перед таблицей, как у библиотеки.
+    for caption in element.node.children().iter() {
+        if named(&caption, &["caption"])
+            && let Some(result) = handlers.handle(&caption, Context::BLOCK)
+        {
+            out.push_str(trim_cell(&result.content));
+            out.push_str("\n\n");
+        }
+    }
+    for (index, row) in rows.iter().enumerate() {
+        out.push('|');
+        for (column, width) in widths.iter().enumerate() {
+            let cell = row.get(column).map_or("", String::as_str);
+            let pad = width - cell.chars().count();
+            out.push_str(&format!(" {cell}{} |", " ".repeat(pad)));
+        }
+        out.push('\n');
+        if index == 0 {
+            out.push('|');
+            for width in &widths {
+                out.push_str(&format!(" {} |", "-".repeat(*width)));
+            }
+            out.push('\n');
+        }
+    }
+    out.push('\n');
+    Some(out.into())
+}
+
 pub(super) fn html(input: &str) -> Result<String> {
     // Загружаем только переданную строку. Внешние изображения и скрипты не нужны.
     let safe = ammonia::Builder::default()
@@ -161,6 +270,7 @@ pub(super) fn html(input: &str) -> Result<String> {
     };
     htmd::HtmlToMarkdown::builder()
         .options(options)
+        .add_handler(vec!["table"], row_header_table)
         .build()
         .convert(&safe)
         .map_err(|_| Message::new("Could not convert HTML.", "Не удалось преобразовать HTML."))

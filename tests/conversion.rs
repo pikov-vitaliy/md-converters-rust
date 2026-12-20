@@ -1852,3 +1852,116 @@ fn bare_pre_becomes_a_fenced_block() {
         "| A    |\n| ---- |\n| x  y |\n"
     );
 }
+
+const ROW_HEADERS: &str = r#"<table><thead><tr><th>Показатель</th><th>2025</th><th>2026</th></tr></thead><tbody><tr><th scope="row">Выручка</th><td>120</td><td>150</td></tr><tr><th scope="row">Прибыль</th><td>10</td><td>25</td></tr></tbody></table>"#;
+
+fn book(chapters: &[(&str, &str)], spine: &[&str]) -> Vec<u8> {
+    let mut manifest = String::new();
+    for (name, _) in chapters {
+        let id = name.trim_end_matches(".xhtml");
+        manifest.push_str(&format!(r#"<item id="{id}" href="{name}"/>"#));
+    }
+    let order: String = spine
+        .iter()
+        .map(|id| format!(r#"<itemref idref="{id}"/>"#))
+        .collect();
+    let opf = format!("<package><manifest>{manifest}</manifest><spine>{order}</spine></package>");
+    let mut parts = vec![
+        (
+            "META-INF/container.xml",
+            r#"<container><rootfile full-path="book.opf"/></container>"#,
+        ),
+        ("book.opf", opf.as_str()),
+    ];
+    parts.extend_from_slice(chapters);
+    package(&parts)
+}
+
+fn feed_item(description: &str) -> String {
+    format!(
+        r#"<rss version="2.0"><channel><item><title>T</title><description><![CDATA[{description}]]></description></item></channel></rss>"#
+    )
+}
+
+#[test]
+fn html_table_row_headers_keep_every_cell() {
+    assert_eq!(
+        md("html", ROW_HEADERS.as_bytes()),
+        "| Показатель | 2025 | 2026 |\n| ---------- | ---- | ---- |\n| Выручка    | 120  | 150  |\n| Прибыль    | 10   | 25   |\n"
+    );
+    assert_eq!(
+        md(
+            "html",
+            "<table><caption>Отчёт</caption><tr><th>Вес</th><td>5 кг</td></tr><tr><th>Цвет</th><td>синий</td></tr><tr><th>Цена</th><td>990 руб.</td></tr></table>".as_bytes()
+        ),
+        "Отчёт\n\n| Вес  | 5 кг     |\n| ---- | -------- |\n| Цвет | синий    |\n| Цена | 990 руб. |\n"
+    );
+    // Та же таблица в главе книги, в письме и в ленте.
+    let chapter = format!("<html><body>{ROW_HEADERS}</body></html>");
+    let letter =
+        format!("Subject: S\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{ROW_HEADERS}\r\n");
+    for (ext, data) in [
+        ("epub", book(&[("a.xhtml", &chapter)], &["a"])),
+        ("eml", letter.into_bytes()),
+        ("rss", feed_item(ROW_HEADERS).into_bytes()),
+    ] {
+        let out = md(ext, &data);
+        let rows: Vec<_> = out.lines().filter(|line| line.starts_with("| ")).collect();
+        assert_eq!(
+            rows,
+            [
+                "| Показатель | 2025 | 2026 |",
+                "| ---------- | ---- | ---- |",
+                "| Выручка    | 120  | 150  |",
+                "| Прибыль    | 10   | 25   |"
+            ],
+            "{ext}: {out}"
+        );
+    }
+    // Одна строка: условие срабатывает по смешанной первой строке.
+    assert_eq!(
+        md(
+            "html",
+            "<table><caption>Отчёт</caption><tr><th>Вес</th><td>5 кг</td></tr></table>".as_bytes()
+        ),
+        "Отчёт\n\n| Вес | 5 кг |\n| --- | ---- |\n"
+    );
+    // Заголовки строк в подвале и после строки данных, текст вокруг таблицы.
+    assert_eq!(
+        md(
+            "html",
+            b"<p>before</p><table><tr><td>a</td><td>b</td></tr><tfoot><tr><th>1</th><td>2</td><td>3</td></tr></tfoot></table><p>after</p>"
+        ),
+        "before\n\n| a | b |   |\n| - | - | - |\n| 1 | 2 | 3 |\n\nafter\n"
+    );
+    // Содержимое ячейки записывается так же, как в обычной таблице.
+    assert_eq!(
+        md(
+            "html",
+            b"<table><tr><th>K</th><td>a|b<br>c <b>d</b></td></tr><tr><th>P</th><td><p>one</p><p>two</p></td></tr><tr><th></th><td></td></tr></table>"
+        ),
+        "| K | a\\|b   c **d** |\n| - | -------------- |\n| P | one  two       |\n|   |                |\n"
+    );
+    // Обычные таблицы выводятся как раньше: заголовки только в первой строке,
+    // подпись, короткие и длинные строки, таблица без заголовков и вложенная таблица.
+    for (source, expected) in [
+        (
+            "<table><caption>Отчёт</caption><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>",
+            "Отчёт\n\n| A | B |\n| - | - |\n| 1 | 2 |\n",
+        ),
+        (
+            "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td></tr><tr><td>1</td><td>2</td><td>3</td></tr></table>",
+            "| A | B |   |\n| - | - | - |\n| 1 |   |   |\n| 1 | 2 | 3 |\n",
+        ),
+        (
+            "<table><tr><td>a</td><td>b</td></tr><tr><td>1</td><td>2</td></tr></table>",
+            "a\n\nb\n\n1\n\n2\n",
+        ),
+        (
+            "<table><tr><th>K</th><th>V</th></tr><tr><td>x</td><td><table><tr><th>in</th><td>ner</td></tr></table></td></tr></table>",
+            "| K | V       |\n| - | ------- |\n| x | in  ner |\n",
+        ),
+    ] {
+        assert_eq!(md("html", source.as_bytes()), expected, "{source}");
+    }
+}
