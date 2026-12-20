@@ -1809,3 +1809,46 @@ fn mostly_utf8_text_is_not_reread_as_windows_1251() {
     // Старая кириллица по-прежнему читается.
     assert_eq!(md("txt", b"\xcf\xf0\xe8\xe2\xe5\xf2"), "Привет\n");
 }
+
+#[test]
+fn bare_pre_becomes_a_fenced_block() {
+    assert_eq!(
+        md(
+            "html",
+            b"<p>Listing:</p><pre>fn main() {\n    let v: Vec&lt;u8&gt; = Vec::new();\n}\n# build with: cargo build\n&lt;script&gt;alert(1)&lt;/script&gt;</pre><p>End</p>"
+        ),
+        "Listing:\n\n```\nfn main() {\n    let v: Vec<u8> = Vec::new();\n}\n# build with: cargo build\n<script>alert(1)</script>\n```\n\nEnd\n"
+    );
+    // Листинг из находки целиком: разметка внутри блока остаётся текстом и в просмотре.
+    let listing = md(
+        "html",
+        b"<p>Listing:</p><pre>fn main() {\n    let v: Vec&lt;u8&gt; = Vec::new();\n    println!(\"*hi* and _there_\");\n}\n# build with: cargo build\n&lt;script&gt;alert(1)&lt;/script&gt;\n&lt;img src=https://example.org/p.png onerror=alert(2)&gt;</pre><p>End</p>",
+    );
+    assert_eq!(
+        listing,
+        "Listing:\n\n```\nfn main() {\n    let v: Vec<u8> = Vec::new();\n    println!(\"*hi* and _there_\");\n}\n# build with: cargo build\n<script>alert(1)</script>\n<img src=https://example.org/p.png onerror=alert(2)>\n```\n\nEnd\n"
+    );
+    let shown = preview::render(&listing);
+    assert!(shown.contains("<pre><code>fn main() {\n"), "{shown}");
+    assert!(shown.contains("*hi* and _there_"), "{shown}");
+    for markup in ["<em>", "<h1>", "<script", "<img"] {
+        assert!(!shown.contains(markup), "{markup}: {shown}");
+    }
+    // Ограждение длиннее самой длинной цепочки обратных кавычек в тексте.
+    assert_eq!(
+        md("html", b"<pre>a ``` b\n````\nc</pre>"),
+        "`````\na ``` b\n````\nc\n`````\n"
+    );
+    // Блок с <code> и текст в ячейке таблицы – как раньше.
+    assert_eq!(
+        md("html", b"<pre><code>x = 1\n</code></pre>"),
+        "```\nx = 1\n```\n"
+    );
+    assert_eq!(
+        md(
+            "html",
+            b"<table><tr><th>A</th></tr><tr><td><pre>x  y</pre></td></tr></table>"
+        ),
+        "| A    |\n| ---- |\n| x  y |\n"
+    );
+}

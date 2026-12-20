@@ -154,7 +154,15 @@ pub(super) fn html(input: &str) -> Result<String> {
         .link_rel(None)
         .clean(input)
         .to_string();
-    htmd::convert(&safe)
+    // Текст в <pre> без <code> – такой же листинг: ограждение не даёт ему стать разметкой.
+    let options = htmd::options::Options {
+        bare_pre_as_code_block: true,
+        ..Default::default()
+    };
+    htmd::HtmlToMarkdown::builder()
+        .options(options)
+        .build()
+        .convert(&safe)
         .map_err(|_| Message::new("Could not convert HTML.", "Не удалось преобразовать HTML."))
 }
 
