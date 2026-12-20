@@ -62,7 +62,43 @@ pub fn start(proxy: EventLoopProxy<Event>) -> mpsc::Sender<Task> {
     tx
 }
 
+/// How long one conversion may run and how much memory it may hold before it is stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Limits {
+    timeout: Duration,
+    memory: usize,
+}
+
+impl Limits {
+    const STANDARD: Self = Self {
+        timeout: Duration::from_secs(60),
+        memory: 768 * 1024 * 1024,
+    };
+}
+
 fn run(task: &Task) -> Reply {
+    run_using(task, supervise)
+}
+
+/// Prepares the reader for one document. `launch` starts it and waits for the reply.
+fn run_using(task: &Task, launch: impl FnOnce(Command, Limits, &AtomicBool) -> Reply) -> Reply {
+    let executable = env::current_exe().map_err(|_| {
+        Message::new(
+            "The executable could not be located. Open md-converters-rust.exe again.",
+            "Не удалось найти программу. Снова откройте md-converters-rust.exe.",
+        )
+    })?;
+    let mut command = Command::new(executable);
+    command
+        .env(CHILD_INPUT, &task.path)
+        .env(CHILD_LANGUAGE, task.language.code())
+        .env_remove("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS");
+    launch(command, Limits::STANDARD, &task.cancel)
+}
+
+/// Runs the command as a hidden process, stops it when it exceeds the limits or the task is
+/// cancelled, and reads the reply it prints.
+fn supervise(mut command: Command, limits: Limits, cancel: &AtomicBool) -> Reply {
     let mut info = ExtendedLimitInfo::new();
     info.limit_kill_on_job_close();
     let job = Job::create_with_limit_info(&info).map_err(|_| {
@@ -71,16 +107,7 @@ fn run(task: &Task) -> Reply {
             "Не удалось подготовить обработку. Перезапустите приложение.",
         )
     })?;
-    let executable = env::current_exe().map_err(|_| {
-        Message::new(
-            "The executable could not be located. Open md-converters-rust.exe again.",
-            "Не удалось найти программу. Снова откройте md-converters-rust.exe.",
-        )
-    })?;
-    let mut child = Command::new(executable)
-        .env(CHILD_INPUT, &task.path)
-        .env(CHILD_LANGUAGE, task.language.code())
-        .env_remove("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -130,11 +157,8 @@ fn run(task: &Task) -> Reply {
             break;
         }
         let over_limit = win32job::utils::get_process_memory_info(handle)
-            .is_ok_and(|c| c.working_set_size > 768 * 1024 * 1024);
-        if over_limit
-            || started.elapsed() > Duration::from_secs(60)
-            || task.cancel.load(Ordering::Relaxed)
-        {
+            .is_ok_and(|c| c.working_set_size > limits.memory);
+        if over_limit || started.elapsed() > limits.timeout || cancel.load(Ordering::Relaxed) {
             let _ = child.kill();
             let _ = child.wait();
             return Err(Message::new(
