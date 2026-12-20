@@ -293,8 +293,8 @@ fn regular(byte: u8) -> bool {
 }
 
 // A comment counts as white space, but lopdf accepts one only in front of an
-// operation. Blank the comments out, keeping every other byte in place. Only
-// literal strings can hold a percent sign that does not start a comment.
+// operation. Blank the comments out, keeping every other byte in place. A
+// percent sign inside a literal or hexadecimal string starts no comment.
 // Returns None for content with an inline image: the length of its binary
 // data is not known here, so nothing after `BI` can be told from a comment.
 fn without_comments(content: &[u8]) -> Option<Vec<u8>> {
@@ -319,6 +319,13 @@ fn without_comments(content: &[u8]) -> Option<Vec<u8>> {
                         b')' => depth -= 1,
                         _ => {}
                     }
+                    at += 1;
+                }
+            }
+            // `<<` opens a dictionary, a single `<` a hexadecimal string.
+            b'<' if content.get(at) == Some(&b'<') => at += 1,
+            b'<' => {
+                while content.get(at).is_some_and(|&b| b != b'>') {
                     at += 1;
                 }
             }
@@ -568,6 +575,11 @@ mod tests {
             text("(100% sure) Tj       \nET")
         );
         assert_eq!(plain(b"<25> Tj"), text("<25> Tj"));
+        assert_eq!(plain(b"<41 % x\n42> Tj % y"), text("<41 % x\n42> Tj    "));
+        assert_eq!(
+            plain(b"/P << /A 1 % c\n/B <</C 2>> >> DP"),
+            text("/P << /A 1    \n/B <</C 2>> >> DP")
+        );
         assert_eq!(
             plain(b"(a \\) % b (c) % d) Tj"),
             text("(a \\) % b (c) % d) Tj")
