@@ -1,4 +1,4 @@
-use super::{MAX_CELLS, MAX_MARKDOWN, Result, table};
+use super::{Cells, MAX_CELLS, MAX_MARKDOWN, Result, table};
 use crate::locale::Topic;
 use crate::locale::{Language, Message};
 use encoding_rs::{Encoding, WINDOWS_1251};
@@ -57,9 +57,17 @@ fn code(text: &str, language: &str) -> String {
 
 pub(super) fn json(input: &str) -> Result<String> {
     let value = super::json::parse(input, "JSON")?;
+    // В ячейке таблицы нулевой символ записать нечем: строки «a\0b» и «ab» совпали бы.
+    let has_nul = |row: &Value| {
+        row.as_object().is_some_and(|fields| {
+            fields.iter().any(|(name, value)| {
+                name.contains('\0') || value.as_str().is_some_and(|s| s.contains('\0'))
+            })
+        })
+    };
     if let Some(items) = value
         .as_array()
-        .filter(|a| !a.is_empty() && a.iter().all(Value::is_object))
+        .filter(|a| !a.is_empty() && a.iter().all(Value::is_object) && !a.iter().any(has_nul))
     {
         let mut keys = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -83,7 +91,7 @@ pub(super) fn json(input: &str) -> Result<String> {
                         .collect(),
                 );
             }
-            return table(&rows);
+            return table(&rows, Cells::Literal);
         }
     }
     Ok(code(

@@ -1,5 +1,5 @@
 //! Validate delimiter and quote boundaries before accepting rows.
-use super::{MAX_CELLS, Result, table};
+use super::{Cells, MAX_CELLS, Result, table};
 use crate::locale::Message;
 use crate::locale::Topic;
 
@@ -55,7 +55,7 @@ pub(super) fn convert(input: &str, tsv: bool, notices: &mut Vec<Message>) -> Res
     if let Some(number) = possible_merge {
         notices.push(Message::new(format!("Check the quotes in data row {number}. Part of the last cell looks like a separate row."),format!("Проверьте кавычки в строке данных №{number}. Часть последней ячейки похожа на отдельную строку таблицы.")).help(Topic::Table));
     }
-    table(&rows)
+    table(&rows, Cells::Literal)
 }
 
 // Перенос в кавычках допустим. Если за ним видна ещё одна строка

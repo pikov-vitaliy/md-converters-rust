@@ -171,8 +171,58 @@ fn table_too_large() -> Message {
     .help(Topic::Limits)
 }
 
+/// Что лежит в ячейках: готовая разметка документа или данные, которые нужно показать буквально.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cells {
+    Markdown,
+    Literal,
+}
+
+// `&` начинает сущность, только если дальше идёт её полная запись.
+fn starts_entity(rest: &str) -> bool {
+    let Some((name, _)) = rest.split_once(';') else {
+        return false;
+    };
+    let all = |text: &str, allowed: fn(&char) -> bool| {
+        !text.is_empty() && text.chars().all(|c| allowed(&c))
+    };
+    match name.strip_prefix('#') {
+        None => all(name, char::is_ascii_alphanumeric),
+        Some(code) => match code.strip_prefix(['x', 'X']) {
+            None => all(code, char::is_ascii_digit),
+            Some(hex) => all(hex, char::is_ascii_hexdigit),
+        },
+    }
+}
+
+// Знаки, которые Markdown прочитал бы как разметку, получают обратную косую черту.
+fn literal(value: &str) -> String {
+    let mut result = String::with_capacity(value.len());
+    let mut previous = None;
+    let mut rest = value.chars();
+    while let Some(ch) = rest.next() {
+        let after = rest.as_str();
+        let escape = match ch {
+            '\\' | '|' | '*' | '`' | '[' | '<' | '~' => true,
+            // Подчёркивание между буквами и цифрами выделения не начинает.
+            '_' => {
+                !(previous.is_some_and(char::is_alphanumeric)
+                    && after.chars().next().is_some_and(char::is_alphanumeric))
+            }
+            '&' => starts_entity(after),
+            _ => false,
+        };
+        if escape {
+            result.push('\\');
+        }
+        result.push(ch);
+        previous = Some(ch);
+    }
+    result
+}
+
 /// Общий вывод для таблиц Word, Excel, CSV и JSON.
-fn table(rows: &[Vec<String>]) -> Result<String> {
+fn table(rows: &[Vec<String>], cells: Cells) -> Result<String> {
     let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
     if cols == 0 {
         return Ok(String::new());
@@ -186,11 +236,12 @@ fn table(rows: &[Vec<String>]) -> Result<String> {
         for n in 0..cols {
             result.push(' ');
             if let Some(value) = row.get(n) {
-                let value = value
-                    .replace('\\', "\\\\")
-                    .replace('|', "\\|")
-                    .replace("\r\n", "\n")
-                    .replace(['\n', '\r'], "<br>");
+                let value = match cells {
+                    Cells::Markdown => value.replace('\\', "\\\\").replace('|', "\\|"),
+                    Cells::Literal => literal(value),
+                }
+                .replace("\r\n", "\n")
+                .replace(['\n', '\r'], "<br>");
                 result.push_str(&value);
             }
             result.push_str(" |");

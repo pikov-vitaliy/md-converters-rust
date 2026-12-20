@@ -1,5 +1,6 @@
 //! Маленькие примеры, на которых можно отличить потерю данных от верной таблицы.
 use md_converters_rust::convert::convert;
+use md_converters_rust::preview;
 
 fn error(ext: &str, body: &str) -> String {
     convert(ext, body.as_bytes()).unwrap_err().ru
@@ -330,6 +331,84 @@ fn json_numbers_keep_their_digits() {
         r#"{"$serde_json::private::Number":1,"$serde_json::private::Number":2}"#,
     );
     assert!(msg.contains("повторяется ключ"), "{msg}");
+}
+
+#[test]
+fn csv_cells_stay_literal() {
+    let input = "key,value\nlink,[a](b)\nsyntax,<br>\nsize,2*3*4\nname,__init__\nsnake,snake_case_name\nstatus,~old~\nent,&amp;\ndec,&#65;\nhex,&#x41;\namp,AT&T\ncode,`x`\n";
+    let table = markdown("csv", input);
+    assert_eq!(
+        table,
+        "| key | value |\n| --- | --- |\n| link | \\[a](b) |\n| syntax | \\<br> |\n| size | 2\\*3\\*4 |\n| name | \\_\\_init\\_\\_ |\n| snake | snake_case_name |\n| status | \\~old\\~ |\n| ent | \\&amp; |\n| dec | \\&#65; |\n| hex | \\&#x41; |\n| amp | AT&T |\n| code | \\`x\\` |\n"
+    );
+    let shown = preview::render(&table);
+    for literal in [
+        "[a](b)",
+        "&lt;br&gt;",
+        "2*3*4",
+        "__init__",
+        "snake_case_name",
+        "~old~",
+        "&amp;amp;",
+        "&amp;#65;",
+        "&amp;#x41;",
+        "AT&amp;T",
+        "`x`",
+    ] {
+        assert!(shown.contains(literal), "{literal}: {shown}");
+    }
+    for markup in ["<em>", "<strong>", "<del>", "<a ", "<code>", "<br"] {
+        assert!(!shown.contains(markup), "{markup}: {shown}");
+    }
+    // Заголовок – такие же данные, как остальные строки. В TSV правило то же.
+    assert_eq!(
+        markdown("tsv", "*a*\t_b_\n&lt;\tx_1\n"),
+        "| \\*a\\* | \\_b\\_ |\n| --- | --- |\n| \\&lt; | x_1 |\n"
+    );
+    // Перенос строки в ячейке по-прежнему становится <br>, а знак из данных – нет.
+    assert_eq!(
+        markdown("csv", "a;b\n1;\"x<br>\ny\"\n"),
+        "| a | b |\n| --- | --- |\n| 1 | x\\<br><br>y |\n"
+    );
+    // Незавершённая запись сущности остаётся как есть.
+    assert_eq!(
+        markdown("csv", "a,b\n&amp,&;\n&#;,&#x;\n&#xZ;,R&D; x\n"),
+        "| a | b |\n| --- | --- |\n| &amp | &; |\n| &#; | &#x; |\n| &#xZ; | R\\&D; x |\n"
+    );
+}
+
+#[test]
+fn json_table_cells_stay_literal() {
+    let table = markdown(
+        "json",
+        r#"[{"a*b":"[a](b)","t":"<br>"},{"a*b":"~x~","t":"2*3*4"}]"#,
+    );
+    assert_eq!(
+        table,
+        "| a\\*b | t |\n| --- | --- |\n| \\[a](b) | \\<br> |\n| \\~x\\~ | 2\\*3\\*4 |\n"
+    );
+    let shown = preview::render(&table);
+    for markup in ["<em>", "<del>", "<a ", "<br"] {
+        assert!(!shown.contains(markup), "{markup}: {shown}");
+    }
+    assert!(shown.contains("a*b") && shown.contains("[a](b)"), "{shown}");
+}
+
+#[test]
+fn json_with_nul_is_not_flattened_into_a_table() {
+    assert_eq!(
+        markdown("json", r#"[{"s":"a\u0000b"},{"s":"ab"}]"#),
+        "```json\n[\n  {\n    \"s\": \"a\\u0000b\"\n  },\n  {\n    \"s\": \"ab\"\n  }\n]\n```\n"
+    );
+    assert_eq!(
+        markdown("json", r#"[{"k\u0000":"v"}]"#),
+        "```json\n[\n  {\n    \"k\\u0000\": \"v\"\n  }\n]\n```\n"
+    );
+    // Буквальные обратная косая и u0000 – обычный текст.
+    assert_eq!(
+        markdown("json", r#"[{"s":"a\\u0000b"}]"#),
+        "| s |\n| --- |\n| a\\\\u0000b |\n"
+    );
 }
 
 #[test]

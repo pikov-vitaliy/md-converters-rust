@@ -1,5 +1,5 @@
 //! Документы Office и EPUB читаются в памяти, без запуска редакторов.
-use super::{MAX_CELLS, MAX_MARKDOWN, Result, table, table_too_large, text};
+use super::{Cells, MAX_CELLS, MAX_MARKDOWN, Result, table, table_too_large, text};
 use crate::locale::Topic;
 use crate::locale::{Language, Message};
 use calamine::{Data, Reader, open_workbook_auto_from_rs};
@@ -231,7 +231,7 @@ fn doc_table(
         line.extend(std::iter::repeat_n(String::new(), after));
         rows.push(line);
     }
-    table(&rows)
+    table(&rows, Cells::Markdown)
 }
 
 /// Обычная и концевая сноска нумеруются в Word отдельно: их `w:id` совпадают.
@@ -1025,7 +1025,10 @@ pub(super) fn workbook(data: &[u8]) -> Result<String> {
                 .collect();
             rows.push(cells);
         }
-        out.push_str(&format!("## {sheet}\n\n{}\n", table(&rows)?));
+        out.push_str(&format!(
+            "## {sheet}\n\n{}\n",
+            table(&rows, Cells::Markdown)?
+        ));
         if out.len() > MAX_MARKDOWN {
             return Err(Message::new(
                 "The spreadsheet is too large. Split it into smaller parts.",
