@@ -7,6 +7,7 @@ mod worker;
 use app::{App, Preferences, Request};
 use md_converters_rust::{convert::Document, locale::Message};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tao::{
     dpi::LogicalSize,
     event::{Event as WindowEventLoop, WindowEvent},
@@ -24,6 +25,18 @@ fn open_explorer(target: &std::ffi::OsStr) -> std::io::Result<()> {
         .arg(target)
         .spawn()
         .map(|_| ())
+}
+
+/// Окно открывает только свою встроенную страницу и только один раз. Повторная загрузка
+/// («Обновить» в стандартном меню) показала бы пустую очередь, хотя документы и правки
+/// остаются в программе.
+fn first_load_only(opened: &AtomicBool, url: &str) -> bool {
+    matches!(
+        url,
+        "mdconverters://localhost/index.html"
+            | "http://mdconverters.localhost/index.html"
+            | "https://mdconverters.localhost/index.html"
+    ) && !opened.swap(true, Ordering::Relaxed)
 }
 
 enum Event {
@@ -115,6 +128,7 @@ fn desktop(data: PathBuf, settings: Preferences) -> Result<(), Box<dyn std::erro
         .replace("<!--ART-->", include_str!("../assets/documents.svg"));
     // Разрешены только встроенные ресурсы. Путь из запроса не попадает на диск.
     let page = html.into_bytes();
+    let opened = AtomicBool::new(false);
     let web = WebViewBuilder::new_with_web_context(&mut profile)
         .with_custom_protocol("mdconverters".into(), move |_, req| {
             if req.uri().path() == "/app.js" {
@@ -151,14 +165,7 @@ fn desktop(data: PathBuf, settings: Preferences) -> Result<(), Box<dyn std::erro
                 .body(std::borrow::Cow::Owned(page.clone()))
                 .unwrap()
         })
-        .with_navigation_handler(|url| {
-            matches!(
-                url.as_str(),
-                "mdconverters://localhost/index.html"
-                    | "http://mdconverters.localhost/index.html"
-                    | "https://mdconverters.localhost/index.html"
-            )
-        })
+        .with_navigation_handler(move |url| first_load_only(&opened, &url))
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_browser_accelerator_keys(false)
         .with_additional_browser_args("--disable-gpu")
@@ -217,4 +224,48 @@ fn desktop(data: PathBuf, settings: Preferences) -> Result<(), Box<dyn std::erro
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_page_is_loaded_only_once() {
+        let opened = AtomicBool::new(false);
+        // Чужой адрес отклоняется и первую загрузку не расходует.
+        assert!(!first_load_only(&opened, "https://example.org/"));
+        assert!(!first_load_only(
+            &opened,
+            "http://mdconverters.localhost/app.js"
+        ));
+        assert!(first_load_only(
+            &opened,
+            "http://mdconverters.localhost/index.html"
+        ));
+        // Повторная загрузка той же страницы – это «Обновить» из стандартного меню.
+        assert!(!first_load_only(
+            &opened,
+            "http://mdconverters.localhost/index.html"
+        ));
+        assert!(!first_load_only(
+            &opened,
+            "mdconverters://localhost/index.html"
+        ));
+        assert!(!first_load_only(
+            &opened,
+            "https://mdconverters.localhost/index.html"
+        ));
+        assert!(!first_load_only(&opened, "https://example.org/"));
+
+        for address in [
+            "mdconverters://localhost/index.html",
+            "http://mdconverters.localhost/index.html",
+            "https://mdconverters.localhost/index.html",
+        ] {
+            let opened = AtomicBool::new(false);
+            assert!(first_load_only(&opened, address), "{address}");
+            assert!(!first_load_only(&opened, address), "{address}");
+        }
+    }
 }
