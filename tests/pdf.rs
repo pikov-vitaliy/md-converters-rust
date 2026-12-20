@@ -401,8 +401,13 @@ fn damaged_page_content_is_not_reported_as_readable() {
         b"BT /F1 12 Tf 32 700 Td (Line two) Tj ET",
         b"BT /F1 12 Tf 32 680 Td (Line three) Tj ET",
     ];
+    let last_of_three: &[&[u8]] = &[
+        b"BT /F1 12 Tf 32 720 Td (Line one) Tj ET",
+        b"BT /F1 12 Tf 32 700 Td (Line two) Tj ET",
+        b"BT /F1 12 Tf 32 680 Td (Line three) Tj (((( >>>> ]]]] ET",
+    ];
     let trailing_operands: &[&[u8]] = &[b"BT /F1 12 Tf 32 720 Td (Line one) Tj ET 1 0 0"];
-    for streams in [single, first_of_three, trailing_operands] {
+    for streams in [single, first_of_three, last_of_three, trailing_operands] {
         let error = convert("pdf", &middle_page(streams)).unwrap_err();
         assert_eq!(
             error.ru,

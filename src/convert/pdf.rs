@@ -293,7 +293,8 @@ fn regular(byte: u8) -> bool {
 }
 
 // A comment counts as white space, but lopdf accepts one only in front of an
-// operation. Blank the comments out, keeping every other byte in place.
+// operation. Blank the comments out, keeping every other byte in place. Only
+// literal strings can hold a percent sign that does not start a comment.
 // Returns None for content with an inline image: the length of its binary
 // data is not known here, so nothing after `BI` can be told from a comment.
 fn without_comments(content: &[u8]) -> Option<Vec<u8>> {
@@ -318,13 +319,6 @@ fn without_comments(content: &[u8]) -> Option<Vec<u8>> {
                         b')' => depth -= 1,
                         _ => {}
                     }
-                    at += 1;
-                }
-            }
-            // `<<` opens a dictionary, a single `<` a hexadecimal string.
-            b'<' if content.get(at) == Some(&b'<') => at += 1,
-            b'<' => {
-                while content.get(at).is_some_and(|&b| b != b'>') {
                     at += 1;
                 }
             }
