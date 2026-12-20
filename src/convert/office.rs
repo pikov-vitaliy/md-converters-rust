@@ -85,6 +85,8 @@ fn text_runs(p: Node<'_, '_>) -> String {
             "t" => out.push_str(n.text().unwrap_or_default()),
             "br" | "cr" => out.push('\n'),
             "tab" => out.push('\t'),
+            // Word хранит неразрывный дефис отдельным элементом, а не символом.
+            "noBreakHyphen" => out.push('\u{2011}'),
             _ => {}
         }
     }

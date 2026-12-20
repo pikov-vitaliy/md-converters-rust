@@ -422,3 +422,39 @@ fn web_page_titles_do_not_duplicate_the_heading_or_leak_into_the_body() {
         assert!(md("html", example.as_bytes()).starts_with("# "));
     }
 }
+
+/// Word body with the prefixes real files use. The converter compares local names.
+fn docx(body: &str) -> Vec<u8> {
+    package(&[("word/document.xml", &word_xml(body))])
+}
+
+fn word_xml(body: &str) -> String {
+    format!(
+        r#"<w:document xmlns:w="w" xmlns:r="rels" xmlns:mc="mc" xmlns:wps="wps" xmlns:v="v" xmlns:x="x"><w:body>{body}</w:body></w:document>"#
+    )
+}
+
+#[test]
+fn word_keeps_non_breaking_hyphen() {
+    let run = "<w:r><w:t>A</w:t><w:noBreakHyphen/><w:t>123</w:t></w:r>";
+    assert_eq!(
+        md("docx", &docx(&format!("<w:p>{run}</w:p>"))),
+        "A\u{2011}123\n"
+    );
+    assert_eq!(
+        md(
+            "docx",
+            &docx(&format!("<w:p><w:hyperlink>{run}</w:hyperlink></w:p>"))
+        ),
+        "A\u{2011}123\n"
+    );
+    assert_eq!(
+        md(
+            "docx",
+            &docx(&format!(
+                "<w:tbl><w:tr><w:tc><w:p>{run}</w:p></w:tc></w:tr></w:tbl>"
+            ))
+        ),
+        "| A\u{2011}123 |\n| --- |\n"
+    );
+}
