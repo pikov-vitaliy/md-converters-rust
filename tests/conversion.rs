@@ -1098,3 +1098,142 @@ fn preview_shows_footnotes_as_text() {
         "{second}"
     );
 }
+
+fn item(num_id: u32, level: u32, text: &str) -> String {
+    format!(
+        r#"<w:p><w:pPr><w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="{num_id}"/></w:numPr></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+    )
+}
+
+/// Номера `numId` и `abstractNumId` намеренно не совпадают, как в файлах Word.
+const NUMBERING: &str = r#"<w:numbering xmlns:w="w">
+  <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/></w:lvl><w:lvl w:ilvl="1"><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum>
+  <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/></w:lvl><w:lvl w:ilvl="1"><w:numFmt w:val="lowerLetter"/></w:lvl></w:abstractNum>
+  <w:abstractNum w:abstractNumId="7"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl><w:lvl w:ilvl="1"><w:numFmt w:val="decimal"/></w:lvl><w:lvl w:ilvl="2"><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>
+  <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+  <w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>
+  <w:num w:numId="3"><w:abstractNumId w:val="7"/></w:num>
+</w:numbering>"#;
+
+#[test]
+fn word_numbered_lists_from_numbering_part() {
+    let numbered = |body: &str| {
+        package(&[
+            ("word/document.xml", &word_xml(body)),
+            ("word/numbering.xml", NUMBERING),
+        ])
+    };
+    let mixed = [
+        item(1, 0, "Шаг"),
+        item(1, 1, "Точка"),
+        item(2, 0, "Пункт"),
+        item(2, 1, "Буква"),
+    ]
+    .concat();
+    let steps = [
+        item(3, 0, "Первый шаг"),
+        item(3, 1, "Подшаг а"),
+        item(3, 1, "Подшаг б"),
+        item(3, 0, "Второй шаг"),
+        item(2, 0, "Маркер"),
+    ]
+    .concat();
+    let ten: String = (1..=10)
+        .map(|n| item(3, 0, &format!("Пункт {n}")))
+        .collect();
+    let ten = ten + &item(3, 1, "Подшаг");
+    let styled_list = |style: &str| {
+        format!(r#"<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#)
+    };
+    let numbered_heading = r#"<w:p><w:pPr><w:pStyle w:val="Heading2"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="3"/></w:numPr></w:pPr><w:r><w:t>Раздел</w:t></w:r></w:p>"#;
+    expect_all(
+        "docx",
+        &[
+            (
+                "списки по стилям выводятся как раньше",
+                numbered(&(styled_list("ListNumber") + &styled_list("ListBullet"))),
+                "1. x\n\n- x\n",
+            ),
+            (
+                "нумерованный заголовок остаётся заголовком и не занимает номер",
+                numbered(&(numbered_heading.to_owned() + &item(3, 0, "Первый"))),
+                "## Раздел\n\n1. Первый\n",
+            ),
+            (
+                "неизвестный numId даёт маркер, как раньше",
+                numbered(&(item(9, 0, "Неизвестный") + &item(0, 0, "Нулевой"))),
+                "- Неизвестный\n\n- Нулевой\n",
+            ),
+            (
+                "пункт списка в надписи не делает якорь пунктом",
+                docx(&format!(
+                    "<w:p><w:r><w:t>Якорь</w:t></w:r><w:r>{}</w:r></w:p>",
+                    vml_box(&item(1, 0, "В рамке"))
+                )),
+                "Якорь\n\n- В рамке\n",
+            ),
+            (
+                "формат берётся по уровню через abstractNumId",
+                numbered(&mixed),
+                "1. Шаг\n\n   - Точка\n\n- Пункт\n\n  1. Буква\n",
+            ),
+            (
+                "номера и вложенность",
+                numbered(&steps),
+                "1. Первый шаг\n\n   1. Подшаг а\n\n   2. Подшаг б\n\n2. Второй шаг\n\n- Маркер\n",
+            ),
+            (
+                "документ начинается с глубокого пункта",
+                numbered(&item(3, 2, "Глубокий")),
+                "1. Глубокий\n",
+            ),
+            (
+                "подпункт после десятого пункта",
+                numbered(&ten),
+                "1. Пункт 1\n\n2. Пункт 2\n\n3. Пункт 3\n\n4. Пункт 4\n\n5. Пункт 5\n\n6. Пункт 6\n\n7. Пункт 7\n\n8. Пункт 8\n\n9. Пункт 9\n\n10. Пункт 10\n\n    1. Подшаг\n",
+            ),
+            (
+                "новый пункт верхнего уровня начинает подпункты заново",
+                numbered(
+                    &[
+                        item(3, 0, "A"),
+                        item(3, 1, "a"),
+                        item(3, 1, "b"),
+                        item(3, 0, "B"),
+                        item(3, 1, "c"),
+                    ]
+                    .concat(),
+                ),
+                "1. A\n\n   1. a\n\n   2. b\n\n2. B\n\n   1. c\n",
+            ),
+            (
+                "после обычного абзаца отступ начинается с нуля, а счёт продолжается",
+                numbered(
+                    &[
+                        item(3, 0, "A"),
+                        para("text"),
+                        item(3, 1, "sub"),
+                        item(3, 0, "B"),
+                    ]
+                    .concat(),
+                ),
+                "1. A\n\ntext\n\n1. sub\n\n2. B\n",
+            ),
+            (
+                "без части нумерации остаются маркеры с теми же отступами",
+                docx(&mixed),
+                "- Шаг\n\n  - Точка\n\n- Пункт\n\n  - Буква\n",
+            ),
+        ],
+    );
+    let shown = preview::render(&md("docx", &numbered(&steps)));
+    let second = shown.match_indices("<ol>").nth(1).map(|(at, _)| at);
+    let close = shown.find("</ol>");
+    assert!(second.is_some() && second < close, "{shown}");
+    let shown = preview::render(&md("docx", &numbered(&ten)));
+    assert!(
+        shown.contains("<p>Пункт 10</p>\n<ol>\n<li>\n<p>Подшаг</p>")
+            || shown.contains("<p>Пункт 10</p>\n<ol>\n<li>Подшаг</li>"),
+        "{shown}"
+    );
+}

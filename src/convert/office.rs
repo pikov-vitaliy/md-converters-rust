@@ -247,6 +247,8 @@ struct WordInfo {
     links: HashMap<String, String>,
     /// Блоки текста каждой сноски. Сноски без текста сюда не попадают.
     notes: HashMap<NoteKey, Vec<String>>,
+    /// Для списка (`numId`) и уровня: пункты нумеруются, а не отмечаются маркером.
+    numbering: HashMap<(String, usize), bool>,
 }
 
 fn word_info(zip: &mut Package<'_>) -> Result<WordInfo> {
@@ -299,6 +301,48 @@ fn word_info(zip: &mut Package<'_>) -> Result<WordInfo> {
                     .add(b'\\');
                 info.links
                     .insert(id.into(), utf8_percent_encode(target, ESCAPE).to_string());
+            }
+        }
+    }
+    if zip
+        .file_names()
+        .flatten()
+        .any(|name| name == "word/numbering.xml")
+    {
+        let source = part(zip, "word/numbering.xml")?;
+        let doc = parse(&source)?;
+        let named = |name: &'static str| {
+            doc.root_element()
+                .children()
+                .filter(move |n| tag(*n) == name)
+        };
+        let value = |n: Node<'_, '_>, name: &str| {
+            n.children()
+                .find(|c| tag(*c) == name)
+                .and_then(|c| attr(c, "val"))
+                .map(str::to_owned)
+        };
+        // Абзац называет numId, формат уровня записан в описании списка abstractNum.
+        let mut formats: HashMap<&str, Vec<(usize, bool)>> = HashMap::new();
+        for list in named("abstractNum") {
+            let Some(id) = attr(list, "abstractNumId") else {
+                continue;
+            };
+            for level in list.children().filter(|n| tag(*n) == "lvl") {
+                let depth = attr(level, "ilvl").and_then(|v| v.parse().ok());
+                if let (Some(depth), Some(format)) = (depth, value(level, "numFmt")) {
+                    let ordered = !matches!(format.as_str(), "bullet" | "none");
+                    formats.entry(id).or_default().push((depth, ordered));
+                }
+            }
+        }
+        for list in named("num") {
+            let (Some(id), Some(source)) = (attr(list, "numId"), value(list, "abstractNumId"))
+            else {
+                continue;
+            };
+            for (depth, ordered) in formats.get(source.as_str()).into_iter().flatten() {
+                info.numbering.insert((id.to_owned(), *depth), *ordered);
             }
         }
     }
@@ -582,7 +626,54 @@ fn paragraph_property<'a, 'i>(p: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i
     direct(p).or_else(|| p.children().find(|c| tag(*c) == "pPr").and_then(direct))
 }
 
-fn word_paragraph(p: Node<'_, '_>, part: &WordPart<'_>) -> String {
+/// Состояние списков, пока блоки идут подряд.
+#[derive(Default)]
+struct Lists {
+    /// Последний номер для списка (`numId`) и уровня.
+    counters: HashMap<(String, usize), usize>,
+    /// Позиция текста открытых пунктов от верхнего уровня к вложенным. Пусто после
+    /// блока, который пунктом списка не является.
+    starts: Vec<usize>,
+}
+
+impl Lists {
+    /// Маркер и отступ пункта, заданного в абзаце через `numPr`.
+    fn item(&mut self, info: &WordInfo, num_pr: Node<'_, '_>, fallback: &str) -> String {
+        let value = |name: &str| {
+            num_pr
+                .children()
+                .find(|n| tag(*n) == name)
+                .and_then(|n| attr(n, "val"))
+        };
+        let depth = value("ilvl").and_then(|v| v.parse().ok()).unwrap_or(0);
+        let key = (value("numId").unwrap_or_default().to_owned(), depth);
+        let marker = match info.numbering.get(&key) {
+            Some(ordered) => {
+                // Пункт начинает заново нумерацию более глубоких уровней своего списка.
+                self.counters
+                    .retain(|(id, level), _| *id != key.0 || *level <= depth);
+                if *ordered {
+                    let number = self.counters.entry(key).or_insert(0);
+                    *number += 1;
+                    format!("{number}.")
+                } else {
+                    "-".to_owned()
+                }
+            }
+            // Списка нет в части нумерации: остаётся прежний маркер.
+            None => fallback.to_owned(),
+        };
+        // Вложенный пункт начинается там, где начинается текст родителя. Уровень
+        // не глубже предыдущего пункта плюс один: лишний отступ стал бы блоком кода.
+        let level = depth.min(self.starts.len());
+        self.starts.truncate(level);
+        let indent = level.checked_sub(1).map_or(0, |parent| self.starts[parent]);
+        self.starts.push(indent + marker.len() + 1);
+        format!("{}{marker} ", " ".repeat(indent))
+    }
+}
+
+fn word_paragraph(p: Node<'_, '_>, part: &WordPart<'_>, lists: &mut Lists) -> String {
     let info = part.info;
     let runs = word_inline(p, part);
     let text = runs.trim();
@@ -610,15 +701,16 @@ fn word_paragraph(p: Node<'_, '_>, part: &WordPart<'_>) -> String {
             .map(|v| v + 1)
     });
     if let Some(depth) = level {
+        lists.starts.clear();
         return format!("{} {text}", "#".repeat(depth.clamp(1, 6) as usize));
     }
     let numbered = id.starts_with("listnumber") || label.starts_with("listnumber");
-    if id.starts_with("listbullet")
-        || label.starts_with("listbullet")
-        || numbered
-        || paragraph_property(p, "numPr").is_some()
-    {
-        let marker = if numbered { "1." } else { "-" };
+    let marker = if numbered { "1." } else { "-" };
+    if let Some(num_pr) = paragraph_property(p, "numPr") {
+        return lists.item(info, num_pr, marker) + text;
+    }
+    lists.starts.clear();
+    if id.starts_with("listbullet") || label.starts_with("listbullet") || numbered {
         return format!("{marker} {text}");
     }
     text.to_owned()
@@ -628,6 +720,7 @@ fn word_paragraph(p: Node<'_, '_>, part: &WordPart<'_>) -> String {
 /// сразу после абзаца, к которому надпись привязана.
 fn word_blocks(root: Node<'_, '_>, part: &WordPart<'_>) -> Result<Vec<String>> {
     let mut blocks = Vec::new();
+    let mut lists = Lists::default();
     for item in root.descendants().filter(Node::is_element) {
         if !matches!(tag(item), "p" | "tbl")
             || item
@@ -639,8 +732,9 @@ fn word_blocks(root: Node<'_, '_>, part: &WordPart<'_>) -> Result<Vec<String>> {
             continue;
         }
         let block = if tag(item) == "p" {
-            word_paragraph(item, part)
+            word_paragraph(item, part, &mut lists)
         } else {
+            lists.starts.clear();
             doc_table(item, &part.skipped, &|p| word_inline(p, part))?
         };
         if !block.trim().is_empty() {
