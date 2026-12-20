@@ -1705,6 +1705,15 @@ fn declared_encoding_is_honoured() {
             "html",
             joined(&[b"<p>charset=koi8-r ", KOI8_HELLO, b"</p>"]),
         ),
+        // Атрибут другого тега – не объявление.
+        (
+            "html",
+            joined(&[
+                b"<form accept-charset=koi8-r><p>",
+                KOI8_HELLO,
+                b"</p></form>",
+            ]),
+        ),
         // Неизвестная метка.
         (
             "html",
@@ -1797,6 +1806,21 @@ fn mostly_utf8_text_is_not_reread_as_windows_1251() {
     // Объявленная кодировка главнее: текст в KOI8-R не становится «почти UTF-8».
     let page = joined(&[b"<meta charset=koi8-r><p>", KOI8_HELLO, b"</p>"]);
     assert_eq!(md("html", &page), "Привет\n");
+    // И наоборот: объявленная кодировка применяется раньше, чем правило о повреждённом UTF-8.
+    let page = joined(&[
+        "<meta charset=windows-1252><p>Привет, мир и все".as_bytes(),
+        b"\xD1</p>",
+    ]);
+    let doc = convert("html", &page).unwrap();
+    assert!(
+        doc.markdown.starts_with("ÐŸÑ€Ð¸Ð²ÐµÑ‚, Ð¼Ð¸Ñ€"),
+        "{}",
+        doc.markdown
+    );
+    assert_eq!(
+        doc.notices[0].ru,
+        "Текст прочитан в кодировке windows-1252, указанной в файле."
+    );
     // Объявленный UTF-8 с одним повреждением читается как UTF-8 с пометкой.
     let page = joined(&[
         "<meta charset=utf-8><p>Привет, мир".as_bytes(),
@@ -1934,6 +1958,15 @@ fn html_table_row_headers_keep_every_cell() {
         ),
         "before\n\n| a | b |   |\n| - | - | - |\n| 1 | 2 | 3 |\n\nafter\n"
     );
+    // Строка из одних заголовков ниже первой строки не пропадает.
+    for first in ["<td>a</td><td>b</td>", "<th>a</th><th>b</th>"] {
+        let source = format!("<table><tr>{first}</tr><tr><th>1</th><th>2</th></tr></table>");
+        assert_eq!(
+            md("html", source.as_bytes()),
+            "| a | b |\n| - | - |\n| 1 | 2 |\n",
+            "{first}"
+        );
+    }
     // Содержимое ячейки записывается так же, как в обычной таблице.
     assert_eq!(
         md(
@@ -2225,6 +2258,14 @@ fn xhtml_self_closing_title_and_script_keep_the_body() {
         let page = xhtml_page(head, body);
         assert_eq!(md("xhtml", page.as_bytes()), expected, "{body}");
     }
+    // Кавычка в комментарии или в CDATA не прячет следующие теги.
+    let page = xhtml_page("<!-- don't --><title/>", "<h1>Head</h1><p>Para</p>");
+    assert_eq!(md("xhtml", page.as_bytes()), "# Head\n\nPara\n");
+    let page = xhtml_page(
+        "<title/>",
+        "<h1>Head</h1><p>It's <![CDATA[a \"b]]> <i>x</i></p><script/><p>Para</p>",
+    );
+    assert_eq!(md("xhtml", page.as_bytes()), "# Head\n\nIt's *x*\n\nPara\n");
     // В HTML такая запись – открывающий тег, поведение прежнее.
     let page = "<html><head><title/></head><body><h1>Head</h1><p>Para</p></body></html>";
     assert_eq!(
@@ -2528,6 +2569,10 @@ fn feed_entries_keep_summary_and_full_text() {
     assert_eq!(md("rss", feed.as_bytes()), "## T\n\nOther\n");
     let feed = rss("<item><title>T</title><content>Body</content><content:encoded/></item>");
     assert_eq!(md("rss", feed.as_bytes()), "## T\n\nBody\n");
+    let feed = rss(
+        r#"<item><title>T</title><description>D</description><x:encoded xmlns:x="urn:other">OTHER</x:encoded></item>"#,
+    );
+    assert_eq!(md("rss", feed.as_bytes()), "## T\n\nD\n");
     // Одноимённое поле чужого пространства имён – не текст записи.
     let feed = rss(
         "<item><title>T</title><description>D</description><media:content>MEDIA</media:content></item>",
@@ -2570,12 +2615,12 @@ fn atom_content_types_are_respected() {
     let feed = with_entities(
         "FROM ENTITY",
         &format!(
-            r#"<div xmlns="{xhtml}"><script>INTERNAL</script><style>p{{color:red}}</style><title>HIDDEN</title><p>&b;</p><p>ав<strong>&mid;</strong>р</p><ul><li>one</li><li>two *x*</li></ul></div>"#
+            r#"<div xmlns="{xhtml}">Intro<script>INTERNAL</script><style>p{{color:red}}</style><title>HIDDEN</title><p>&b;</p><p>ав<strong>&mid;</strong>р</p><ul><li>one</li><li>two *x* &lt;b&gt;y&lt;/b&gt;</li></ul></div>"#
         ),
     );
     assert_eq!(
         md("atom", feed.as_bytes()),
-        "## T\n\nFROM ENTITY\n\nавтор\n\none\n\ntwo \\*x\\*\n"
+        "## T\n\nIntro\n\nFROM ENTITY\n\nавтор\n\none\n\ntwo \\*x\\* \\<b>y\\</b>\n"
     );
     let feed = with_entities(
         &format!("<div xmlns='{xhtml}'><p>FROM ENTITY</p></div>"),
