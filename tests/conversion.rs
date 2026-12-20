@@ -928,3 +928,173 @@ fn word_adjacent_runs_with_the_same_emphasis_share_markers() {
         "{shown}"
     );
 }
+
+fn note_ref(kind: &str, id: &str) -> String {
+    format!(r#"<w:r><w:{kind}Reference w:id="{id}"/></w:r>"#)
+}
+
+/// Часть сносок так, как её пишет Word: сначала служебные записи-разделители.
+fn notes_xml(kind: &str, notes: &[(&str, &str)]) -> String {
+    let mut body = format!(
+        r#"<w:{kind} w:type="separator" w:id="-1"><w:p><w:r><w:t>РАЗДЕЛИТЕЛЬ</w:t></w:r></w:p></w:{kind}><w:{kind} w:type="continuationSeparator" w:id="0"><w:p><w:r><w:t>РАЗДЕЛИТЕЛЬ</w:t></w:r></w:p></w:{kind}><w:{kind} w:type="continuationNotice" w:id="9"><w:p><w:r><w:t>РАЗДЕЛИТЕЛЬ</w:t></w:r></w:p></w:{kind}>"#
+    );
+    for (id, content) in notes {
+        body.push_str(&format!(r#"<w:{kind} w:id="{id}">{content}</w:{kind}>"#));
+    }
+    format!(r#"<w:{kind}s xmlns:w="w" xmlns:r="rels" xmlns:mc="mc">{body}</w:{kind}s>"#)
+}
+
+fn note_para(kind: &str, text: &str) -> String {
+    format!(
+        r#"<w:p><w:r><w:{kind}Ref/></w:r><w:r><w:t xml:space="preserve"> {text}</w:t></w:r></w:p>"#
+    )
+}
+
+#[test]
+fn word_footnotes_and_endnotes_are_kept() {
+    let run = |text: &str| format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#);
+    let with_notes = |body: &str, footnotes: &[(&str, &str)], endnotes: &[(&str, &str)]| {
+        package(&[
+            ("word/document.xml", &word_xml(body)),
+            ("word/footnotes.xml", &notes_xml("footnote", footnotes)),
+            ("word/endnotes.xml", &notes_xml("endnote", endnotes)),
+            (
+                "word/_rels/document.xml.rels",
+                r#"<Relationships><Relationship Id="a" Type="rels/hyperlink" Target="https://example.org/"/></Relationships>"#,
+            ),
+        ])
+    };
+    let warning = note_para("footnote", "Warning") + &para("Second paragraph");
+    let end_text = note_para("endnote", "End text");
+    expect_all(
+        "docx",
+        &[
+            (
+                "ссылка на сноску без части сносок отметки не даёт",
+                docx(&format!(
+                    "<w:p>{}{}{}</w:p>",
+                    run("See"),
+                    note_ref("footnote", "1"),
+                    run(" more")
+                )),
+                "See more\n",
+            ),
+            (
+                "ссылка на отсутствующую и на служебную сноску отметки не даёт",
+                with_notes(
+                    &format!(
+                        "<w:p>{}{}{}{}</w:p>",
+                        run("See"),
+                        note_ref("footnote", "7"),
+                        note_ref("footnote", "0"),
+                        run(" more")
+                    ),
+                    &[("1", &warning)],
+                    &[],
+                ),
+                "See more\n",
+            ),
+            (
+                "обычная и концевая сноска с одним номером, повторная ссылка",
+                with_notes(
+                    &format!(
+                        "<w:p>{}{}{}{}</w:p><w:p>{}{}</w:p>",
+                        run("See"),
+                        note_ref("footnote", "1"),
+                        run(" more"),
+                        note_ref("endnote", "1"),
+                        run("Again"),
+                        note_ref("footnote", "1")
+                    ),
+                    &[("1", &warning)],
+                    &[("1", &end_text)],
+                ),
+                "See[^1] more[^2]\n\nAgain[^1]\n\n[^1]: Warning\n\n    Second paragraph\n\n[^2]: End text\n",
+            ),
+            (
+                "номер по первому упоминанию, а не по id",
+                with_notes(
+                    &format!(
+                        "<w:p>{}{}{}{}</w:p>",
+                        run("A"),
+                        note_ref("footnote", "5"),
+                        run("B"),
+                        note_ref("footnote", "2")
+                    ),
+                    &[
+                        ("2", &note_para("footnote", "Two")),
+                        ("5", &note_para("footnote", "Five")),
+                    ],
+                    &[],
+                ),
+                "A[^1]B[^2]\n\n[^1]: Five\n\n[^2]: Two\n",
+            ),
+            (
+                "сноска в ячейке таблицы и в ссылке",
+                with_notes(
+                    &format!(
+                        r#"<w:tbl><w:tr><w:tc><w:p>{}{}</w:p></w:tc></w:tr></w:tbl><w:p><w:hyperlink r:id="a">{}{}</w:hyperlink></w:p>"#,
+                        run("Cell"),
+                        note_ref("footnote", "1"),
+                        run("site"),
+                        note_ref("footnote", "2")
+                    ),
+                    &[
+                        ("1", &note_para("footnote", "In cell")),
+                        ("2", &note_para("footnote", "In link")),
+                    ],
+                    &[],
+                ),
+                "| Cell[^1] |\n| --- |\n\n\n[site](https://example.org/)[^2]\n\n[^1]: In cell\n\n[^2]: In link\n",
+            ),
+            (
+                "строки и таблица внутри сноски идут с отступом",
+                with_notes(
+                    &format!("<w:p>{}{}</w:p>", run("A"), note_ref("footnote", "1")),
+                    &[(
+                        "1",
+                        &format!(
+                            "<w:p><w:r><w:t>one</w:t><w:br/><w:t>two</w:t></w:r></w:p><w:tbl><w:tr>{}</w:tr></w:tbl>",
+                            cell("x")
+                        ),
+                    )],
+                    &[],
+                ),
+                "A[^1]\n\n[^1]: one\n    two\n\n    | x |\n    | --- |\n",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn preview_shows_footnotes_as_text() {
+    assert_eq!(
+        preview::render("No definition[^9] here\n"),
+        "<p>No definition[^9] here</p>\n"
+    );
+    assert_eq!(
+        preview::render("A[^1]B\n\n[^1]: Note\n"),
+        "<p>A[^1]B</p>\n<div class=\"footnote-definition\"><span class=\"footnote-definition-label\">[^1]</span>\n<p>Note</p>\n</div>\n"
+    );
+    let reversed = preview::render("A[^2] B[^1]\n\n[^2]: Two\n\n[^1]: One\n");
+    assert!(
+        reversed.contains("<span class=\"footnote-definition-label\">[^2]</span>\n<p>Two</p>"),
+        "{reversed}"
+    );
+    assert!(
+        reversed.contains("<span class=\"footnote-definition-label\">[^1]</span>\n<p>One</p>"),
+        "{reversed}"
+    );
+    assert!(reversed.starts_with("<p>A[^2] B[^1]</p>\n"), "{reversed}");
+    let named = preview::render("A[^paste]\n\n[^paste]: Note <b>x</b>\n");
+    assert!(!named.contains(" id="), "{named}");
+    assert!(
+        named.contains("[^paste]") && named.contains("&lt;b&gt;"),
+        "{named}"
+    );
+    let second = preview::render("A[^1]\n\n[^1]: First\n\n    Second paragraph\n");
+    assert!(
+        second.contains("<p>First</p>\n<p>Second paragraph</p>\n</div>"),
+        "{second}"
+    );
+}

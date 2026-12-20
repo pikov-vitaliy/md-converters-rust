@@ -5,6 +5,7 @@ use crate::locale::{Language, Message};
 use calamine::{Data, Reader, open_workbook_auto_from_rs};
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use roxmltree::{Document, Node, NodeId};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
 use zip::ZipArchive;
@@ -231,10 +232,21 @@ fn doc_table(
     table(&rows)
 }
 
+/// Обычная и концевая сноска нумеруются в Word отдельно: их `w:id` совпадают.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Note {
+    Foot,
+    End,
+}
+
+type NoteKey = (Note, String);
+
 #[derive(Default)]
 struct WordInfo {
     styles: HashMap<String, String>,
     links: HashMap<String, String>,
+    /// Блоки текста каждой сноски. Сноски без текста сюда не попадают.
+    notes: HashMap<NoteKey, Vec<String>>,
 }
 
 fn word_info(zip: &mut Package<'_>) -> Result<WordInfo> {
@@ -290,26 +302,126 @@ fn word_info(zip: &mut Package<'_>) -> Result<WordInfo> {
             }
         }
     }
+    let mut notes = HashMap::new();
+    for (kind, name, element) in [
+        (Note::Foot, "word/footnotes.xml", "footnote"),
+        (Note::End, "word/endnotes.xml", "endnote"),
+    ] {
+        if !zip.file_names().flatten().any(|n| n == name) {
+            continue;
+        }
+        let source = part(zip, name)?;
+        let doc = parse(&source)?;
+        // У части сносок свои связи, поэтому адреса ссылок документа к ней не подходят.
+        let reader = WordPart::new(&info, &doc, false);
+        for note in doc.root_element().children().filter(|n| tag(*n) == element) {
+            // Служебные записи: линии-разделители над сносками.
+            if matches!(
+                attr(note, "type"),
+                Some("separator" | "continuationSeparator" | "continuationNotice")
+            ) {
+                continue;
+            }
+            let Some(id) = attr(note, "id") else {
+                continue;
+            };
+            let blocks = word_blocks(note, &reader)?;
+            if !blocks.is_empty() {
+                notes.insert((kind, id.to_owned()), blocks);
+            }
+        }
+    }
+    info.notes = notes;
     Ok(info)
+}
+
+/// Сноски в порядке первого упоминания: по нему они получают номера.
+#[derive(Default)]
+struct Cited {
+    order: Vec<NoteKey>,
+    numbers: HashMap<NoteKey, usize>,
 }
 
 /// Часть документа Word вместе с тем, что нужно для чтения её абзацев.
 struct WordPart<'a> {
     info: &'a WordInfo,
     skipped: Branches,
+    /// Основной текст: в нём действуют адреса ссылок документа и отметки сносок.
+    main: bool,
+    cited: RefCell<Cited>,
+}
+
+impl<'a> WordPart<'a> {
+    fn new(info: &'a WordInfo, doc: &Document<'_>, main: bool) -> Self {
+        Self {
+            info,
+            skipped: Branches::of(doc),
+            main,
+            cited: RefCell::default(),
+        }
+    }
+
+    /// Номер сноски для отметки. Ссылка на сноску, текста которой нет, номера не получает.
+    fn cite(&self, kind: Note, id: Option<&str>) -> Option<usize> {
+        let key = (kind, id?.to_owned());
+        if !self.main || !self.info.notes.contains_key(&key) {
+            return None;
+        }
+        let mut cited = self.cited.borrow_mut();
+        if let Some(number) = cited.numbers.get(&key) {
+            return Some(*number);
+        }
+        let number = cited.order.len() + 1;
+        cited.order.push(key.clone());
+        cited.numbers.insert(key, number);
+        Some(number)
+    }
 }
 
 /// Текст одного фрагмента. Текст надписи, вложенной во фрагмент, сюда не входит:
-/// у него свой фрагмент и свой абзац.
-fn run_text(r: Node<'_, '_>, part: &WordPart<'_>) -> String {
+/// у него свой фрагмент и свой абзац. Отметки сносок идут в текст либо в `marks`,
+/// когда текст станет подписью ссылки.
+fn run_text(r: Node<'_, '_>, part: &WordPart<'_>, mut marks: Option<&mut String>) -> String {
     let mut out = String::new();
     for n in r.descendants().filter(Node::is_element) {
-        if let Some(piece) = text_piece(n)
-            && nearest(n, &["r", "p"]) == Some(r)
-            && !part.skipped.skips(n)
+        let note = match tag(n) {
+            "footnoteReference" => Some(Note::Foot),
+            "endnoteReference" => Some(Note::End),
+            _ => None,
+        };
+        let piece = text_piece(n);
+        if (note.is_none() && piece.is_none())
+            || nearest(n, &["r", "p"]) != Some(r)
+            || part.skipped.skips(n)
         {
-            out.push_str(piece);
+            continue;
         }
+        if let Some(number) = note.and_then(|kind| part.cite(kind, attr(n, "id"))) {
+            let mark = format!("[^{number}]");
+            marks.as_deref_mut().unwrap_or(&mut out).push_str(&mark);
+        }
+        out.push_str(piece.unwrap_or_default());
+    }
+    out
+}
+
+/// Определение сноски в конце документа. Продолжение идёт с отступом в четыре
+/// пробела: так Markdown относит его к той же сноске.
+fn note_definition(number: usize, blocks: &[String]) -> String {
+    let body = blocks
+        .iter()
+        .map(|block| block.trim_end())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let mut out = format!("[^{number}]: ");
+    for (index, line) in body.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+            if !line.is_empty() {
+                out.push_str("    ");
+            }
+        }
+        out.push_str(line);
     }
     out
 }
@@ -423,12 +535,16 @@ fn word_inline(p: Node<'_, '_>, part: &WordPart<'_>) -> String {
             continue;
         }
         if tag(r) == "hyperlink" {
+            let mut marks = String::new();
             let label: String = r
                 .descendants()
                 .filter(|n| tag(*n) == "r" && own(*n))
-                .map(|run| run_text(run, part))
+                .map(|run| run_text(run, part, Some(&mut marks)))
                 .collect();
-            if let Some(target) = attr(r, "id").and_then(|id| part.info.links.get(id)) {
+            let target = attr(r, "id")
+                .filter(|_| part.main)
+                .and_then(|id| part.info.links.get(id));
+            if let Some(target) = target {
                 let label = label
                     .replace('\\', "\\\\")
                     .replace('[', "\\[")
@@ -442,6 +558,7 @@ fn word_inline(p: Node<'_, '_>, part: &WordPart<'_>) -> String {
             } else {
                 push_span(&mut spans, false, false, label);
             }
+            push_span(&mut spans, false, false, marks);
             continue;
         }
         if nearest(r, &["hyperlink", "p"]).is_some_and(|a| tag(a) == "hyperlink") {
@@ -453,7 +570,7 @@ fn word_inline(p: Node<'_, '_>, part: &WordPart<'_>) -> String {
                 .flat_map(|n| n.descendants())
                 .any(|n| tag(n) == name && !matches!(attr(n, "val"), Some("false" | "0" | "off")))
         };
-        push_span(&mut spans, style("b"), style("i"), run_text(r, part));
+        push_span(&mut spans, style("b"), style("i"), run_text(r, part, None));
     }
     emphasize(&spans)
 }
@@ -547,11 +664,12 @@ pub(super) fn word(data: &[u8]) -> Result<String> {
                 "В Word не найден основной текст.",
             )
         })?;
-    let part = WordPart {
-        info: &info,
-        skipped: Branches::of(&doc),
-    };
-    Ok(word_blocks(body, &part)?.join("\n\n"))
+    let part = WordPart::new(&info, &doc, true);
+    let mut blocks = word_blocks(body, &part)?;
+    for (index, key) in part.cited.borrow().order.iter().enumerate() {
+        blocks.push(note_definition(index + 1, &info.notes[key]));
+    }
+    Ok(blocks.join("\n\n"))
 }
 
 fn slide_paths(zip: &mut Package<'_>) -> Result<Vec<String>> {
