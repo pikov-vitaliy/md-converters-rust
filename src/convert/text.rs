@@ -473,6 +473,108 @@ pub(super) fn notebook(input: &str) -> Result<String> {
 
 // Atom 1.0 и Atom 0.3.
 const ATOM: [&str; 2] = ["http://www.w3.org/2005/Atom", "http://purl.org/atom/ns#"];
+// Полный текст записи в лентах RSS.
+const RSS_CONTENT: &str = "http://purl.org/rss/1.0/modules/content/";
+
+fn in_atom(space: &str) -> bool {
+    ATOM.contains(&space)
+}
+
+// Абзацы текста из разобранного дерева XHTML, без разметки. Обход без рекурсии:
+// глубина вложенности XML не ограничена.
+fn paragraphs(root: roxmltree::Node<'_, '_>) -> Vec<String> {
+    const HIDDEN: [&str; 3] = ["script", "style", "title"];
+    const BLOCKS: [&str; 13] = [
+        "p",
+        "div",
+        "li",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "tr",
+        "blockquote",
+        "pre",
+        "br",
+    ];
+    let block = |node: roxmltree::Node<'_, '_>| {
+        node.is_element() && BLOCKS.contains(&node.tag_name().name())
+    };
+    let mut parts = vec![String::new()];
+    let mut next = root.first_child();
+    while let Some(node) = next {
+        let mut inside = None;
+        if let Some(text) = node.text().filter(|_| node.is_text()) {
+            parts.last_mut().unwrap().push_str(text);
+        } else if node.is_element() && !HIDDEN.contains(&node.tag_name().name()) {
+            if block(node) {
+                parts.push(String::new());
+            }
+            inside = node.first_child();
+        }
+        next = inside;
+        // Детей нет или они пропущены: идём к соседу, закрывая блоки по пути наверх.
+        let mut at = node;
+        while next.is_none() {
+            if block(at) {
+                parts.push(String::new());
+            }
+            next = at.next_sibling();
+            match at.parent() {
+                Some(parent) if next.is_none() && parent != root => at = parent,
+                _ => break,
+            }
+        }
+    }
+    parts.retain(|part| !part.trim().is_empty());
+    parts
+}
+
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+// Текст поля записи. У полей Atom вид содержимого задаёт атрибут type,
+// остальные поля лент по обычаю несут HTML.
+fn feed_text(node: roxmltree::Node<'_, '_>, input: &str, entities: bool) -> Result<String> {
+    let text = node.text().unwrap_or("");
+    let kind = match node.tag_name().namespace() {
+        Some(space) if in_atom(space) => node.attribute("type").unwrap_or("text"),
+        _ => "html",
+    };
+    let markdown = match kind {
+        "html" | "text/html" => html(text)?,
+        "xhtml" | "application/xhtml+xml" => {
+            let source = match (node.first_child(), node.last_child()) {
+                (Some(first), Some(last)) if !entities => {
+                    let (start, end) = (first.range().start, last.range().end);
+                    let outer = node.range();
+                    (outer.start <= start && start <= end && end <= outer.end)
+                        .then(|| input.get(start..end))
+                        .flatten()
+                }
+                _ => None,
+            };
+            match source {
+                Some(source) => xhtml(source)?,
+                None => {
+                    let page: String = paragraphs(node)
+                        .iter()
+                        .map(|part| format!("<p>{}</p>", escaped(part)))
+                        .collect();
+                    html(&page)?
+                }
+            }
+        }
+        // Буквальные угловые скобки должны дойти до результата текстом.
+        _ => html(&escaped(text))?,
+    };
+    Ok(markdown.trim().to_owned())
+}
 
 pub(super) fn xml(input: &str, language: Language) -> Result<String> {
     // DOCTYPE есть в plist, DocBook и старых лентах. Внешние определения библиотека
@@ -501,6 +603,9 @@ pub(super) fn xml(input: &str, language: Language) -> Result<String> {
     if !is_feed {
         return Ok(code(input, "xml"));
     }
+    let atom = root.name() == "feed";
+    // С объявленными сущностями позиции узлов не указывают на исходный текст.
+    let entities = input.contains("<!ENTITY");
     let mut parts = Vec::new();
     for item in doc
         .descendants()
@@ -514,15 +619,48 @@ pub(super) fn xml(input: &str, language: Language) -> Result<String> {
             .and_then(|n| n.text())
             .unwrap_or(language.pick("Post", "Публикация"))
             .trim();
-        let address = field(&["link"])
+        // В Atom у записи бывает несколько ссылок: нужна страница записи, а не адрес ленты.
+        let links = || item.children().filter(|c| c.tag_name().name() == "link");
+        let link = links()
+            .find(|link| atom && matches!(link.attribute("rel"), None | Some("alternate")))
+            .or_else(|| links().next());
+        let address = link
             .and_then(|n| n.attribute("href").or_else(|| n.text()))
             .unwrap_or("")
             .trim();
-        let desc = field(&["description", "content", "summary"])
-            .and_then(|n| n.text())
-            .unwrap_or("");
+        // Аннотация, затем полный текст. У Atom главнее своё поле content,
+        // у остальных лент – content:encoded.
+        let summary = match field(&["description", "summary"]) {
+            Some(node) => feed_text(node, input, entities)?,
+            None => String::new(),
+        };
+        let own = |c: &roxmltree::Node<'_, '_>| {
+            c.tag_name().name() == "content" && c.tag_name().namespace().is_none_or(in_atom)
+        };
+        let encoded = |c: &roxmltree::Node<'_, '_>| {
+            c.tag_name().name() == "encoded" && c.tag_name().namespace() == Some(RSS_CONTENT)
+        };
+        let order: [&dyn Fn(&roxmltree::Node<'_, '_>) -> bool; 2] = if atom {
+            [&own, &encoded]
+        } else {
+            [&encoded, &own]
+        };
+        let mut full = String::new();
+        for wanted in order {
+            if let Some(node) = item.children().find(|c| wanted(c)) {
+                full = feed_text(node, input, entities)?;
+                if !full.is_empty() {
+                    break;
+                }
+            }
+        }
+        let body = if summary.is_empty() || full.is_empty() || summary == full {
+            if full.is_empty() { summary } else { full }
+        } else {
+            format!("{summary}\n\n{full}")
+        };
         parts.push(
-            format!("## {title}\n\n{}\n\n{address}", html(desc)?)
+            format!("## {title}\n\n{body}\n\n{address}")
                 .trim_end()
                 .to_owned(),
         );

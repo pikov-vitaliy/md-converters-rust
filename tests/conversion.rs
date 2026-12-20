@@ -2415,3 +2415,175 @@ fn plain_xml_named_feed_is_not_a_feed() {
         "## T\n\nBody\n"
     );
 }
+
+const CONTENT: &str = "http://purl.org/rss/1.0/modules/content/";
+const FULL_HTML: &str =
+    r#"<content type="html">&lt;p&gt;Full &lt;b&gt;text&lt;/b&gt;&lt;/p&gt;</content>"#;
+
+fn atom(entries: &str) -> String {
+    format!(r#"<feed xmlns="{ATOM}" xmlns:content="{CONTENT}">{entries}</feed>"#)
+}
+
+fn rss(items: &str) -> String {
+    format!(
+        r#"<rss version="2.0" xmlns:content="{CONTENT}" xmlns:media="http://search.yahoo.com/mrss/" xmlns:atom="{ATOM}"><channel>{items}</channel></rss>"#
+    )
+}
+
+#[test]
+fn feed_entries_keep_summary_and_full_text() {
+    let links = r#"<link rel="self" href="https://example.org/api/1"/><link rel="alternate" href="https://example.org/post/1"/>"#;
+    // Порядок аннотации и полного текста в записи не важен.
+    for fields in [
+        format!("<summary>Short</summary>{FULL_HTML}"),
+        format!("{FULL_HTML}<summary>Short</summary>"),
+    ] {
+        let feed = atom(&format!("<entry><title>T</title>{fields}{links}</entry>"));
+        assert_eq!(
+            md("atom", feed.as_bytes()),
+            "## T\n\nShort\n\nFull **text**\n\nhttps://example.org/post/1\n",
+            "{fields}"
+        );
+    }
+    // Ссылка без rel – тоже адрес записи; если подходящей нет, берётся первая.
+    for (links, address) in [
+        (
+            r#"<link rel="self" href="https://example.org/api/1"/><link href="https://example.org/post/1"/>"#,
+            "https://example.org/post/1",
+        ),
+        (
+            r#"<link rel="self" href="https://example.org/api/1"/><link rel="edit" href="https://example.org/edit/1"/>"#,
+            "https://example.org/api/1",
+        ),
+    ] {
+        let feed = atom(&format!(
+            "<entry><title>T</title><summary>S</summary>{links}</entry>"
+        ));
+        assert_eq!(
+            md("atom", feed.as_bytes()),
+            format!("## T\n\nS\n\n{address}\n"),
+            "{links}"
+        );
+    }
+    // Прежнее чтение RSS.
+    assert_eq!(
+        md(
+            "rss",
+            b"<rss><item><title>T</title><content>Body</content></item></rss>"
+        ),
+        "## T\n\nBody\n"
+    );
+    assert_eq!(
+        md(
+            "rss",
+            b"<rss><channel><item><title>T</title><link>https://example.org/1</link></item></channel></rss>"
+        ),
+        "## T\n\n\n\nhttps://example.org/1\n"
+    );
+    // В RSS ссылка берётся первой, как раньше.
+    let feed = rss(
+        r#"<item><title>T</title><description>D</description><atom:link rel="self" href="https://example.org/api"/><link>https://example.org/1</link></item>"#,
+    );
+    assert_eq!(
+        md("rss", feed.as_bytes()),
+        "## T\n\nD\n\nhttps://example.org/api\n"
+    );
+    // Анонс и полный текст, как в лентах WordPress.
+    let full = "<content:encoded><![CDATA[<p>FULL TEXT</p>]]></content:encoded>";
+    let link = "<link>https://example.org/1</link>";
+    for fields in [
+        format!("<description>Teaser.</description>{full}"),
+        format!(r#"<description>Teaser.</description><media:content url="x.jpg"/>{full}"#),
+        format!("{full}<description>Teaser.</description>"),
+    ] {
+        let feed = rss(&format!("<item><title>T</title>{fields}{link}</item>"));
+        assert_eq!(
+            md("rss", feed.as_bytes()),
+            "## T\n\nTeaser.\n\nFULL TEXT\n\nhttps://example.org/1\n",
+            "{fields}"
+        );
+    }
+    let feed = rss(&format!("<item><title>T</title>{full}{link}</item>"));
+    assert_eq!(
+        md("rss", feed.as_bytes()),
+        "## T\n\nFULL TEXT\n\nhttps://example.org/1\n"
+    );
+    // Одинаковые анонс и полный текст выводятся один раз.
+    let feed = rss(
+        "<item><title>T</title><description>&lt;p&gt;Same&lt;/p&gt;</description><content:encoded>Same</content:encoded></item>",
+    );
+    assert_eq!(md("rss", feed.as_bytes()), "## T\n\nSame\n");
+    // У ленты Atom главнее своё поле content, у RSS – content:encoded.
+    let feed = atom(
+        "<entry><title>T</title><content>Body</content><content:encoded>Other</content:encoded></entry>",
+    );
+    assert_eq!(md("atom", feed.as_bytes()), "## T\n\nBody\n");
+    let feed = atom(
+        "<entry><title>T</title><content> </content><content:encoded>Other</content:encoded></entry>",
+    );
+    assert_eq!(md("atom", feed.as_bytes()), "## T\n\nOther\n");
+    let feed = rss(
+        "<item><title>T</title><content>Body</content><content:encoded>Other</content:encoded></item>",
+    );
+    assert_eq!(md("rss", feed.as_bytes()), "## T\n\nOther\n");
+    let feed = rss("<item><title>T</title><content>Body</content><content:encoded/></item>");
+    assert_eq!(md("rss", feed.as_bytes()), "## T\n\nBody\n");
+    // Одноимённое поле чужого пространства имён – не текст записи.
+    let feed = rss(
+        "<item><title>T</title><description>D</description><media:content>MEDIA</media:content></item>",
+    );
+    assert_eq!(md("rss", feed.as_bytes()), "## T\n\nD\n");
+}
+
+#[test]
+fn atom_content_types_are_respected() {
+    let xhtml = "http://www.w3.org/1999/xhtml";
+    let feed = atom(&format!(
+        r#"<entry><content type="xhtml"><div xmlns="{xhtml}"><p>XHTML BODY</p></div></content></entry><entry><title>T2</title><content type="text">Use &lt;div&gt; for layout</content></entry>"#
+    ));
+    assert_eq!(
+        md("atom", feed.as_bytes()),
+        "## Post\n\nXHTML BODY\n\n## T2\n\nUse \\<div> for layout\n"
+    );
+    // Без типа поле Atom – обычный текст; аннотация с типом html разбирается как HTML.
+    let feed = atom(
+        r#"<entry><title>T</title><summary>a &lt;b&gt; c &amp;amp; d</summary><content>x &lt; y</content></entry><entry><title>T2</title><summary type="html">&lt;b&gt;x&lt;/b&gt;</summary></entry>"#,
+    );
+    assert_eq!(
+        md("atom", feed.as_bytes()),
+        "## T\n\na \\<b> c \\&amp; d\n\nx < y\n\n## T2\n\n**x**\n"
+    );
+    // Разметка XHTML сохраняет структуру; пустой script не стирает текст.
+    let feed = atom(&format!(
+        r#"<entry><title>T</title><content type="xhtml"><div xmlns="{xhtml}"><script src="r.js"/><h3>Head</h3><p>Body <em>word</em></p></div></content></entry>"#
+    ));
+    assert_eq!(
+        md("atom", feed.as_bytes()),
+        "## T\n\n### Head\n\nBody *word*\n"
+    );
+    // Если в ленте объявлены сущности, текст берётся из разобранного дерева.
+    let with_entities = |entity: &str, content: &str| {
+        format!(
+            r#"<!DOCTYPE feed [<!ENTITY b "{entity}"><!ENTITY mid "то">]><feed xmlns="{ATOM}"><entry><title>T</title><content type="xhtml">{content}</content></entry></feed>"#
+        )
+    };
+    let feed = with_entities(
+        "FROM ENTITY",
+        &format!(
+            r#"<div xmlns="{xhtml}"><script>INTERNAL</script><style>p{{color:red}}</style><title>HIDDEN</title><p>&b;</p><p>ав<strong>&mid;</strong>р</p><ul><li>one</li><li>two *x*</li></ul></div>"#
+        ),
+    );
+    assert_eq!(
+        md("atom", feed.as_bytes()),
+        "## T\n\nFROM ENTITY\n\nавтор\n\none\n\ntwo \\*x\\*\n"
+    );
+    let feed = with_entities(
+        &format!("<div xmlns='{xhtml}'><p>FROM ENTITY</p></div>"),
+        " &b;",
+    );
+    assert_eq!(md("atom", feed.as_bytes()), "## T\n\nFROM ENTITY\n");
+    // Пустое содержимое не ломает запись.
+    let feed =
+        atom(r#"<entry><title>T</title><summary>S</summary><content type="xhtml"/></entry>"#);
+    assert_eq!(md("atom", feed.as_bytes()), "## T\n\nS\n");
+}
