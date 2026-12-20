@@ -1194,7 +1194,12 @@ fn word_numbered_lists_from_numbering_part() {
     let styled_list = |style: &str| {
         format!(r#"<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>"#)
     };
-    let numbered_heading = r#"<w:p><w:pPr><w:pStyle w:val="Heading2"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="3"/></w:numPr></w:pPr><w:r><w:t>Раздел</w:t></w:r></w:p>"#;
+    let heading_item = |level: u32, text: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="Heading2"/><w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="3"/></w:numPr></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+        )
+    };
+    let numbered_heading = heading_item(0, "Раздел");
     expect_all(
         "docx",
         &[
@@ -1205,8 +1210,36 @@ fn word_numbered_lists_from_numbering_part() {
             ),
             (
                 "нумерованный заголовок остаётся заголовком и не занимает номер",
-                numbered(&(numbered_heading.to_owned() + &item(3, 0, "Первый"))),
+                numbered(&(numbered_heading + &item(3, 0, "Первый"))),
                 "## Раздел\n\n1. Первый\n",
+            ),
+            (
+                "нумерованный заголовок начинает подпункты своего списка заново",
+                numbered(
+                    &[
+                        heading_item(0, "А"),
+                        item(3, 1, "a"),
+                        item(3, 1, "b"),
+                        heading_item(0, "Б"),
+                        item(3, 1, "c"),
+                    ]
+                    .concat(),
+                ),
+                "## А\n\n1. a\n\n2. b\n\n## Б\n\n1. c\n",
+            ),
+            (
+                "пункты одного уровня после обычного абзаца стоят на одном уровне",
+                numbered(
+                    &[
+                        para("text"),
+                        item(3, 2, "a"),
+                        item(3, 2, "b"),
+                        item(3, 1, "c"),
+                        item(3, 2, "d"),
+                    ]
+                    .concat(),
+                ),
+                "text\n\n1. a\n\n2. b\n\n1. c\n\n   1. d\n",
             ),
             (
                 "неизвестный numId даёт маркер, как раньше",
