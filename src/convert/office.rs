@@ -62,13 +62,15 @@ fn part(zip: &mut Package<'_>, name: &str) -> Result<String> {
     text::decode(&bytes, &mut Vec::new())
 }
 
+fn damaged_markup() -> Message {
+    Message::new(
+        "The internal document markup is damaged.",
+        "Внутренняя разметка документа повреждена.",
+    )
+}
+
 fn parse(xml: &str) -> Result<Document<'_>> {
-    Document::parse(xml).map_err(|_| {
-        Message::new(
-            "The internal document markup is damaged.",
-            "Внутренняя разметка документа повреждена.",
-        )
-    })
+    Document::parse(xml).map_err(|_| damaged_markup())
 }
 
 fn tag<'a>(n: Node<'a, '_>) -> &'a str {
@@ -809,6 +811,70 @@ fn slide_paths(zip: &mut Package<'_>) -> Result<Vec<String>> {
     Ok(paths)
 }
 
+/// Часть с заметками докладчика, с которой связан слайд. Имя берётся только из связи:
+/// номера частей заметок не совпадают с номерами слайдов.
+fn notes_path(zip: &mut Package<'_>, slide: &str) -> Result<Option<String>> {
+    let (folder, name) = slide.rsplit_once('/').unwrap_or(("", slide));
+    let rels = format!("{folder}/_rels/{name}.rels");
+    let rels = rels.trim_start_matches('/');
+    if zip.index_for_name(rels).is_none() {
+        return Ok(None);
+    }
+    let source = part(zip, rels)?;
+    let doc = parse(&source)?;
+    let Some(target) = doc
+        .descendants()
+        .filter(|n| tag(*n) == "Relationship")
+        .find(|n| attr(*n, "Type").is_some_and(|kind| kind.ends_with("/notesSlide")))
+        .and_then(|n| attr(n, "Target"))
+    else {
+        return Ok(None);
+    };
+    // Путь в связи задан от папки слайда либо от корня пакета.
+    let mut names: Vec<&str> = if target.starts_with('/') {
+        Vec::new()
+    } else {
+        folder.split('/').filter(|s| !s.is_empty()).collect()
+    };
+    for segment in target.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                names.pop().ok_or_else(damaged_markup)?;
+            }
+            _ => names.push(segment),
+        }
+    }
+    Ok(Some(names.join("/")))
+}
+
+/// Абзацы заметок докладчика. Картинка слайда, номер и дата лежат в той же части
+/// в других заполнителях и в текст не идут.
+fn slide_notes(zip: &mut Package<'_>, path: &str) -> Result<Vec<String>> {
+    let source = part(zip, path)?;
+    let doc = parse(&source)?;
+    let skipped = Branches::of(&doc);
+    let mut notes = Vec::new();
+    for shape in doc.descendants().filter(|n| tag(*n) == "sp") {
+        if !shape
+            .descendants()
+            .any(|n| tag(n) == "ph" && attr(n, "type") == Some("body"))
+        {
+            continue;
+        }
+        for p in shape
+            .descendants()
+            .filter(|n| tag(*n) == "p" && !skipped.skips(*n))
+        {
+            let text = text_runs(p, &skipped);
+            if !text.trim().is_empty() {
+                notes.push(text.trim().to_owned());
+            }
+        }
+    }
+    Ok(notes)
+}
+
 pub(super) fn slides(data: &[u8], language: Language) -> Result<String> {
     let mut zip = package(data)?;
     let mut result = String::new();
@@ -831,6 +897,13 @@ pub(super) fn slides(data: &[u8], language: Language) -> Result<String> {
                         .to_owned(),
                 ),
                 _ => {}
+            }
+        }
+        if let Some(notes) = notes_path(&mut zip, path)? {
+            let notes = slide_notes(&mut zip, &notes)?;
+            if !notes.is_empty() {
+                blocks.push(format!("### {}", language.pick("Notes", "Заметки")));
+                blocks.extend(notes);
             }
         }
         if !blocks.is_empty() {

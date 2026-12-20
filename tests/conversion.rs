@@ -1,5 +1,6 @@
 //! Небольшие документы строятся в памяти. Не требуется Office или сеть.
-use md_converters_rust::convert::{FORMATS, MAX_MARKDOWN, convert};
+use md_converters_rust::convert::{FORMATS, MAX_MARKDOWN, convert, convert_with_language};
+use md_converters_rust::locale::Language;
 use md_converters_rust::preview;
 use std::io::{Cursor, Write};
 use zip::{ZipWriter, write::SimpleFileOptions};
@@ -586,6 +587,11 @@ fn vml_box(content: &str) -> String {
 }
 
 fn pptx(slides: &[String]) -> Vec<u8> {
+    deck_with(slides, &[])
+}
+
+/// Презентация, к слайдам которой добавлены части с заданными именами.
+fn deck_with(slides: &[String], extra: &[(&str, String)]) -> Vec<u8> {
     let mut ids = String::new();
     let mut rels = String::new();
     let mut parts = Vec::new();
@@ -612,6 +618,11 @@ fn pptx(slides: &[String]) -> Vec<u8> {
         "ppt/_rels/presentation.xml.rels".into(),
         format!("<Relationships>{rels}</Relationships>"),
     ));
+    parts.extend(
+        extra
+            .iter()
+            .map(|(name, body)| ((*name).to_owned(), body.clone())),
+    );
     let borrowed: Vec<_> = parts
         .iter()
         .map(|(name, body)| (name.as_str(), body.as_str()))
@@ -1235,5 +1246,158 @@ fn word_numbered_lists_from_numbering_part() {
         shown.contains("<p>Пункт 10</p>\n<ol>\n<li>\n<p>Подшаг</p>")
             || shown.contains("<p>Пункт 10</p>\n<ol>\n<li>Подшаг</li>"),
         "{shown}"
+    );
+}
+
+fn notes_part(shapes: &str) -> String {
+    format!(
+        r#"<p:notes xmlns:p="p" xmlns:a="a" xmlns:mc="mc"><p:cSld><p:spTree>{shapes}</p:spTree></p:cSld></p:notes>"#
+    )
+}
+
+fn placeholder(kind: &str, paragraphs: &str) -> String {
+    format!(
+        r#"<p:sp><p:nvSpPr><p:nvPr><p:ph type="{kind}"/></p:nvPr></p:nvSpPr><p:txBody>{paragraphs}</p:txBody></p:sp>"#
+    )
+}
+
+fn relationships(items: &[(&str, &str)]) -> String {
+    let body: String = items
+        .iter()
+        .enumerate()
+        .map(|(index, (kind, target))| {
+            format!(
+                r#"<Relationship Id="rId{}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{target}"/>"#,
+                index + 1
+            )
+        })
+        .collect();
+    format!(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{body}</Relationships>"#
+    )
+}
+
+#[test]
+fn slide_notes_follow_their_own_slide() {
+    let first_notes = notes_part(
+        &[
+            placeholder("sldImg", ""),
+            placeholder("body", &slide_para("Заметка первого")),
+            placeholder("sldNum", &slide_para("1")),
+        ]
+        .concat(),
+    );
+    let deck = deck_with(
+        &[
+            shape(&slide_para("Текст первого")),
+            String::new(),
+            shape(&slide_para("Текст третьего")),
+            shape(&slide_para("Текст четвёртого")),
+        ],
+        &[
+            // У настоящих файлов связь с макетом стоит раньше связи с заметками.
+            (
+                "ppt/slides/_rels/slide1.xml.rels",
+                relationships(&[
+                    ("slideLayout", "../slideLayouts/slideLayout1.xml"),
+                    ("notesSlide", "../notesSlides/notesSlide7.xml"),
+                ]),
+            ),
+            ("ppt/notesSlides/notesSlide7.xml", first_notes.clone()),
+            (
+                "ppt/slides/_rels/slide2.xml.rels",
+                relationships(&[("notesSlide", "../notesSlides/notesSlide9.xml")]),
+            ),
+            (
+                "ppt/notesSlides/notesSlide9.xml",
+                notes_part(&placeholder("body", &slide_para("Заметка второго"))),
+            ),
+            (
+                "ppt/slides/_rels/slide4.xml.rels",
+                relationships(&[
+                    ("slideLayout", "../slideLayouts/slideLayout1.xml"),
+                    ("hyperlink", "https://example.org/"),
+                ]),
+            ),
+            // Имя совпадает с номером второго слайда, но связи с ним нет.
+            (
+                "ppt/notesSlides/notesSlide2.xml",
+                notes_part(&placeholder("body", &slide_para("Чужая заметка"))),
+            ),
+        ],
+    );
+    assert_eq!(
+        md("pptx", &deck),
+        "## Slide 1\n\nТекст первого\n\n### Notes\n\nЗаметка первого\n\n## Slide 2\n\n### Notes\n\nЗаметка второго\n\n## Slide 3\n\nТекст третьего\n\n## Slide 4\n\nТекст четвёртого\n"
+    );
+    assert_eq!(
+        convert_with_language("pptx", &deck, Language::Ru)
+            .unwrap()
+            .markdown,
+        "## Слайд 1\n\nТекст первого\n\n### Заметки\n\nЗаметка первого\n\n## Слайд 2\n\n### Заметки\n\nЗаметка второго\n\n## Слайд 3\n\nТекст третьего\n\n## Слайд 4\n\nТекст четвёртого\n"
+    );
+}
+
+#[test]
+fn slide_notes_paths_and_empty_notes() {
+    let one = |target: &str, notes: &[(&str, String)]| {
+        let mut extra = vec![(
+            "ppt/slides/_rels/slide1.xml.rels",
+            relationships(&[("notesSlide", target)]),
+        )];
+        extra.extend(notes.iter().cloned());
+        deck_with(&[shape(&slide_para("Текст"))], &extra)
+    };
+    let two = notes_part(&placeholder(
+        "body",
+        &(slide_para("Первая") + "<a:p/>" + &slide_para("Вторая")),
+    ));
+    expect_all(
+        "pptx",
+        &[
+            (
+                "пустые заметки не дают заголовка",
+                one(
+                    "../notesSlides/notesSlide1.xml",
+                    &[(
+                        "ppt/notesSlides/notesSlide1.xml",
+                        notes_part(
+                            &(placeholder("body", "<a:p/>")
+                                + &placeholder("sldNum", &slide_para("1"))),
+                        ),
+                    )],
+                ),
+                "## Slide 1\n\nТекст\n",
+            ),
+            (
+                "путь от корня пакета",
+                one(
+                    "/ppt/notesSlides/notesSlide1.xml",
+                    &[("ppt/notesSlides/notesSlide1.xml", two.clone())],
+                ),
+                "## Slide 1\n\nТекст\n\n### Notes\n\nПервая\n\nВторая\n",
+            ),
+            (
+                "путь с выходом из папки и возвратом",
+                one(
+                    "../slides/../notesSlides/./notesSlide1.xml",
+                    &[("ppt/notesSlides/notesSlide1.xml", two.clone())],
+                ),
+                "## Slide 1\n\nТекст\n\n### Notes\n\nПервая\n\nВторая\n",
+            ),
+            (
+                "путь за пределы пакета",
+                one(
+                    "../../../notesSlide1.xml",
+                    &[("notesSlide1.xml", two.clone())],
+                ),
+                "ERROR: Внутренняя разметка документа повреждена.",
+            ),
+            (
+                "части заметок нет в пакете",
+                one("../notesSlides/notesSlide5.xml", &[]),
+                "ERROR: Не удалось открыть часть документа ppt/notesSlides/notesSlide5.xml.",
+            ),
+        ],
     );
 }
