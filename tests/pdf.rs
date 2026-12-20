@@ -126,21 +126,21 @@ enum Figures {
 }
 
 fn nested_figures(kind: Figures) -> Vec<u8> {
-    figures(kind, 0)
+    figures(kind, &[])
 }
 
-// `fillers` adds forms of 1 MiB that the page never draws. Each calls a form
-// of its own, so it is examined like a link of a chain.
-fn figures(kind: Figures, fillers: usize) -> Vec<u8> {
+// `fillers` adds forms of the given sizes that the page never draws. Each
+// calls a form of its own, so it is examined like a link of a chain.
+fn figures(kind: Figures, fillers: &[usize]) -> Vec<u8> {
     fixture(&[""], |doc, _, font, pages| {
-        for _ in 0..fillers {
+        for &size in fillers {
             let inner = doc.add_object(Stream::new(
                 dictionary! {
                     "Type" => "XObject", "Subtype" => "Form", "Resources" => dictionary! {},
                 },
                 Vec::new(),
             ));
-            let mut content = b" ".repeat((1 << 20) - 6);
+            let mut content = b" ".repeat(size - 6);
             content.extend_from_slice(b"/In Do");
             doc.add_object(Stream::new(
                 dictionary! {
@@ -697,7 +697,7 @@ fn large_form_that_only_calls_the_next_one_does_not_count_as_a_level() {
     // Twelve labelled forms that cannot be joined are as deep as the
     // extractor follows. A form on top of them that draws nothing itself is
     // bypassed whatever its size.
-    let labels = figures(Figures::DifferentFonts, 0);
+    let labels = figures(Figures::DifferentFonts, &[]);
     for size in [8, 4096, 4097, 1 << 20] {
         assert_eq!(
             words(&padded(&labels, 0, size, false)),
@@ -710,15 +710,19 @@ fn large_form_that_only_calls_the_next_one_does_not_count_as_a_level() {
 #[test]
 fn large_forms_are_followed_within_a_document_budget() {
     // Following large forms is bounded by 16 MiB of their content in one
-    // document. Fifteen forms of 1 MiB leave room for the one in the chain.
-    // After sixteen that form is skipped as before, and the chain looks
-    // shorter than it is.
-    let within = padded(&figures(Figures::Labels, 15), 0, 4097, true);
+    // document. The form in the chain takes 4097 bytes. When the forms in
+    // front of it leave exactly that much, it is followed. With one byte
+    // less it is skipped as before, and the chain looks shorter than it is.
+    const MIB: usize = 1 << 20;
+    let mut fillers = [MIB; 16];
+    fillers[15] = MIB - 4097;
+    let within = padded(&figures(Figures::Labels, &fillers), 0, 4097, true);
     assert_eq!(
         words(&within),
         "TOP L0 L1 L2 L3 L4 L5 L6 L7 L8 L9 L10 L11 L12 BOTTOM"
     );
-    let beyond = padded(&figures(Figures::Labels, 16), 0, 4097, true);
+    fillers[15] = MIB - 4096;
+    let beyond = padded(&figures(Figures::Labels, &fillers), 0, 4097, true);
     assert_eq!(
         words(&beyond),
         "TOP L0 L1 L2 L3 L4 L5 L6 L7 L8 L9 L10 L11 BOTTOM"
