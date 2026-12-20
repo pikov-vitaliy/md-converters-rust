@@ -4,8 +4,8 @@ use crate::locale::Topic;
 use crate::locale::{Language, Message};
 use calamine::{Data, Reader, open_workbook_auto_from_rs};
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
-use roxmltree::{Document, Node};
-use std::collections::HashMap;
+use roxmltree::{Document, Node, NodeId};
+use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
 use zip::ZipArchive;
 
@@ -78,16 +78,82 @@ fn attr<'a>(n: Node<'a, '_>, key: &str) -> Option<&'a str> {
     n.attributes().find(|a| a.name() == key).map(|a| a.value())
 }
 
-fn text_runs(p: Node<'_, '_>) -> String {
+/// Ветви `mc:AlternateContent`, которые не читаются: у каждого выбора остаётся одна ветвь.
+#[derive(Default)]
+struct Branches(HashSet<NodeId>);
+
+impl Branches {
+    fn of(doc: &Document<'_>) -> Self {
+        let alternates: Vec<_> = doc
+            .descendants()
+            .filter(|n| tag(*n) == "AlternateContent")
+            .collect();
+        if alternates.is_empty() {
+            return Self::default();
+        }
+        // Читаемая ветвь содержит непустой текст во фрагменте: фрагмент лежит
+        // внутри ветви либо сама ветвь лежит внутри фрагмента.
+        let mut readable = HashSet::new();
+        for t in doc
+            .descendants()
+            .filter(|n| tag(*n) == "t" && n.text().is_some_and(|s| !s.is_empty()))
+        {
+            let mut choices = Vec::new();
+            let mut in_run = false;
+            for a in t.ancestors().skip(1) {
+                match tag(a) {
+                    "Choice" => choices.push(a.id()),
+                    "r" => in_run = true,
+                    _ => {}
+                }
+            }
+            if in_run {
+                readable.extend(choices);
+            }
+        }
+        let mut skipped = HashSet::new();
+        for alternate in alternates {
+            let branches = || {
+                alternate
+                    .children()
+                    .filter(|n| matches!(tag(*n), "Choice" | "Fallback"))
+            };
+            // Первая Choice с текстом, иначе Fallback, иначе первая Choice.
+            let chosen = branches()
+                .find(|n| tag(*n) == "Choice" && readable.contains(&n.id()))
+                .or_else(|| branches().find(|n| tag(*n) == "Fallback"))
+                .or_else(|| branches().next());
+            skipped.extend(branches().filter(|n| Some(*n) != chosen).map(|n| n.id()));
+        }
+        Self(skipped)
+    }
+
+    /// Узел лежит в ветви, которая не выбрана для своего `AlternateContent`.
+    fn skips(&self, n: Node<'_, '_>) -> bool {
+        !self.0.is_empty() && n.ancestors().any(|a| self.0.contains(&a.id()))
+    }
+}
+
+/// Знак, который даёт элемент текста внутри фрагмента.
+fn text_piece<'a>(n: Node<'a, '_>) -> Option<&'a str> {
+    Some(match tag(n) {
+        "t" => n.text().unwrap_or_default(),
+        "br" | "cr" => "\n",
+        "tab" => "\t",
+        // Word хранит неразрывный дефис отдельным элементом, а не символом.
+        "noBreakHyphen" => "\u{2011}",
+        _ => return None,
+    })
+}
+
+/// Текст абзаца слайда: все фрагменты подряд, кроме невыбранных ветвей.
+fn text_runs(p: Node<'_, '_>, skipped: &Branches) -> String {
     let mut out = String::new();
     for n in p.descendants().filter(Node::is_element) {
-        match tag(n) {
-            "t" => out.push_str(n.text().unwrap_or_default()),
-            "br" | "cr" => out.push('\n'),
-            "tab" => out.push('\t'),
-            // Word хранит неразрывный дефис отдельным элементом, а не символом.
-            "noBreakHyphen" => out.push('\u{2011}'),
-            _ => {}
+        if let Some(piece) = text_piece(n)
+            && !skipped.skips(n)
+        {
+            out.push_str(piece);
         }
     }
     out
@@ -115,20 +181,24 @@ fn row_fits(max_width: usize, rows: usize, width: usize) -> bool {
     max_width.max(width).saturating_mul(rows.saturating_add(1)) <= MAX_CELLS
 }
 
-fn doc_table(node: Node<'_, '_>, word: Option<&WordInfo>) -> Result<String> {
+fn doc_table(
+    node: Node<'_, '_>,
+    skipped: &Branches,
+    paragraph: &dyn Fn(Node<'_, '_>) -> String,
+) -> Result<String> {
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut max_width = 0usize;
     // Строка и ячейка могут лежать в элементе управления содержимым (w:sdt),
     // поэтому берём потомков, а вложенные таблицы отсекаем по ближайшему предку.
     for row in node
         .descendants()
-        .filter(|n| tag(*n) == "tr" && nearest(*n, &["tbl"]) == Some(node))
+        .filter(|n| tag(*n) == "tr" && nearest(*n, &["tbl"]) == Some(node) && !skipped.skips(*n))
     {
         let before = grid(row, "trPr", "gridBefore").unwrap_or(0);
         let after = grid(row, "trPr", "gridAfter").unwrap_or(0);
         let cells: Vec<_> = row
             .descendants()
-            .filter(|n| tag(*n) == "tc" && nearest(*n, &["tr"]) == Some(row))
+            .filter(|n| tag(*n) == "tc" && nearest(*n, &["tr"]) == Some(row) && !skipped.skips(*n))
             .map(|cell| {
                 let span = grid(cell, "tcPr", "gridSpan").filter(|&n| n > 0);
                 (cell, span.unwrap_or(1))
@@ -147,8 +217,8 @@ fn doc_table(node: Node<'_, '_>, word: Option<&WordInfo>) -> Result<String> {
         for (cell, span) in cells {
             line.push(
                 cell.descendants()
-                    .filter(|n| tag(*n) == "p")
-                    .map(|p| word.map_or_else(|| text_runs(p), |info| word_runs(p, info)))
+                    .filter(|n| tag(*n) == "p" && !skipped.skips(*n))
+                    .map(paragraph)
                     .collect::<Vec<_>>()
                     .join("\n"),
             );
@@ -223,19 +293,50 @@ fn word_info(zip: &mut Package<'_>) -> Result<WordInfo> {
     Ok(info)
 }
 
-fn word_runs(p: Node<'_, '_>, info: &WordInfo) -> String {
+/// Часть документа Word вместе с тем, что нужно для чтения её абзацев.
+struct WordPart<'a> {
+    info: &'a WordInfo,
+    skipped: Branches,
+}
+
+/// Текст одного фрагмента. Текст надписи, вложенной во фрагмент, сюда не входит:
+/// у него свой фрагмент и свой абзац.
+fn run_text(r: Node<'_, '_>, part: &WordPart<'_>) -> String {
+    let mut out = String::new();
+    for n in r.descendants().filter(Node::is_element) {
+        if let Some(piece) = text_piece(n)
+            && nearest(n, &["r", "p"]) == Some(r)
+            && !part.skipped.skips(n)
+        {
+            out.push_str(piece);
+        }
+    }
+    out
+}
+
+/// Содержимое абзаца без содержимого вложенных в него абзацев надписи.
+fn word_inline(p: Node<'_, '_>, part: &WordPart<'_>) -> String {
+    let own = |n: Node<'_, '_>| {
+        nearest(n, &["p"]) == Some(p)
+            && !n.ancestors().any(|a| tag(a) == "del")
+            && !part.skipped.skips(n)
+    };
     let mut s = String::new();
     // Гиперссылка может содержать несколько фрагментов с разным начертанием.
     for r in p
         .descendants()
         .filter(|n| matches!(tag(*n), "r" | "hyperlink"))
     {
-        if r.ancestors().any(|a| tag(a) == "del") {
+        if !own(r) {
             continue;
         }
         if tag(r) == "hyperlink" {
-            let label = text_runs(r);
-            if let Some(target) = attr(r, "id").and_then(|id| info.links.get(id)) {
+            let label: String = r
+                .descendants()
+                .filter(|n| tag(*n) == "r" && own(*n))
+                .map(|run| run_text(run, part))
+                .collect();
+            if let Some(target) = attr(r, "id").and_then(|id| part.info.links.get(id)) {
                 let label = label
                     .replace('\\', "\\\\")
                     .replace('[', "\\[")
@@ -246,12 +347,14 @@ fn word_runs(p: Node<'_, '_>, info: &WordInfo) -> String {
             }
             continue;
         }
-        if r.ancestors().any(|a| tag(a) == "hyperlink") {
+        if nearest(r, &["hyperlink", "p"]).is_some_and(|a| tag(a) == "hyperlink") {
             continue;
         }
-        let run = text_runs(r);
+        let run = run_text(r, part);
         let style = |name| {
-            r.descendants()
+            r.children()
+                .filter(|n| tag(*n) == "rPr")
+                .flat_map(|n| n.descendants())
                 .any(|n| tag(n) == name && !matches!(attr(n, "val"), Some("false" | "0" | "off")))
         };
         let marker = match (style("b"), style("i")) {
@@ -273,15 +376,21 @@ fn word_runs(p: Node<'_, '_>, info: &WordInfo) -> String {
     s
 }
 
-fn word_paragraph(p: Node<'_, '_>, info: &WordInfo) -> String {
-    let runs = word_runs(p, info);
+/// Свойство абзаца лежит прямо в нём или в его `pPr`. Во всех потомках искать нельзя:
+/// там есть абзацы надписи со своими свойствами.
+fn paragraph_property<'a, 'i>(p: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
+    let direct = |n: Node<'a, 'i>| n.children().find(|c| tag(*c) == name);
+    direct(p).or_else(|| p.children().find(|c| tag(*c) == "pPr").and_then(direct))
+}
+
+fn word_paragraph(p: Node<'_, '_>, part: &WordPart<'_>) -> String {
+    let info = part.info;
+    let runs = word_inline(p, part);
     let text = runs.trim();
     if text.is_empty() {
         return String::new();
     }
-    let style_id = p
-        .descendants()
-        .find(|n| tag(*n) == "pStyle")
+    let style_id = paragraph_property(p, "pStyle")
         .and_then(|n| attr(n, "val"))
         .unwrap_or("");
     let normalize = |name: &str| name.to_lowercase().replace(' ', "");
@@ -295,8 +404,7 @@ fn word_paragraph(p: Node<'_, '_>, info: &WordInfo) -> String {
         _ => None,
     };
     let level = heading(&id).or_else(|| heading(&label)).or_else(|| {
-        p.descendants()
-            .find(|n| tag(*n) == "outlineLvl")
+        paragraph_property(p, "outlineLvl")
             .and_then(|n| attr(n, "val"))
             .and_then(|v| v.parse::<u32>().ok())
             .filter(|&v| v < 6)
@@ -309,12 +417,38 @@ fn word_paragraph(p: Node<'_, '_>, info: &WordInfo) -> String {
     if id.starts_with("listbullet")
         || label.starts_with("listbullet")
         || numbered
-        || p.descendants().any(|n| tag(n) == "numPr")
+        || paragraph_property(p, "numPr").is_some()
     {
         let marker = if numbered { "1." } else { "-" };
         return format!("{marker} {text}");
     }
     text.to_owned()
+}
+
+/// Блоки части документа по порядку: абзацы и таблицы. Абзац надписи – отдельный блок
+/// сразу после абзаца, к которому надпись привязана.
+fn word_blocks(root: Node<'_, '_>, part: &WordPart<'_>) -> Result<Vec<String>> {
+    let mut blocks = Vec::new();
+    for item in root.descendants().filter(Node::is_element) {
+        if !matches!(tag(item), "p" | "tbl")
+            || item
+                .ancestors()
+                .skip(1)
+                .any(|a| matches!(tag(a), "tbl" | "del"))
+            || part.skipped.skips(item)
+        {
+            continue;
+        }
+        let block = if tag(item) == "p" {
+            word_paragraph(item, part)
+        } else {
+            doc_table(item, &part.skipped, &|p| word_inline(p, part))?
+        };
+        if !block.trim().is_empty() {
+            blocks.push(block);
+        }
+    }
+    Ok(blocks)
 }
 
 pub(super) fn word(data: &[u8]) -> Result<String> {
@@ -331,26 +465,11 @@ pub(super) fn word(data: &[u8]) -> Result<String> {
                 "В Word не найден основной текст.",
             )
         })?;
-    let mut parts = Vec::new();
-    for item in body.descendants().filter(Node::is_element) {
-        if !matches!(tag(item), "p" | "tbl")
-            || item
-                .ancestors()
-                .skip(1)
-                .any(|p| matches!(tag(p), "tbl" | "p" | "del"))
-        {
-            continue;
-        }
-        let block = if tag(item) == "p" {
-            word_paragraph(item, &info)
-        } else {
-            doc_table(item, Some(&info))?
-        };
-        if !block.trim().is_empty() {
-            parts.push(block);
-        }
-    }
-    Ok(parts.join("\n\n"))
+    let part = WordPart {
+        info: &info,
+        skipped: Branches::of(&doc),
+    };
+    Ok(word_blocks(body, &part)?.join("\n\n"))
 }
 
 fn slide_paths(zip: &mut Package<'_>) -> Result<Vec<String>> {
@@ -402,16 +521,21 @@ pub(super) fn slides(data: &[u8], language: Language) -> Result<String> {
     for (number, path) in slide_paths(&mut zip)?.iter().enumerate() {
         let src = part(&mut zip, path)?;
         let doc = parse(&src)?;
+        let skipped = Branches::of(&doc);
         let mut blocks = Vec::new();
         for n in doc.descendants().filter(Node::is_element) {
             match tag(n) {
-                "p" if !n.ancestors().any(|a| tag(a) == "tbl") => {
-                    let s = text_runs(n);
+                "p" if !n.ancestors().any(|a| tag(a) == "tbl") && !skipped.skips(n) => {
+                    let s = text_runs(n, &skipped);
                     if !s.trim().is_empty() {
                         blocks.push(s.trim().to_owned());
                     }
                 }
-                "tbl" => blocks.push(doc_table(n, None)?.trim_end().to_owned()),
+                "tbl" if !skipped.skips(n) => blocks.push(
+                    doc_table(n, &skipped, &|p| text_runs(p, &skipped))?
+                        .trim_end()
+                        .to_owned(),
+                ),
                 _ => {}
             }
         }

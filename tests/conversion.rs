@@ -566,3 +566,266 @@ fn word_merged_cells_keep_the_following_column() {
         ],
     );
 }
+
+fn para(text: &str) -> String {
+    format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>")
+}
+
+/// Надпись так, как её пишет Word 2010 и новее: рисунок в ветви Choice, VML в ветви Fallback.
+fn text_box(content: &str) -> String {
+    format!(
+        r#"<mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wps:wsp><wps:txbx><w:txbxContent>{content}</w:txbxContent></wps:txbx></wps:wsp></w:drawing></mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>"#,
+        vml_box(content)
+    )
+}
+
+fn vml_box(content: &str) -> String {
+    format!(
+        "<w:pict><v:shape><v:textbox><w:txbxContent>{content}</w:txbxContent></v:textbox></v:shape></w:pict>"
+    )
+}
+
+fn pptx(slides: &[String]) -> Vec<u8> {
+    let mut ids = String::new();
+    let mut rels = String::new();
+    let mut parts = Vec::new();
+    for (index, slide) in slides.iter().enumerate() {
+        let n = index + 1;
+        ids.push_str(&format!(r#"<p:sldId id="{}" r:id="rId{n}"/>"#, 255 + n));
+        rels.push_str(&format!(
+            r#"<Relationship Id="rId{n}" Target="slides/slide{n}.xml"/>"#
+        ));
+        parts.push((
+            format!("ppt/slides/slide{n}.xml"),
+            format!(
+                r#"<p:sld xmlns:p="p" xmlns:a="a" xmlns:mc="mc" xmlns:x="x"><p:cSld><p:spTree>{slide}</p:spTree></p:cSld></p:sld>"#
+            ),
+        ));
+    }
+    parts.push((
+        "ppt/presentation.xml".into(),
+        format!(
+            r#"<p:presentation xmlns:p="p" xmlns:r="rels"><p:sldIdLst>{ids}</p:sldIdLst></p:presentation>"#
+        ),
+    ));
+    parts.push((
+        "ppt/_rels/presentation.xml.rels".into(),
+        format!("<Relationships>{rels}</Relationships>"),
+    ));
+    let borrowed: Vec<_> = parts
+        .iter()
+        .map(|(name, body)| (name.as_str(), body.as_str()))
+        .collect();
+    package(&borrowed)
+}
+
+fn shape(paragraphs: &str) -> String {
+    format!("<p:sp><p:txBody>{paragraphs}</p:txBody></p:sp>")
+}
+
+fn slide_para(text: &str) -> String {
+    format!("<a:p><a:r><a:t>{text}</a:t></a:r></a:p>")
+}
+
+#[test]
+fn word_text_box_appears_once_after_its_paragraph() {
+    let run = |text: &str| format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#);
+    let heading =
+        r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>В рамке</w:t></w:r></w:p>"#;
+    expect_all(
+        "docx",
+        &[
+            (
+                "вложенная таблица остаётся текстом своей ячейки",
+                docx(&format!(
+                    "<w:tbl><w:tr><w:tc>{}<w:tbl><w:tr>{}</w:tr></w:tbl></w:tc></w:tr></w:tbl>",
+                    para("снаружи"),
+                    cell("внутри")
+                )),
+                "| снаружи<br>внутри |\n| --- |\n",
+            ),
+            (
+                "надпись с двумя ветвями",
+                docx(&format!(
+                    "{}<w:p><w:r>{}</w:r>{}</w:p>",
+                    para("First paragraph"),
+                    text_box(&para("BOX")),
+                    run("Last paragraph")
+                )),
+                "First paragraph\n\nLast paragraph\n\nBOX\n",
+            ),
+            (
+                "надпись только в VML",
+                docx(&format!(
+                    "<w:p>{}<w:r>{}</w:r>{}</w:p>",
+                    run("Слева"),
+                    vml_box(&para("Надпись")),
+                    run(" справа")
+                )),
+                "Слева справа\n\nНадпись\n",
+            ),
+            (
+                "два абзаца надписи – два блока",
+                docx(&format!(
+                    "<w:p>{}<w:r>{}</w:r></w:p>",
+                    run("Якорь"),
+                    text_box(&(para("Раз") + &para("Два")))
+                )),
+                "Якорь\n\nРаз\n\nДва\n",
+            ),
+            (
+                "стиль абзаца надписи не переходит на якорь",
+                docx(&format!(
+                    "<w:p>{}<w:r>{}</w:r></w:p>",
+                    run("Якорь"),
+                    text_box(heading)
+                )),
+                "Якорь\n\n# В рамке\n",
+            ),
+            (
+                "надпись в ячейке таблицы",
+                docx(&format!(
+                    "<w:tbl><w:tr><w:tc><w:p>{}<w:r>{}</w:r></w:p></w:tc>{}</w:tr></w:tbl>",
+                    run("до"),
+                    text_box(&para("BOX")),
+                    cell("после")
+                )),
+                "| до<br>BOX | после |\n| --- | --- |\n",
+            ),
+            (
+                "таблица в надписи – отдельный блок",
+                docx(&format!(
+                    "<w:p>{}<w:r>{}</w:r></w:p>",
+                    run("Якорь"),
+                    vml_box(&format!("<w:tbl><w:tr>{}</w:tr></w:tbl>", cell("в рамке")))
+                )),
+                "Якорь\n\n| в рамке |\n| --- |\n",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn alternate_content_yields_one_branch() {
+    let branches = |first: &str, second: &str, old: &str| {
+        format!(
+            r#"<mc:AlternateContent><mc:Choice Requires="w14">{first}</mc:Choice><mc:Choice Requires="w15">{second}</mc:Choice><mc:Fallback>{old}</mc:Fallback></mc:AlternateContent>"#
+        )
+    };
+    let two = |choice: &str, old: &str| {
+        format!(
+            r#"<mc:AlternateContent><mc:Choice Requires="x">{choice}</mc:Choice><mc:Fallback>{old}</mc:Fallback></mc:AlternateContent>"#
+        )
+    };
+    expect_all(
+        "docx",
+        &[
+            (
+                "только Fallback",
+                docx(&format!(
+                    "<mc:AlternateContent><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>",
+                    para("Old")
+                )),
+                "Old\n",
+            ),
+            (
+                "первая ветвь с текстом на уровне документа",
+                docx(&branches(&para("First"), &para("Second"), &para("Old"))),
+                "First\n",
+            ),
+            (
+                "ветви внутри одного фрагмента",
+                docx(&format!(
+                    "<w:p><w:r>{}</w:r></w:p>",
+                    two("<w:t>First</w:t>", "<w:t>Old</w:t>")
+                )),
+                "First\n",
+            ),
+            (
+                "Choice без текста уступает Fallback",
+                docx(&two("<w:p><w:r><w:drawing/></w:r></w:p>", &para("Old"))),
+                "Old\n",
+            ),
+            (
+                "текст вне фрагмента не делает ветвь читаемой",
+                docx(&two("<x:shape><x:t>New</x:t></x:shape>", &para("Old"))),
+                "Old\n",
+            ),
+            (
+                "вторая Choice берётся, если в первой нет текста",
+                docx(&branches(
+                    "<w:p><w:r><w:drawing/></w:r></w:p>",
+                    &para("Second"),
+                    &para("Old"),
+                )),
+                "Second\n",
+            ),
+            (
+                "ветви в ячейке таблицы",
+                docx(&format!(
+                    "<w:tbl><w:tr><w:tc>{}</w:tc></w:tr></w:tbl>",
+                    two(&para("First"), &para("Old"))
+                )),
+                "| First |\n| --- |\n",
+            ),
+            (
+                "ветви вокруг строк таблицы",
+                docx(&format!(
+                    "<w:tbl>{}</w:tbl>",
+                    two(&row("", &[cell("First")]), &row("", &[cell("Old")]))
+                )),
+                "| First |\n| --- |\n",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn slide_alternate_content_yields_one_branch() {
+    let branches = |first: &str, second: &str, old: &str| {
+        format!(
+            r#"<mc:AlternateContent><mc:Choice Requires="w14">{first}</mc:Choice><mc:Choice Requires="w15">{second}</mc:Choice><mc:Fallback>{old}</mc:Fallback></mc:AlternateContent>"#
+        )
+    };
+    let two = |choice: &str, old: &str| {
+        format!(
+            r#"<mc:AlternateContent><mc:Choice Requires="x">{choice}</mc:Choice><mc:Fallback>{old}</mc:Fallback></mc:AlternateContent>"#
+        )
+    };
+    expect_all(
+        "pptx",
+        &[
+            (
+                "слайд: первая ветвь с текстом",
+                pptx(&[branches(
+                    &shape(&slide_para("First")),
+                    &shape(&slide_para("Second")),
+                    &shape(&slide_para("Old")),
+                )]),
+                "## Slide 1\n\nFirst\n",
+            ),
+            (
+                "слайд: ветви внутри абзаца",
+                pptx(&[shape(&format!(
+                    "<a:p><a:r><a:t>A</a:t></a:r>{}<a:r><a:t>B</a:t></a:r></a:p>",
+                    two("<a:r><a:t>1</a:t></a:r>", "<a:r><a:t>2</a:t></a:r>")
+                ))]),
+                "## Slide 1\n\nA1B\n",
+            ),
+            (
+                "слайд: ветви вокруг таблицы",
+                pptx(&[two(
+                    &format!(
+                        "<a:tbl><a:tr><a:tc>{}</a:tc></a:tr></a:tbl>",
+                        slide_para("First")
+                    ),
+                    &format!(
+                        "<a:tbl><a:tr><a:tc>{}</a:tc></a:tr></a:tbl>",
+                        slide_para("Old")
+                    ),
+                )]),
+                "## Slide 1\n\n| First |\n| --- |\n",
+            ),
+        ],
+    );
+}
