@@ -421,6 +421,15 @@ fn preview_caps_container_nesting() {
             "{source}"
         );
     }
+    // Разрыв, записанный в самом документе, второго не получает.
+    assert_eq!(
+        hidden(&format!("- t<br>{deeper}- a\n")),
+        shown("t<br />\na")
+    );
+    assert_eq!(
+        hidden(&format!("- t  \n{}u{deeper}- a\n", "  ".repeat(16))),
+        shown("t<br />\nu<br />\na")
+    );
     assert_eq!(
         hidden(&format!("- t[^1]{deeper}- a\n\n[^1]: n\n")),
         shown("t[^1]<br />\na")

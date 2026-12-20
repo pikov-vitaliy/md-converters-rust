@@ -20,7 +20,6 @@ pub fn render(markdown: &str) -> String {
         | Options::ENABLE_FOOTNOTES;
     let mut nesting = Nesting::default();
     let events = Parser::new_ext(excerpt(markdown), options)
-        .filter_map(|event| nesting.cap(event))
         .flat_map(|event| {
             let one = |event| [Some(event), None, None];
             match event {
@@ -50,7 +49,8 @@ pub fn render(markdown: &str) -> String {
                 other => one(other),
             }
         })
-        .flatten();
+        .flatten()
+        .filter_map(|event| nesting.cap(event));
     let mut html = String::new();
     html::push_html(&mut html, events);
     html
@@ -58,7 +58,7 @@ pub fn render(markdown: &str) -> String {
 
 /// Цитаты, списки и выделения глубже [`MAX_NESTING`] показываются без своей разметки:
 /// их текст остаётся на последнем показанном уровне. Сохранение и копирование берут
-/// исходный Markdown.
+/// исходный Markdown. Работает после замен в `render`, поэтому видит уже готовые события.
 #[derive(Default)]
 struct Nesting {
     /// Для каждой открытой цитаты, списка и пункта: показана ли разметка.
@@ -98,25 +98,11 @@ impl Nesting {
                 matches!(event, Event::Start(Tag::Item)) && std::mem::take(&mut self.inline);
             return split.then_some(Event::HardBreak);
         }
+        // Сюда ссылки и картинки не доходят, а сноски и разметка HTML приходят текстом.
         self.inline = match &event {
-            Event::Text(_)
-            | Event::Code(_)
-            | Event::InlineHtml(_)
-            | Event::FootnoteReference(_) => true,
-            Event::Start(
-                Tag::Emphasis
-                | Tag::Strong
-                | Tag::Strikethrough
-                | Tag::Link { .. }
-                | Tag::Image { .. },
-            )
-            | Event::End(
-                TagEnd::Emphasis
-                | TagEnd::Strong
-                | TagEnd::Strikethrough
-                | TagEnd::Link
-                | TagEnd::Image,
-            ) => self.inline,
+            Event::Text(_) | Event::Code(_) => true,
+            Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough)
+            | Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough) => self.inline,
             _ => false,
         };
         Some(event)
