@@ -1401,3 +1401,103 @@ fn slide_notes_paths_and_empty_notes() {
         ],
     );
 }
+
+fn odt(body: &str) -> Vec<u8> {
+    package(&[(
+        "content.xml",
+        &format!(
+            r#"<office:document-content xmlns:office="office" xmlns:text="text" xmlns:draw="draw" xmlns:dc="dc"><office:body><office:text>{body}</office:text></office:body></office:document-content>"#
+        ),
+    )])
+}
+
+fn odt_note(citation: &str, body: &str) -> String {
+    format!(
+        r#"<text:note text:id="ftn{citation}" text:note-class="footnote"><text:note-citation>{citation}</text:note-citation><text:note-body>{body}</text:note-body></text:note>"#
+    )
+}
+
+#[test]
+fn odt_notes_comments_and_frames_do_not_leak_into_paragraphs() {
+    let comment = "<office:annotation><dc:creator>AUTHOR</dc:creator><dc:date>2026-01-01T10:00:00</dc:date><text:p>COMMENT</text:p></office:annotation>";
+    let frame = "<draw:frame><draw:text-box><text:p>BOX</text:p></draw:text-box></draw:frame>";
+    expect_all(
+        "odt",
+        &[
+            (
+                "сноска",
+                odt(&format!(
+                    "<text:p>A{}B</text:p>",
+                    odt_note("1", "<text:p>Note</text:p>")
+                )),
+                "A[^1]B\n\n[^1]: Note\n",
+            ),
+            (
+                "примечание",
+                odt(&format!("<text:p>Last {comment}paragraph</text:p>")),
+                "Last paragraph\n",
+            ),
+            (
+                "рамка",
+                odt(&format!("<text:p>{frame}Last paragraph</text:p>")),
+                "Last paragraph\n\nBOX\n",
+            ),
+            (
+                "две сноски, у второй два абзаца и своя метка в документе",
+                odt(&format!(
+                    "<text:h text:outline-level=\"2\">Title{}</text:h><text:p>B{}</text:p>",
+                    odt_note("i", "<text:p>One</text:p>"),
+                    odt_note(
+                        "*",
+                        "<text:p>Two<text:s text:c=\"2\"/>spaces</text:p><text:p>Second paragraph</text:p>"
+                    )
+                )),
+                "## Title[^1]\n\nB[^2]\n\n[^1]: One\n\n[^2]: Two  spaces\n\n    Second paragraph\n",
+            ),
+            (
+                "сноска без текста отметки не даёт",
+                odt(&format!(
+                    "<text:p>A{}B</text:p>",
+                    odt_note("1", "<text:p> </text:p>")
+                )),
+                "AB\n",
+            ),
+            (
+                "примечание и рамка внутри сноски",
+                odt(&format!(
+                    "<text:p>A{}B</text:p>",
+                    odt_note("1", &format!("<text:p>Note {comment}text{frame}</text:p>"))
+                )),
+                "A[^1]B\n\n[^1]: Note text\n\n    BOX\n",
+            ),
+            (
+                "сноска в абзаце рамки",
+                odt(&format!(
+                    "<text:p>Anchor<draw:frame><draw:text-box><text:p>In box{}</text:p></draw:text-box></draw:frame></text:p>",
+                    odt_note("1", "<text:p>Note</text:p>")
+                )),
+                "Anchor\n\nIn box[^1]\n\n[^1]: Note\n",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn odt_skips_deleted_text_from_tracked_changes() {
+    let body = r#"<text:tracked-changes><text:changed-region text:id="ct1"><text:deletion><office:change-info><dc:creator>A</dc:creator><dc:date>2026-01-01T00:00:00</dc:date></office:change-info><text:p>Old</text:p></text:deletion></text:changed-region></text:tracked-changes><text:p><text:change text:change-id="ct1"/>New</text:p>"#;
+    assert_eq!(md("odt", &odt(body)), "New\n");
+}
+
+#[test]
+fn odt_note_text_counts_towards_the_size_limit() {
+    let body = format!(
+        "<text:p>A{}</text:p>",
+        odt_note("1", r#"<text:p>Note<text:s text:c="6291456"/></text:p>"#)
+    );
+    assert!(
+        convert("odt", &odt(&body))
+            .unwrap_err()
+            .ru
+            .contains("6 МиБ")
+    );
+}

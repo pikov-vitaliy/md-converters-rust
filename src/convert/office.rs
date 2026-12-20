@@ -1020,15 +1020,65 @@ pub(super) fn workbook(data: &[u8]) -> Result<String> {
     Ok(out)
 }
 
-pub(super) fn open_document(data: &[u8]) -> Result<String> {
-    let xml = part(&mut package(data)?, "content.xml")?;
-    let doc = parse(&xml)?;
-    let mut parts = Vec::new();
-    let mut remaining = MAX_MARKDOWN;
-    for p in doc.descendants().filter(|n| matches!(tag(*n), "p" | "h")) {
+fn odt_too_large() -> Message {
+    Message::new("The ODT text exceeds 6 MiB.", "Текст ODT больше 6 МиБ.").help(Topic::Limits)
+}
+
+/// Сколько текста ODT ещё можно прочитать и какие сноски уже встретились.
+struct OpenText {
+    remaining: usize,
+    notes: Vec<Vec<String>>,
+}
+
+impl OpenText {
+    fn push(&mut self, out: &mut String, fragment: &str) -> Result<()> {
+        self.remaining = self
+            .remaining
+            .checked_sub(fragment.len())
+            .ok_or_else(odt_too_large)?;
+        out.push_str(fragment);
+        Ok(())
+    }
+
+    /// Текст абзаца без текста вложенных в него сносок, примечаний и рамок. Сноска
+    /// оставляет на своём месте отметку, её текст уходит в конец документа.
+    fn paragraph(&mut self, p: Node<'_, '_>, in_note: bool) -> Result<String> {
         let mut s = String::new();
         for n in p.descendants() {
-            match tag(n) {
+            let kind = tag(n);
+            if !n.is_text() && !matches!(kind, "s" | "tab" | "line-break" | "note") {
+                continue;
+            }
+            // Узел принадлежит абзацу, если ближайший абзац над ним – этот и по пути
+            // нет сноски или примечания.
+            let own = n
+                .ancestors()
+                .skip(1)
+                .find(|a| matches!(tag(*a), "p" | "h" | "note" | "annotation"))
+                == Some(p);
+            if !own {
+                continue;
+            }
+            match kind {
+                // Сноска внутри сноски не читается: формат их не допускает.
+                "note" if in_note => {}
+                "note" => {
+                    let mut blocks = Vec::new();
+                    for inner in n.descendants().filter(|c| {
+                        matches!(tag(*c), "p" | "h")
+                            && nearest(*c, &["note", "annotation"]) == Some(n)
+                    }) {
+                        let text = self.paragraph(inner, true)?;
+                        if !text.trim().is_empty() {
+                            blocks.push(text.trim().to_owned());
+                        }
+                    }
+                    if !blocks.is_empty() {
+                        self.notes.push(blocks);
+                        let mark = format!("[^{}]", self.notes.len());
+                        self.push(&mut s, &mark)?;
+                    }
+                }
                 "s" => {
                     let count = attr(n, "c").unwrap_or("1").parse::<usize>().map_err(|_| {
                         Message::new(
@@ -1036,37 +1086,39 @@ pub(super) fn open_document(data: &[u8]) -> Result<String> {
                             "Неверное количество пробелов в ODT.",
                         )
                     })?;
-                    if count > remaining.saturating_sub(s.len()) {
-                        return Err(Message::new(
-                            "The ODT text exceeds 6 MiB.",
-                            "Текст ODT больше 6 МиБ.",
-                        )
-                        .help(Topic::Limits));
-                    }
+                    self.remaining = self
+                        .remaining
+                        .checked_sub(count)
+                        .ok_or_else(odt_too_large)?;
                     s.extend(std::iter::repeat_n(' ', count));
                 }
-                _ => {
-                    let fragment = match tag(n) {
-                        "tab" => "\t",
-                        "line-break" => "\n",
-                        _ if n.is_text() => n.text().unwrap_or_default(),
-                        _ => continue,
-                    };
-                    if fragment.len() > remaining.saturating_sub(s.len()) {
-                        return Err(Message::new(
-                            "The ODT text exceeds 6 MiB.",
-                            "Текст ODT больше 6 МиБ.",
-                        )
-                        .help(Topic::Limits));
-                    }
-                    s.push_str(fragment);
-                }
+                "tab" => self.push(&mut s, "\t")?,
+                "line-break" => self.push(&mut s, "\n")?,
+                _ => self.push(&mut s, n.text().unwrap_or_default())?,
             }
         }
-        remaining = remaining.checked_sub(s.len()).ok_or_else(|| {
-            Message::new("The ODT text exceeds 6 MiB.", "Текст ODT больше 6 МиБ.")
-                .help(Topic::Limits)
-        })?;
+        Ok(s)
+    }
+}
+
+pub(super) fn open_document(data: &[u8]) -> Result<String> {
+    let xml = part(&mut package(data)?, "content.xml")?;
+    let doc = parse(&xml)?;
+    let mut parts = Vec::new();
+    let mut text = OpenText {
+        remaining: MAX_MARKDOWN,
+        notes: Vec::new(),
+    };
+    for p in doc.descendants().filter(|n| matches!(tag(*n), "p" | "h")) {
+        // Удалённый в режиме правок текст хранится в начале документа, а абзацы
+        // сносок и примечаний выводятся не как самостоятельные блоки.
+        if p.ancestors()
+            .skip(1)
+            .any(|a| matches!(tag(a), "tracked-changes" | "annotation" | "note"))
+        {
+            continue;
+        }
+        let s = text.paragraph(p, false)?;
         if s.trim().is_empty() {
             continue;
         }
@@ -1079,6 +1131,9 @@ pub(super) fn open_document(data: &[u8]) -> Result<String> {
         } else {
             parts.push(s);
         }
+    }
+    for (index, blocks) in text.notes.iter().enumerate() {
+        parts.push(note_definition(index + 1, blocks));
     }
     Ok(parts.join("\n\n"))
 }
