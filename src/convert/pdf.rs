@@ -12,8 +12,6 @@ use std::io::{self, Read};
 const FORM_DEPTH: usize = 12;
 const SMALL_FORM_BYTES: usize = 4096;
 const LARGE_FORM_BYTES: usize = 1 << 20;
-// Reading 1 MiB of form content this way takes about a tenth of a second.
-const LARGE_FORMS_BYTES: usize = 16 << 20;
 
 fn is_form(stream: &Stream) -> bool {
     stream.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Form")
@@ -40,7 +38,7 @@ fn small_form(form: &Stream) -> Option<Content> {
 
 // Only bypass a single call in unchanged coordinates with no text operators.
 // Even an empty text block may set the font or the leading before Do.
-fn form_link(doc: &Document, form: &Stream, large: &mut usize) -> Option<(ObjectId, bool)> {
+fn form_link(doc: &Document, form: &Stream) -> Option<(ObjectId, bool)> {
     let resources = form
         .dict
         .get_deref(b"Resources", doc)
@@ -48,20 +46,17 @@ fn form_link(doc: &Document, form: &Stream, large: &mut usize) -> Option<(Object
         .as_dict()
         .ok()?;
     let objects = resources.get_deref(b"XObject", doc).ok()?.as_dict().ok()?;
-    // A form above the small limit is never joined with its caller, but the
-    // form it calls still counts towards the depth. Skipping it here would
-    // hide the rest of the chain and lose the innermost text without an error.
-    // `large` bounds how much such content is read in one document.
-    let content = match small_form(form) {
-        Some(content) => content,
+    // A form above the small limit is never bypassed or joined, but the form
+    // it calls still counts towards the depth. Skipping it here would hide the
+    // rest of the chain and lose the innermost text without an error.
+    let (content, small) = match small_form(form) {
+        Some(content) => (content, true),
         None => {
-            let limit = LARGE_FORM_BYTES.min(*large);
-            let bytes = form.get_plain_content_with_limit(limit).ok()?;
-            *large -= bytes.len();
-            Content::decode_strict(&bytes).ok()?
+            let bytes = form.get_plain_content_with_limit(LARGE_FORM_BYTES).ok()?;
+            (Content::decode_strict(&bytes).ok()?, false)
         }
     };
-    let mut plain = untransformed(form);
+    let mut plain = small && untransformed(form);
     let mut child = None;
     let mut saves = 0;
     for op in content.operations {
@@ -154,10 +149,9 @@ fn compact_forms(doc: &mut Document) -> Result<()> {
         return Ok(());
     }
     // Keep this optional pass bounded. Follow each link once, without recursion.
-    let mut large = LARGE_FORMS_BYTES;
     let mut links: BTreeMap<_, _> = forms
         .take(1024)
-        .filter_map(|(id, form)| Some((id, form_link(doc, form, &mut large)?)))
+        .filter_map(|(id, form)| Some((id, form_link(doc, form)?)))
         .collect();
     // Independent figures are common. Only rewrite forms if a chain really
     // reaches the extractor's limit. The bounded walk also terminates on cycles.

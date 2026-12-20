@@ -126,30 +126,7 @@ enum Figures {
 }
 
 fn nested_figures(kind: Figures) -> Vec<u8> {
-    figures(kind, 0)
-}
-
-// `fillers` adds forms of 1 MiB that the page never draws. Each calls a form
-// of its own, so it is examined like a link of a chain.
-fn figures(kind: Figures, fillers: usize) -> Vec<u8> {
     fixture(&[""], |doc, _, font, pages| {
-        for _ in 0..fillers {
-            let inner = doc.add_object(Stream::new(
-                dictionary! {
-                    "Type" => "XObject", "Subtype" => "Form", "Resources" => dictionary! {},
-                },
-                Vec::new(),
-            ));
-            let mut content = b" ".repeat((1 << 20) - 6);
-            content.extend_from_slice(b"/In Do");
-            doc.add_object(Stream::new(
-                dictionary! {
-                    "Type" => "XObject", "Subtype" => "Form",
-                    "Resources" => dictionary! { "XObject" => dictionary! { "In" => inner } },
-                },
-                content,
-            ));
-        }
         let fonts = doc.add_object(dictionary! { "F1" => font });
         let forms: Vec<_> = (0..13).map(|_| doc.new_object_id()).collect();
         for (i, &id) in forms.iter().enumerate() {
@@ -355,12 +332,7 @@ fn width_ranges_are_expanded_within_a_document_budget() {
 
 // Blank padding brings one nested form to the given size and changes nothing else.
 fn padded_figures(form: usize, size: usize) -> Vec<u8> {
-    padded(&nested_figures(Figures::Labels), form, size, true)
-}
-
-// Without its label the form only calls the next one.
-fn padded(figures: &[u8], form: usize, size: usize, keep_label: bool) -> Vec<u8> {
-    let mut doc = Document::load_mem(figures).unwrap();
+    let mut doc = Document::load_mem(&nested_figures(Figures::Labels)).unwrap();
     let label = format!("(L{form}) Tj ET\n");
     let mut found = 0;
     for object in doc.objects.values_mut() {
@@ -368,16 +340,8 @@ fn padded(figures: &[u8], form: usize, size: usize, keep_label: bool) -> Vec<u8>
             && let Ok(text) = String::from_utf8(stream.content.clone())
             && text.contains(&label)
         {
-            let text = if keep_label {
-                text.as_str()
-            } else {
-                "/Next Do"
-            };
             let padding = " ".repeat(size - text.len());
-            let padded = match text.split_once(&label) {
-                Some((before, after)) => format!("{before}{label}{padding}{after}"),
-                None => format!("{padding}{text}"),
-            };
+            let padded = text.replace(&label, &format!("{label}{padding}"));
             assert_eq!(padded.len(), size);
             stream.set_plain_content(padded.into_bytes());
             found += 1;
@@ -685,42 +649,4 @@ fn unusual_but_whole_compressed_content_is_read() {
         });
         assert_eq!(convert("pdf", &bytes).unwrap().markdown, blank);
     }
-}
-
-fn words(pdf: &[u8]) -> String {
-    let markdown = convert("pdf", pdf).unwrap().markdown;
-    markdown.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-#[test]
-fn large_form_that_only_calls_the_next_one_does_not_count_as_a_level() {
-    // Twelve labelled forms that cannot be joined are as deep as the
-    // extractor follows. A form on top of them that draws nothing itself is
-    // bypassed whatever its size.
-    let labels = figures(Figures::DifferentFonts, 0);
-    for size in [8, 4096, 4097, 1 << 20] {
-        assert_eq!(
-            words(&padded(&labels, 0, size, false)),
-            "TOP L1 L2 L3 L4 L5 L6 L7 L8 L9 L10 L11 L12 BOTTOM",
-            "form of {size} bytes"
-        );
-    }
-}
-
-#[test]
-fn large_forms_are_followed_within_a_document_budget() {
-    // Following large forms is bounded by 16 MiB of their content in one
-    // document. Fifteen forms of 1 MiB leave room for the one in the chain.
-    // After sixteen that form is skipped as before, and the chain looks
-    // shorter than it is.
-    let within = padded(&figures(Figures::Labels, 15), 0, 4097, true);
-    assert_eq!(
-        words(&within),
-        "TOP L0 L1 L2 L3 L4 L5 L6 L7 L8 L9 L10 L11 L12 BOTTOM"
-    );
-    let beyond = padded(&figures(Figures::Labels, 16), 0, 4097, true);
-    assert_eq!(
-        words(&beyond),
-        "TOP L0 L1 L2 L3 L4 L5 L6 L7 L8 L9 L10 L11 BOTTOM"
-    );
 }
