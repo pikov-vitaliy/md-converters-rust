@@ -70,6 +70,22 @@ impl<'de> Visitor<'de> for &mut Reader {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
         let mut object = Map::new();
         while let Some(key) = map.next_key::<String>()? {
+            // Так serde_json передаёт число, сохраняя его цифры. Обычный объект
+            // с таким же ключом отличается видом значения.
+            if object.is_empty() && key == NUMBER {
+                match map.next_value_seed(NumberText(&mut *self))? {
+                    Scalar::Number(digits) => {
+                        return digits
+                            .parse::<serde_json::Number>()
+                            .map(Value::Number)
+                            .map_err(A::Error::custom);
+                    }
+                    Scalar::Other(value) => {
+                        object.insert(key, value);
+                        continue;
+                    }
+                }
+            }
             match object.entry(key) {
                 Entry::Vacant(slot) => {
                     slot.insert(map.next_value_seed(&mut *self)?);
@@ -113,5 +129,63 @@ impl<'de> Visitor<'de> for &mut Reader {
 
     fn visit_str<E>(self, value: &str) -> Result<Value, E> {
         Ok(value.into())
+    }
+}
+
+const NUMBER: &str = "$serde_json::private::Number";
+
+enum Scalar {
+    Number(String),
+    Other(Value),
+}
+
+struct NumberText<'a>(&'a mut Reader);
+
+impl<'de> DeserializeSeed<'de> for NumberText<'_> {
+    type Value = Scalar;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Scalar, D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+// Число приходит готовой строкой, строка JSON – заимствованным текстом.
+impl<'de> Visitor<'de> for NumberText<'_> {
+    type Value = Scalar;
+
+    fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str("a JSON value")
+    }
+
+    fn visit_string<E>(self, value: String) -> Result<Scalar, E> {
+        Ok(Scalar::Number(value))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Scalar, A::Error> {
+        self.0.visit_map(map).map(Scalar::Other)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Scalar, A::Error> {
+        self.0.visit_seq(seq).map(Scalar::Other)
+    }
+
+    fn visit_unit<E>(self) -> Result<Scalar, E> {
+        Ok(Scalar::Other(Value::Null))
+    }
+
+    fn visit_bool<E>(self, value: bool) -> Result<Scalar, E> {
+        Ok(Scalar::Other(value.into()))
+    }
+
+    fn visit_i64<E>(self, value: i64) -> Result<Scalar, E> {
+        Ok(Scalar::Other(value.into()))
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<Scalar, E> {
+        Ok(Scalar::Other(value.into()))
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<Scalar, E> {
+        Ok(Scalar::Other(value.into()))
     }
 }

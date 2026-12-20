@@ -284,6 +284,55 @@ fn json_scalars_and_ranges_keep_their_meaning() {
 }
 
 #[test]
+fn json_numbers_keep_their_digits() {
+    assert_eq!(
+        markdown(
+            "json",
+            r#"[{"name":"ООО Ромашка","account":40702810900000012345,"balance":1250.10}]"#
+        ),
+        "| name | account | balance |\n| --- | --- | --- |\n| ООО Ромашка | 40702810900000012345 | 1250.10 |\n"
+    );
+    assert_eq!(
+        markdown(
+            "json",
+            r#"{"account":40702810900000012345,"wei":1000000000000000000001}"#
+        ),
+        "```json\n{\n  \"account\": 40702810900000012345,\n  \"wei\": 1000000000000000000001\n}\n```\n"
+    );
+    assert_eq!(
+        markdown("json", r#"[{"sum":123456789012345.67}]"#),
+        "| sum |\n| --- |\n| 123456789012345.67 |\n"
+    );
+    // Обычный объект с таким ключом остаётся объектом, а строка – строкой.
+    assert_eq!(
+        markdown("json", r#"{"$serde_json::private::Number":"12"}"#),
+        "```json\n{\n  \"$serde_json::private::Number\": \"12\"\n}\n```\n"
+    );
+    assert_eq!(
+        markdown(
+            "json",
+            r#"{"$serde_json::private::Number":{"a":1},"b":[2.50]}"#
+        ),
+        "```json\n{\n  \"$serde_json::private::Number\": {\n    \"a\": 1\n  },\n  \"b\": [\n    2.50\n  ]\n}\n```\n"
+    );
+    // Значение не меняется, показатель степени записывается со знаком.
+    assert_eq!(
+        markdown("json", "[-0, 1e2, 1E-7, 0.10]"),
+        "```json\n[\n  -0,\n  1e+2,\n  1e-7,\n  0.10\n]\n```\n"
+    );
+    let msg = error("json", r#"{"a":1.5,"a":2}"#);
+    assert!(
+        msg.contains("повторяется ключ") && msg.contains("строку 1, позицию 12."),
+        "{msg}"
+    );
+    let msg = error(
+        "json",
+        r#"{"$serde_json::private::Number":1,"$serde_json::private::Number":2}"#,
+    );
+    assert!(msg.contains("повторяется ключ"), "{msg}");
+}
+
+#[test]
 fn notebook_uses_the_same_checks_and_preserves_valid_cells() {
     let msg = error("ipynb", r#"{"cells":[{"source":"а","source":"б"}]}"#);
     assert!(

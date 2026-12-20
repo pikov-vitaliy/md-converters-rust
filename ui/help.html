@@ -46,6 +46,7 @@
         <p>PDFs need a text layer. Use an OCR tool first for scans. Check the reading order in tables and columns.</p>
         <p>Images, macros and email attachments are skipped. Word and ODT footnotes are kept as <code>[^1]</code> markers with their text at the end of the document. Comments, Word headers and footers, and text deleted with tracked changes are skipped. Speaker notes follow the text of their slide. Formulas are not recalculated. Negative Excel date values stay numeric. Each archive becomes one document. Nested archives are skipped.</p>
         <p>A leading Excel directive such as <code>sep=;</code> sets the CSV delimiter. Quote it if it belongs in the data.</p>
+        <p>JSON numbers keep the digits written in the file.</p>
         <p>If a text file looks like binary data, check its format or save it as UTF-8. For XML, check matching tags and quotes around attributes.</p>
         <details id="tableHelp" name="inputHelp"><summary>Fix CSV or TSV errors</summary>
           <p>Open the original in a text editor. At least one cell needs a value. Zero counts as a value.</p>
