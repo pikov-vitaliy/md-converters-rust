@@ -3805,6 +3805,77 @@ fn bare_pre_keeps_the_text_of_nested_markup_only() {
 }
 
 #[test]
+fn html_table_spans_keep_values_under_their_headers() {
+    assert_eq!(
+        md(
+            "html",
+            br#"<table><tr><th>Kind</th><th>Item</th><th>Cost</th></tr><tr><th colspan="2">Total</th><td>12</td></tr></table>"#
+        ),
+        "| Kind  | Item | Cost |\n| ----- | ---- | ---- |\n| Total |      | 12   |\n"
+    );
+    assert_eq!(
+        md(
+            "html",
+            br#"<table><tr><th rowspan="2">A</th><td>B</td></tr><tr><td>C</td></tr><tr><th>D</th><td>E</td></tr></table>"#
+        ),
+        "| A | B |\n| - | - |\n|   | C |\n| D | E |\n"
+    );
+    // Ячейка на две строки и два столбца посередине таблицы.
+    assert_eq!(
+        md(
+            "html",
+            br#"<table><tr><th>H1</th><th>H2</th><th>H3</th><th>H4</th></tr><tr><th>r1</th><td rowspan="2" colspan="2">X</td><td>a</td></tr><tr><th>r2</th><td>b</td></tr><tr><th>r3</th><td>1</td><td>2</td><td>3</td></tr></table>"#
+        ),
+        "| H1 | H2 | H3 | H4 |\n| -- | -- | -- | -- |\n| r1 | X  |    | a  |\n| r2 |    |    | b  |\n| r3 | 1  | 2  | 3  |\n"
+    );
+    // Неверные и нулевые значения читаются как одна ячейка.
+    assert_eq!(
+        md(
+            "html",
+            br#"<table><tr><th>A</th><th>B</th></tr><tr><th colspan="0">x</th><td rowspan="-3">y</td></tr><tr><th colspan="two">z</th><td>w</td></tr></table>"#
+        ),
+        "| A | B |\n| - | - |\n| x | y |\n| z | w |\n"
+    );
+    // Значения больше допустимых в HTML урезаются: одна ячейка занимает не больше 1000 столбцов.
+    let wide = md(
+        "html",
+        br#"<table><tr><th>A</th><td>B</td></tr><tr><th colspan="70000" rowspan="60000">x</th><td>y</td></tr></table>"#,
+    );
+    let lines: Vec<&str> = wide.lines().collect();
+    assert_eq!(lines.len(), 3, "{}", wide.len());
+    assert_eq!(lines[2].matches('|').count(), 1002);
+    assert!(lines[2].starts_with("| x |") && lines[2].ends_with("| y |"));
+    // Таблица шире предела ячеек не резервирует память под объединения: её выводит
+    // библиотека, как раньше, со своим правилом «в строках данных только <td>».
+    let mut page = String::from("<table><tr><th>A</th><td>B</td></tr>");
+    for _ in 0..300 {
+        page.push_str(r#"<tr><th colspan="1000">k</th><td>v</td></tr>"#);
+    }
+    page.push_str("</table>");
+    let huge = md("html", page.as_bytes());
+    assert_eq!(huge, format!("| A |\n| - |\n{}", "| v |\n".repeat(300)));
+}
+
+#[test]
+fn html_table_with_a_long_cell_is_not_padded_beyond_the_size_limit() {
+    let long = "x".repeat(7000);
+    let mut page =
+        format!("<table><tr><th>Key</th><th>Value</th></tr><tr><th>{long}</th><td>b</td></tr>");
+    for _ in 0..1000 {
+        page.push_str("<tr><th>key</th><td>12</td></tr>");
+    }
+    page.push_str("</table>");
+    let result = md("html", page.as_bytes());
+    assert_eq!(
+        result,
+        format!(
+            "| Key | Value |\n| --- | --- |\n| {long} | b |\n{}",
+            "| key | 12 |\n".repeat(1000)
+        )
+    );
+}
+
+#[test]
 fn mail_keeps_equal_parts_and_leaves_out_html_attachments() {
     let report = mime(
         "Content-Type: text/html; charset=utf-8\r\nContent-Disposition: attachment; filename=\"report.html\"",

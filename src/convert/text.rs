@@ -269,6 +269,16 @@ fn table_rows(table: &Node<'_>, visit: &mut dyn FnMut(&Node<'_>)) {
     }
 }
 
+// Число из colspan или rowspan. Пустое, нулевое и неверное значение – одна ячейка.
+fn span(cell: &Node<'_>, name: &str, most: usize) -> usize {
+    cell.attr(name)
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .map_or(1, |count| count.clamp(1, most))
+}
+
+// До этого числа знаков таблица с заголовками строк выравнивается пробелами.
+const ALIGNED_TABLE_CHARS: usize = 1 << 20;
+
 // Библиотека берёт в строку заголовка только <th>, а в строки данных только <td>.
 // Таблицу с заголовками строк собираем сами: в каждой строке все ячейки по порядку.
 // Остальные таблицы, в том числе вложенные в ячейку, выводит библиотека.
@@ -295,28 +305,66 @@ fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<Handle
     if !row_headers {
         return handlers.fallback(element);
     }
-    let mut rows = Vec::new();
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    // Для каждого столбца: сколько следующих строк ещё занято ячейкой сверху (rowspan).
+    let mut covered: Vec<usize> = Vec::new();
+    let mut total = 0usize;
+    let mut too_large = false;
     table_rows(element.node, &mut |row| {
-        let cells: Vec<String> = row
-            .children()
+        let cells = row.children();
+        let cells: Vec<_> = cells
             .iter()
             .filter(|cell| named(cell, &["td", "th"]))
-            .map(|cell| {
-                let text = handlers
-                    .handle(&cell, Context::BLOCK)
-                    .map(|result| result.content)
-                    .unwrap_or_default();
-                let line = trim_cell(&text)
-                    .replace('\r', "")
-                    .replace('\n', " ")
-                    .replace('|', "\\|");
-                trim_cell(&line).to_owned()
-            })
             .collect();
-        if !cells.is_empty() {
-            rows.push(cells);
+        if cells.is_empty() || too_large {
+            return;
         }
+        let mut line: Vec<String> = Vec::new();
+        for cell in cells {
+            // Столбцы, занятые ячейками сверху, остаются пустыми.
+            while covered.get(line.len()).is_some_and(|left| *left > 0) {
+                covered[line.len()] -= 1;
+                line.push(String::new());
+            }
+            let (wide, tall) = (span(&cell, "colspan", 1000), span(&cell, "rowspan", 65_534));
+            // Проверяется до создания пустых ячеек объединения.
+            if total + line.len() + wide > MAX_CELLS {
+                too_large = true;
+                return;
+            }
+            let text = handlers
+                .handle(&cell, Context::BLOCK)
+                .map(|result| result.content)
+                .unwrap_or_default();
+            let text = trim_cell(&text)
+                .replace('\r', "")
+                .replace('\n', " ")
+                .replace('|', "\\|");
+            let column = line.len();
+            line.push(trim_cell(&text).to_owned());
+            // Объединённая по горизонтали ячейка занимает несколько столбцов.
+            line.extend(std::iter::repeat_n(String::new(), wide - 1));
+            if covered.len() < line.len() {
+                covered.resize(line.len(), 0);
+            }
+            covered[column..line.len()].fill(tall - 1);
+        }
+        // Справа от последней ячейки строки тоже бывают столбцы, занятые сверху.
+        let last = covered
+            .iter()
+            .rposition(|left| *left > 0)
+            .map_or(0, |i| i + 1);
+        while line.len() < last {
+            let column = line.len();
+            covered[column] = covered[column].saturating_sub(1);
+            line.push(String::new());
+        }
+        total += line.len();
+        rows.push(line);
     });
+    if too_large {
+        return handlers.fallback(element);
+    }
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let mut widths = vec![1; columns];
     for row in &rows {
@@ -334,18 +382,29 @@ fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<Handle
             out.push_str("\n\n");
         }
     }
+    // Столбцы выравниваются пробелами, как у библиотеки. Одна длинная ячейка добавила бы
+    // столько же пробелов каждой строке, поэтому большая таблица выводится без них.
+    let line = widths.iter().sum::<usize>().saturating_add(3 * columns + 2);
+    let aligned = line.saturating_mul(rows.len() + 1) <= ALIGNED_TABLE_CHARS;
     for (index, row) in rows.iter().enumerate() {
         out.push('|');
         for (column, width) in widths.iter().enumerate() {
             let cell = row.get(column).map_or("", String::as_str);
-            let pad = width - cell.chars().count();
+            let pad = if aligned {
+                width - cell.chars().count()
+            } else {
+                0
+            };
             out.push_str(&format!(" {cell}{} |", " ".repeat(pad)));
         }
         out.push('\n');
         if index == 0 {
             out.push('|');
             for width in &widths {
-                out.push_str(&format!(" {} |", "-".repeat(*width)));
+                out.push_str(&format!(
+                    " {} |",
+                    "-".repeat(if aligned { *width } else { 3 })
+                ));
             }
             out.push('\n');
         }
