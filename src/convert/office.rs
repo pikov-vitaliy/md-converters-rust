@@ -94,24 +94,30 @@ impl Branches {
         if alternates.is_empty() {
             return Self::default();
         }
-        // Читаемая ветвь содержит непустой текст во фрагменте: фрагмент лежит
-        // внутри ветви либо сама ветвь лежит внутри фрагмента.
+        // Читаемая ветвь содержит непустой текст во фрагменте или в поле слайда:
+        // фрагмент лежит внутри ветви либо сама ветвь лежит внутри фрагмента.
+        // Отдельно отмечены ветви, где есть не только пробелы: абзац из одних
+        // пробелов в результат не попадает.
         let mut readable = HashSet::new();
+        let mut visible = HashSet::new();
         for t in doc
             .descendants()
             .filter(|n| tag(*n) == "t" && n.text().is_some_and(|s| !s.is_empty()))
         {
-            let mut choices = Vec::new();
+            let mut branches = Vec::new();
             let mut in_run = false;
             for a in t.ancestors().skip(1) {
                 match tag(a) {
-                    "Choice" => choices.push(a.id()),
-                    "r" => in_run = true,
+                    "Choice" | "Fallback" => branches.push(a.id()),
+                    "r" | "fld" => in_run = true,
                     _ => {}
                 }
             }
             if in_run {
-                readable.extend(choices);
+                if t.text().is_some_and(|s| !s.trim().is_empty()) {
+                    visible.extend(branches.iter().copied());
+                }
+                readable.extend(branches);
             }
         }
         let mut skipped = HashSet::new();
@@ -121,10 +127,17 @@ impl Branches {
                     .children()
                     .filter(|n| matches!(tag(*n), "Choice" | "Fallback"))
             };
-            // Первая Choice с текстом, иначе Fallback, иначе первая Choice.
-            let chosen = branches()
-                .find(|n| tag(*n) == "Choice" && readable.contains(&n.id()))
-                .or_else(|| branches().find(|n| tag(*n) == "Fallback"))
+            let choice = |texts: &HashSet<NodeId>| {
+                branches().find(|n| tag(*n) == "Choice" && texts.contains(&n.id()))
+            };
+            let fallback = || branches().find(|n| tag(*n) == "Fallback");
+            // Первая Choice с видимым текстом, иначе Fallback с видимым текстом,
+            // иначе первая Choice с пробелами (это может быть пробел между словами),
+            // иначе Fallback, иначе первая Choice.
+            let chosen = choice(&visible)
+                .or_else(|| fallback().filter(|n| visible.contains(&n.id())))
+                .or_else(|| choice(&readable))
+                .or_else(fallback)
                 .or_else(|| branches().next());
             skipped.extend(branches().filter(|n| Some(*n) != chosen).map(|n| n.id()));
         }

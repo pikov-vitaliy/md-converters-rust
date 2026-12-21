@@ -2048,6 +2048,59 @@ fn odt_note_text_counts_towards_the_size_limit() {
 }
 
 #[test]
+fn alternate_content_prefers_the_branch_with_visible_text() {
+    let two = |choice: &str, old: &str| {
+        format!(
+            r#"<mc:AlternateContent><mc:Choice Requires="x">{choice}</mc:Choice><mc:Fallback>{old}</mc:Fallback></mc:AlternateContent>"#
+        )
+    };
+    let space = r#"<w:p><w:r><w:t xml:space="preserve"> </w:t></w:r></w:p>"#;
+    let space_run = r#"<w:r><w:t xml:space="preserve"> </w:t></w:r>"#;
+    expect_all(
+        "docx",
+        &[
+            (
+                "Choice из одного пробела, текст в Fallback",
+                docx(&(para("A") + &two(space, &para("Old")))),
+                "A\n\nOld\n",
+            ),
+            (
+                "пробел между словами в Choice, в Fallback текста нет",
+                docx(&format!(
+                    "<w:p><w:r><w:t>A</w:t></w:r>{}<w:r><w:t>B</w:t></w:r></w:p>",
+                    two(space_run, "<w:r><w:pict/></w:r>")
+                )),
+                "A B\n",
+            ),
+        ],
+    );
+    let field = r#"<a:p><a:fld id="{3020C398-20AD-43DC-A20B-0866D5E35C2F}" type="datetime1"><a:t>2026</a:t></a:fld></a:p>"#;
+    expect_all(
+        "pptx",
+        &[
+            (
+                "поле с текстом в Choice, рисунок в Fallback",
+                pptx(&[shape(&slide_para("Anchor")) + &two(&shape(field), "<p:pic/>")]),
+                "## Slide 1\n\nAnchor\n\n2026\n",
+            ),
+            (
+                "поле с текстом в Choice, другой текст в Fallback",
+                pptx(&[
+                    shape(&slide_para("Anchor")) + &two(&shape(field), &shape(&slide_para("Old")))
+                ]),
+                "## Slide 1\n\nAnchor\n\n2026\n",
+            ),
+            (
+                "Choice из одного пробела, текст в Fallback",
+                pptx(&[shape(&slide_para("Anchor"))
+                    + &two(&shape(&slide_para(" ")), &shape(&slide_para("Old")))]),
+                "## Slide 1\n\nAnchor\n\nOld\n",
+            ),
+        ],
+    );
+}
+
+#[test]
 fn word_edge_cases_found_in_review_keep_their_shape() {
     let run = |text: &str| format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#);
     let blank_note = r#"<w:p><w:r><w:t xml:space="preserve"> </w:t></w:r></w:p>"#;
