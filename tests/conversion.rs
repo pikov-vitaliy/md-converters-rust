@@ -3917,6 +3917,10 @@ fn bare_pre_keeps_the_text_of_nested_markup_only() {
         ),
         "```\nlet a = 2 * 3;\n*bold* `tick`\n```\n"
     );
+    // Пустые строки в конце листинга остаются, заданы они переводами строк или тегами.
+    assert_eq!(md("html", b"<pre>a\n\n\n</pre>"), "```\na\n\n\n```\n");
+    assert_eq!(md("html", b"<pre>a<br><br></pre>"), "```\na\n\n```\n");
+    assert_eq!(md("html", b"<pre>a\n</pre>"), "```\na\n```\n");
     // Текст из тегов, которые очистка убирает вместе с содержимым, в листинг не попадает.
     assert_eq!(
         md("html", b"<pre>a<script>alert(1)</script>b</pre>"),

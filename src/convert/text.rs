@@ -513,7 +513,10 @@ fn bare_pre(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult>
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '#'))
         })
         .unwrap_or("");
-    Some(format!("\n\n{}\n\n", code(&text, language)).into())
+    // Пустые строки в конце листинга – его часть, поэтому текст не обрезается.
+    let fence = fence(&text);
+    let end = if text.ends_with('\n') { "" } else { "\n" };
+    Some(format!("\n\n{fence}{language}\n{text}{end}{fence}\n\n").into())
 }
 
 // Элементы, содержимое которых разбор HTML читает как сырой текст или отдельное дерево.
@@ -638,9 +641,14 @@ fn markdown_from_html(input: &str) -> Result<String> {
         })
 }
 
-fn code(text: &str, language: &str) -> String {
+// Ограждение блока кода: длиннее самой длинной цепочки обратных кавычек в тексте.
+fn fence(text: &str) -> String {
     let run = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-    let fence = "`".repeat((run + 1).max(3));
+    "`".repeat((run + 1).max(3))
+}
+
+fn code(text: &str, language: &str) -> String {
+    let fence = fence(text);
     format!(
         "{fence}{language}\n{}\n{fence}",
         text.trim_end_matches('\n')
