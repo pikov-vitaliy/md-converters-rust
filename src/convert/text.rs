@@ -257,23 +257,30 @@ fn named(node: &Node<'_>, names: &[&str]) -> bool {
 }
 
 // Строки таблицы по порядку: из разделов и лежащие прямо в таблице.
-fn table_rows(table: &Node<'_>, visit: &mut dyn FnMut(&Node<'_>)) {
-    for child in table.children().iter() {
+// Второе значение – номер группы строк: раздела таблицы либо строк вне разделов.
+fn table_rows(table: &Node<'_>, visit: &mut dyn FnMut(&Node<'_>, usize)) {
+    for (index, child) in table.children().iter().enumerate() {
         if named(&child, &["thead", "tbody", "tfoot"]) {
             for row in child.children().iter().filter(|row| named(row, &["tr"])) {
-                visit(&row);
+                visit(&row, index + 1);
             }
         } else if named(&child, &["tr"]) {
-            visit(&child);
+            visit(&child, 0);
         }
     }
 }
 
-// Число из colspan или rowspan. Пустое, нулевое и неверное значение – одна ячейка.
-fn span(cell: &Node<'_>, name: &str, most: usize) -> usize {
-    cell.attr(name)
+// Число из colspan или rowspan. Пустое и неверное значение – одна ячейка,
+// нулевое – значение `zero`: rowspan="0" тянется до конца своей группы строк.
+fn span(cell: &Node<'_>, name: &str, zero: usize, most: usize) -> usize {
+    match cell
+        .attr(name)
         .and_then(|value| value.trim().parse::<usize>().ok())
-        .map_or(1, |count| count.clamp(1, most))
+    {
+        None => 1,
+        Some(0) => zero,
+        Some(count) => count.min(most),
+    }
 }
 
 // До этого числа знаков таблица с заголовками строк выравнивается пробелами.
@@ -293,7 +300,7 @@ fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<Handle
     // Заголовок строки: <th> рядом с <td> либо <th> ниже первой строки.
     let mut seen = 0;
     let mut row_headers = false;
-    table_rows(element.node, &mut |row| {
+    table_rows(element.node, &mut |row, _| {
         let cells = row.children();
         let headers = cells.iter().any(|cell| named(&cell, &["th"]));
         let data = cells.iter().any(|cell| named(&cell, &["td"]));
@@ -305,33 +312,42 @@ fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<Handle
     if !row_headers {
         return handlers.fallback(element);
     }
+    // Сетка таблицы: ячейки стоят в своих столбцах с учётом colspan и rowspan.
     let mut rows: Vec<Vec<String>> = Vec::new();
+    // Те же строки без сетки: по одной ячейке на элемент. Так таблица выводится,
+    // когда сетка вышла бы больше предела ячеек: ни одно значение не теряется.
+    let mut plain: Vec<Vec<String>> = Vec::new();
     // Для каждого столбца: сколько следующих строк ещё занято ячейкой сверху (rowspan).
     let mut covered: Vec<usize> = Vec::new();
-    let mut total = 0usize;
+    let mut group = 0;
+    let mut widest = 0usize;
     let mut too_large = false;
-    table_rows(element.node, &mut |row| {
+    table_rows(element.node, &mut |row, section| {
+        // Объединение по вертикали кончается вместе со своим разделом таблицы.
+        if section != group {
+            group = section;
+            covered.clear();
+        }
         let cells = row.children();
         let cells: Vec<_> = cells
             .iter()
             .filter(|cell| named(cell, &["td", "th"]))
             .collect();
-        if cells.is_empty() || too_large {
+        if cells.is_empty() {
+            // Пустая строка тоже занимает одну строку каждого объединения.
+            for left in &mut covered {
+                *left = left.saturating_sub(1);
+            }
             return;
         }
+        // Предел считается по прямоугольнику: самая широкая строка на число строк.
+        // Проверяется до создания пустых ячеек.
+        let fits = |width: usize, rows: &Vec<Vec<String>>| {
+            widest.max(width).saturating_mul(rows.len() + 1) <= MAX_CELLS
+        };
         let mut line: Vec<String> = Vec::new();
+        let mut texts = Vec::with_capacity(cells.len());
         for cell in cells {
-            // Столбцы, занятые ячейками сверху, остаются пустыми.
-            while covered.get(line.len()).is_some_and(|left| *left > 0) {
-                covered[line.len()] -= 1;
-                line.push(String::new());
-            }
-            let (wide, tall) = (span(&cell, "colspan", 1000), span(&cell, "rowspan", 65_534));
-            // Проверяется до создания пустых ячеек объединения.
-            if total + line.len() + wide > MAX_CELLS {
-                too_large = true;
-                return;
-            }
             let text = handlers
                 .handle(&cell, Context::BLOCK)
                 .map(|result| result.content)
@@ -340,8 +356,24 @@ fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<Handle
                 .replace('\r', "")
                 .replace('\n', " ")
                 .replace('|', "\\|");
+            let text = trim_cell(&text).to_owned();
+            texts.push(text.clone());
+            if too_large {
+                continue;
+            }
+            // Столбцы, занятые ячейками сверху, остаются пустыми.
+            while covered.get(line.len()).is_some_and(|left| *left > 0) {
+                covered[line.len()] -= 1;
+                line.push(String::new());
+            }
+            let wide = span(&cell, "colspan", 1, 1000);
+            let tall = span(&cell, "rowspan", 65_534, 65_534);
+            if !fits(line.len() + wide, &rows) {
+                too_large = true;
+                continue;
+            }
             let column = line.len();
-            line.push(trim_cell(&text).to_owned());
+            line.push(text);
             // Объединённая по горизонтали ячейка занимает несколько столбцов.
             line.extend(std::iter::repeat_n(String::new(), wide - 1));
             if covered.len() < line.len() {
@@ -349,22 +381,28 @@ fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<Handle
             }
             covered[column..line.len()].fill(tall - 1);
         }
+        plain.push(texts);
+        if too_large {
+            return;
+        }
         // Справа от последней ячейки строки тоже бывают столбцы, занятые сверху.
         let last = covered
             .iter()
             .rposition(|left| *left > 0)
             .map_or(0, |i| i + 1);
+        if !fits(last, &rows) {
+            too_large = true;
+            return;
+        }
         while line.len() < last {
             let column = line.len();
             covered[column] = covered[column].saturating_sub(1);
             line.push(String::new());
         }
-        total += line.len();
+        widest = widest.max(line.len());
         rows.push(line);
     });
-    if too_large {
-        return handlers.fallback(element);
-    }
+    let rows = if too_large { plain } else { rows };
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let mut widths = vec![1; columns];
     for row in &rows {

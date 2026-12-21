@@ -3937,15 +3937,67 @@ fn html_table_spans_keep_values_under_their_headers() {
     assert_eq!(lines.len(), 3, "{}", wide.len());
     assert_eq!(lines[2].matches('|').count(), 1002);
     assert!(lines[2].starts_with("| x |") && lines[2].ends_with("| y |"));
-    // Таблица шире предела ячеек не резервирует память под объединения: её выводит
-    // библиотека, как раньше, со своим правилом «в строках данных только <td>».
+    // Сетка больше предела ячеек не строится: таблица выводится по одной ячейке на
+    // элемент, без пустых ячеек объединений, и ни одно значение не теряется.
     let mut page = String::from("<table><tr><th>A</th><td>B</td></tr>");
     for _ in 0..300 {
         page.push_str(r#"<tr><th colspan="1000">k</th><td>v</td></tr>"#);
     }
     page.push_str("</table>");
-    let huge = md("html", page.as_bytes());
-    assert_eq!(huge, format!("| A |\n| - |\n{}", "| v |\n".repeat(300)));
+    assert_eq!(
+        md("html", page.as_bytes()),
+        format!("| A | B |\n| - | - |\n{}", "| k | v |\n".repeat(300))
+    );
+    // Предел считается по прямоугольнику: самая широкая строка на число строк.
+    let mut page = String::from(r#"<table><tr><th colspan="1000">Head</th><td>Value</td></tr>"#);
+    for _ in 0..250 {
+        page.push_str("<tr><th>Name</th><td>Item</td></tr>");
+    }
+    page.push_str("</table>");
+    assert_eq!(
+        md("html", page.as_bytes()),
+        format!(
+            "| Head | Value |\n| ---- | ----- |\n{}",
+            "| Name | Item  |\n".repeat(250)
+        )
+    );
+    // Ниже предела та же таблица выводится сеткой: 1001 столбец на 249 строк.
+    let mut page = String::from(r#"<table><tr><th colspan="1000">Head</th><td>Value</td></tr>"#);
+    for _ in 0..248 {
+        page.push_str("<tr><th>Name</th><td>Item</td></tr>");
+    }
+    page.push_str("</table>");
+    let grid = md("html", page.as_bytes());
+    assert_eq!(grid.lines().count(), 250);
+    assert!(grid.lines().all(|line| line.matches('|').count() == 1002));
+}
+
+#[test]
+fn html_table_row_spans_end_with_their_rows_and_sections() {
+    // Пустая строка тоже занимает строку объединения.
+    assert_eq!(
+        md(
+            "html",
+            br#"<table><tr><th rowspan="2">A</th><td rowspan="2">B</td></tr><tr></tr><tr><th>C</th><td>D</td></tr></table>"#
+        ),
+        "| A | B |\n| - | - |\n| C | D |\n"
+    );
+    // Объединение не переходит из заголовка таблицы в её тело.
+    assert_eq!(
+        md(
+            "html",
+            br#"<table><thead><tr><th rowspan="2">A</th><th>B</th></tr></thead><tbody><tr><th>C</th><td>D</td></tr></tbody></table>"#
+        ),
+        "| A | B |\n| - | - |\n| C | D |\n"
+    );
+    // rowspan="0" – до конца своей группы строк.
+    assert_eq!(
+        md(
+            "html",
+            br#"<table><tbody><tr><th rowspan="0">A</th><td>1</td></tr><tr><td>2</td></tr><tr><td>3</td></tr></tbody><tbody><tr><th>B</th><td>4</td></tr></tbody></table>"#
+        ),
+        "| A | 1 |\n| - | - |\n|   | 2 |\n|   | 3 |\n| B | 4 |\n"
+    );
 }
 
 #[test]
