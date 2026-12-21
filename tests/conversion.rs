@@ -2565,6 +2565,20 @@ fn note_mark_on_an_indented_code_line_keeps_its_colon() {
     let markdown = md("odt", &continued(3));
     assert_eq!(markdown, "Start\n   [^1]\\: text\n\n[^1]: Note\n");
     assert_eq!(labels(&markdown), 1);
+    // Две отметки: первой черта не нужна, второй нужна. Место второй считается в тексте,
+    // где первая защита уже убрана.
+    let second = odt_note("2", "<text:p>Second</text:p>");
+    let markdown = md(
+        "odt",
+        &odt(&format!(
+            r#"<text:p>Start&#13;<text:s text:c="4"/>{note}: a&#13;&#13;{second}: b</text:p>"#
+        )),
+    );
+    assert_eq!(
+        markdown,
+        "Start\n    [^1]: a\n\n[^2]\\: b\n\n[^1]: Note\n\n[^2]: Second\n"
+    );
+    assert_eq!(labels(&markdown), 2);
     for (data, expected) in [
         (heading(3), "# Start\n\n   [^1]\\: text\n\n[^1]: Note\n"),
         (paragraph(3), "Start\n\n   [^1]\\: text\n\n[^1]: Note\n"),
@@ -4568,6 +4582,11 @@ fn xhtml_and_xml_take_the_encoding_only_from_the_xml_declaration() {
             FALLBACK_1251,
         ),
         (
+            "версия не из цифр",
+            r#"<?xml version="1.x" encoding="koi8-r"?>"#,
+            FALLBACK_1251,
+        ),
+        (
             "объявление без «?>»",
             r#"<?xml version="1.0" encoding="koi8-r">"#,
             FALLBACK_1251,
@@ -4592,6 +4611,7 @@ fn xhtml_and_xml_take_the_encoding_only_from_the_xml_declaration() {
                 | "недопустимое имя кодировки"
                 | "атрибут корневого элемента"
                 | "неверная версия"
+                | "версия не из цифр"
                 | "объявление без «?>»"
                 | "неверное значение standalone"
                 | "лишний атрибут"
