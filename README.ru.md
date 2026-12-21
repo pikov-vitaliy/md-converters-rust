@@ -4,7 +4,7 @@
 
 Перетащите документ в окно, проверьте Markdown рядом с предварительным просмотром и сохраните результат. Для работы с файлами подключение к интернету не требуется.
 
-**[Установить для Windows 11 x64](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.3/md-converters-rust-1.0.3-setup-x64.exe)** · **[Скачать ZIP для Windows 11 x64](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.3/md-converters-rust-1.0.3-windows-x64.zip)** · [Проверить загрузку](docs/guide.ru.md#проверка-загрузки) · [Установить через npm](README.md#установка-за-две-команды)
+**[Установить для Windows 11 x64](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.4/md-converters-rust-1.0.4-setup-x64.exe)** · **[Скачать ZIP для Windows 11 x64](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.4/md-converters-rust-1.0.4-windows-x64.zip)** · [Проверить загрузку](docs/guide.ru.md#проверка-загрузки) · [Установить через npm](README.md#установка-за-две-команды)
 
 Установщик и программа без цифровой подписи. Сверьте контрольную сумму перед запуском. Откройте установщик, выберите русский язык и нажмите **Далее**. Отметьте нужные ярлыки для рабочего стола и меню «Пуск». Нажмите **Далее**, **Установить** и **Завершить**. В следующий раз запустите программу с помощью ярлыка.
 

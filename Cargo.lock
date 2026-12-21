@@ -1664,7 +1664,7 @@ dependencies = [
 
 [[package]]
 name = "md-converters-rust"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "ammonia",
  "anymd-pdf-extract",

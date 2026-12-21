@@ -1,6 +1,6 @@
 [package]
 name = "md-converters-rust"
-version = "1.0.3"
+version = "1.0.4"
 edition = "2024"
 description = "Convert documents to Markdown in a local Windows desktop app"
 authors = ["Vitaly Pikov", "OpenAI Codex"]

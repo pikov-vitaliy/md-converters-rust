@@ -67,11 +67,11 @@ For npm, use the account authorized to maintain this package. In a separate fold
 
 ```powershell
 npm.cmd whoami --registry=https://registry.npmjs.org/
-npm.cmd publish .\md-converters-rust-1.0.3.tgz --dry-run --ignore-scripts --access public --registry=https://registry.npmjs.org/
-npm.cmd publish .\md-converters-rust-1.0.3.tgz --ignore-scripts --access public --registry=https://registry.npmjs.org/
+npm.cmd publish .\md-converters-rust-1.0.4.tgz --dry-run --ignore-scripts --access public --registry=https://registry.npmjs.org/
+npm.cmd publish .\md-converters-rust-1.0.4.tgz --ignore-scripts --access public --registry=https://registry.npmjs.org/
 ```
 
-If npm reports that it is processing the upload, wait for the registry to update before taking any action. A temporary `0.0.0-stage` entry or the previous version can still be visible. Do not send the same archive again. Check `npm.cmd view md-converters-rust@1.0.3 version dist.integrity` and `npm.cmd view md-converters-rust readmeFilename`. Open the [package page](https://www.npmjs.com/package/md-converters-rust) and confirm that the English text appears first. Verify that the registry archive matches the one from GitHub. Try a fresh installation and launch. Use a new version for corrections. See [npm publish](https://docs.npmjs.com/cli/v11/commands/npm-publish/) for publication rules.
+If npm reports that it is processing the upload, wait for the registry to update before taking any action. A temporary `0.0.0-stage` entry or the previous version can still be visible. Do not send the same archive again. Check `npm.cmd view md-converters-rust@1.0.4 version dist.integrity` and `npm.cmd view md-converters-rust readmeFilename`. Open the [package page](https://www.npmjs.com/package/md-converters-rust) and confirm that the English text appears first. Verify that the registry archive matches the one from GitHub. Try a fresh installation and launch. Use a new version for corrections. See [npm publish](https://docs.npmjs.com/cli/v11/commands/npm-publish/) for publication rules.
 
 ## Выпуск
 
@@ -134,8 +134,8 @@ python tools/package.py --signed --verify
 
 ```powershell
 npm.cmd whoami --registry=https://registry.npmjs.org/
-npm.cmd publish .\md-converters-rust-1.0.3.tgz --dry-run --ignore-scripts --access public --registry=https://registry.npmjs.org/
-npm.cmd publish .\md-converters-rust-1.0.3.tgz --ignore-scripts --access public --registry=https://registry.npmjs.org/
+npm.cmd publish .\md-converters-rust-1.0.4.tgz --dry-run --ignore-scripts --access public --registry=https://registry.npmjs.org/
+npm.cmd publish .\md-converters-rust-1.0.4.tgz --ignore-scripts --access public --registry=https://registry.npmjs.org/
 ```
 
-Если npm принял архив в обработку, дождитесь обновления реестра. До этого момента может отображаться временная запись `0.0.0-stage` или предыдущая версия. Не отправляйте тот же архив повторно. Выполните `npm.cmd view md-converters-rust@1.0.3 version dist.integrity` и `npm.cmd view md-converters-rust readmeFilename`. Откройте [страницу пакета](https://www.npmjs.com/package/md-converters-rust) и убедитесь, что первым виден английский текст. Сравните версию и контрольную сумму архива из реестра с файлом из GitHub. Проверьте установку и запуск в чистой папке. Для исправлений выпускайте новую версию. [Правила публикации npm](https://docs.npmjs.com/cli/v11/commands/npm-publish/).
+Если npm принял архив в обработку, дождитесь обновления реестра. До этого момента может отображаться временная запись `0.0.0-stage` или предыдущая версия. Не отправляйте тот же архив повторно. Выполните `npm.cmd view md-converters-rust@1.0.4 version dist.integrity` и `npm.cmd view md-converters-rust readmeFilename`. Откройте [страницу пакета](https://www.npmjs.com/package/md-converters-rust) и убедитесь, что первым виден английский текст. Сравните версию и контрольную сумму архива из реестра с файлом из GitHub. Проверьте установку и запуск в чистой папке. Для исправлений выпускайте новую версию. [Правила публикации npm](https://docs.npmjs.com/cli/v11/commands/npm-publish/).

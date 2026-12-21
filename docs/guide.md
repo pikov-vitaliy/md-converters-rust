@@ -6,7 +6,7 @@
 
 ### Windows installer
 
-1. [Download Setup for Windows 11 x64](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.3/md-converters-rust-1.0.3-setup-x64.exe). The app and installer are unsigned. [Check the file](#verify-a-download) before you run it.
+1. [Download Setup for Windows 11 x64](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.4/md-converters-rust-1.0.4-setup-x64.exe). The app and installer are unsigned. [Check the file](#verify-a-download) before you run it.
 2. Open the installer, choose your language and select **Next**. The Start menu shortcut is selected by default. You can also choose the desktop, both locations or neither. Setup adds a number if a shortcut name is taken.
 3. Choose **Next**, **Install**, then **Finish**. Leave **Open MD Converters Desktop** selected to launch it now. Next time, use your shortcut. If you skipped both, press **Win+R** and enter `%LOCALAPPDATA%\Programs\MD Converters Desktop`. Double-click `md-converters-rust.exe`.
 
@@ -14,7 +14,7 @@ Close the app and run Setup again to update it or change the shortcuts. To unins
 
 ### Portable ZIP
 
-For a portable copy, [download the Windows 11 x64 ZIP](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.3/md-converters-rust-1.0.3-windows-x64.zip), choose **Extract All** and double-click `md-converters-rust.exe` in the extracted folder. Keep the folder in a stable location if you want to use shortcuts.
+For a portable copy, [download the Windows 11 x64 ZIP](https://github.com/pikov-vitaliy/md-converters-rust/releases/download/v1.0.4/md-converters-rust-1.0.4-windows-x64.zip), choose **Extract All** and double-click `md-converters-rust.exe` in the extracted folder. Keep the folder in a stable location if you want to use shortcuts.
 
 ### If you used npm
 
@@ -102,10 +102,10 @@ The panel button next to the file name shows or hides the queue. **EN** and **RU
 
 ## Verify a download
 
-Download the installer or ZIP and `SHA256SUMS.txt` from the same [release](https://github.com/pikov-vitaliy/md-converters-rust/releases). In PowerShell, from the download folder, run the following for version 1.0.3.
+Download the installer or ZIP and `SHA256SUMS.txt` from the same [release](https://github.com/pikov-vitaliy/md-converters-rust/releases). In PowerShell, from the download folder, run the following for version 1.0.4.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\md-converters-rust-1.0.3-setup-x64.exe
+Get-FileHash -Algorithm SHA256 .\md-converters-rust-1.0.4-setup-x64.exe
 Get-Content .\SHA256SUMS.txt
 ```
 
