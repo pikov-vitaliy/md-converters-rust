@@ -1919,6 +1919,15 @@ mod tests {
                 "<table><caption><pre>c</pre></caption><thead><tr></tr></thead></table>",
                 1,
             ),
+            // Пустая строка заголовка, которую ставит библиотека, и та же таблица в подписи.
+            (
+                "<table><thead><tr></tr></thead><tbody><tr><td><pre>x</pre></td></tr></tbody></table>",
+                1,
+            ),
+            (
+                "<table><caption><table><thead><tr></tr></thead><tbody><tr><td><pre>x</pre></td></tr></tbody></table></caption><thead><tr></tr></thead><tbody><tr><td><pre>y</pre></td></tr></tbody></table>",
+                2,
+            ),
         ];
         for (page, expected) in cases {
             assert_eq!(pre_conversions(page), expected, "{page}");

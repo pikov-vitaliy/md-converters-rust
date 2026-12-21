@@ -5552,6 +5552,15 @@ fn html_table_with_an_empty_head_row_keeps_it_empty() {
     let page =
         "<table><tbody><tr><td>1</td></tr></tbody><thead><tr><td>H</td></tr></thead></table>";
     assert_eq!(md("html", page.as_bytes()), "| H |\n| - |\n| 1 |\n");
+    // Строки нескольких <tbody> идут в данные в порядке документа. Тег <tfoot> очистка
+    // разметки снимает, его строки остаются на своём месте.
+    let page = "<table><thead></thead><tfoot><tr><td>F</td></tr></tfoot><tbody><tr><td>B</td></tr></tbody></table>";
+    assert_eq!(md("html", page.as_bytes()), "|   |\n| - |\n| F |\n| B |\n");
+    let page = "<table><thead><tr><th>H</th></tr></thead><tbody><tr><td>1</td></tr></tbody><tbody><tr><td>2</td></tr></tbody><tfoot><tr><td>3</td></tr></tfoot></table>";
+    assert_eq!(
+        md("html", page.as_bytes()),
+        "| H |\n| - |\n| 1 |\n| 2 |\n| 3 |\n"
+    );
 }
 
 #[test]
