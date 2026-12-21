@@ -1,4 +1,5 @@
 //! Небольшие документы строятся в памяти. Не требуется Office или сеть.
+use encoding_rs::WINDOWS_1251;
 use md_converters_rust::convert::{FORMATS, MAX_MARKDOWN, convert, convert_with_language};
 use md_converters_rust::locale::{Language, Topic};
 use md_converters_rust::preview;
@@ -921,12 +922,16 @@ fn spreadsheet_and_slide_cells_stay_literal() {
         use calamine::Reader;
         calamine::Xlsx::new(Cursor::new(&xlsx)).expect("test workbook opens");
     }
-    assert_eq!(
-        md("xlsx", &xlsx),
-        format!("## Data\n\n{}\n", literal_table("1.5"))
-    );
+    // XLSM читается тем же путём, что и XLSX.
+    for ext in ["xlsx", "xlsm"] {
+        assert_eq!(
+            md(ext, &xlsx),
+            format!("## Data\n\n{}\n", literal_table("1.5")),
+            "{ext}"
+        );
+    }
 
-    // ODS: те же значения и число с форматом процента, который читатель не меняет.
+    // ODS: те же значения и число.
     let cell = |value: &str| {
         format!(
             r#"<table:table-row><table:table-cell office:value-type="string"><text:p>{}</text:p></table:table-cell></table:table-row>"#,
@@ -2545,6 +2550,21 @@ fn note_mark_on_an_indented_code_line_keeps_its_colon() {
         assert!(shown.contains(code), "{shown}");
         assert_eq!(labels(&markdown), 1, "{shown}");
     }
+    // После одного переноса строка с отступом в четыре пробела продолжает абзац:
+    // определением она не станет, косая черта не нужна. С отступом в три пробела
+    // определение прервало бы абзац.
+    let continued = |spaces: usize| {
+        odt(&format!(
+            r#"<text:p>Start&#13;<text:s text:c="{spaces}"/>{note}: text</text:p>"#
+        ))
+    };
+    let markdown = md("odt", &continued(4));
+    assert_eq!(markdown, "Start\n    [^1]: text\n\n[^1]: Note\n");
+    assert_eq!(labels(&markdown), 1);
+    assert!(preview::render(&markdown).contains("<p>Start\n[^1]: text</p>"));
+    let markdown = md("odt", &continued(3));
+    assert_eq!(markdown, "Start\n   [^1]\\: text\n\n[^1]: Note\n");
+    assert_eq!(labels(&markdown), 1);
     for (data, expected) in [
         (heading(3), "# Start\n\n   [^1]\\: text\n\n[^1]: Note\n"),
         (paragraph(3), "Start\n\n   [^1]\\: text\n\n[^1]: Note\n"),
@@ -3066,15 +3086,9 @@ fn declared_encoding_is_honoured() {
     // Объявление читается только там, где оно положено формату.
     let old = "Текст прочитан как Windows-1251. Проверьте кириллицу.";
     for (ext, data) in [
-        // В HTML объявление XML не действует.
-        (
-            "html",
-            joined(&[
-                br#"<?xml version="1.0" encoding="koi8-r"?><p>"#,
-                KOI8_HELLO,
-                b"</p>",
-            ]),
-        ),
+        // причина: требование изменилось. Случай «в HTML объявление XML не действует»
+        // убран: по стандарту HTML объявление XML в начале страницы – запасной путь,
+        // когда meta нет (тест `html_page_falls_back_to_its_xml_declaration`).
         // В XML meta не действует.
         (
             "xml",
@@ -4071,6 +4085,25 @@ fn atom_content_types_are_respected() {
         " &b;",
     );
     assert_eq!(md("atom", feed.as_bytes()), "## T\n\nFROM ENTITY\n");
+    // Двоичное содержимое Atom (Base64 с типом, который не текст и не XML) – не полный
+    // текст: выводится аннотация. Содержимое с типом text/* – текст.
+    let feed = atom(
+        r#"<entry><title>T</title><summary>Описание вложения</summary><content type="application/octet-stream">AQID</content></entry><entry><title>T2</title><summary>S</summary><content type="text/plain">Plain &lt;b&gt;</content></entry><entry><title>T3</title><content type="image/png">iVBORw0K</content></entry>"#,
+    );
+    assert_eq!(
+        md("atom", feed.as_bytes()),
+        "## T\n\nОписание вложения\n\n## T2\n\nPlain \\<b>\n\n## T3\n"
+    );
+    // Аннотация, которую не выводят, не читается: её ошибка не мешает полному тексту.
+    let deep = format!(
+        "{}x{}",
+        "&lt;div&gt;".repeat(1023),
+        "&lt;/div&gt;".repeat(1023)
+    );
+    let feed = atom(&format!(
+        r#"<entry><title>T</title><summary type="html">{deep}</summary><content>Полный текст</content></entry>"#
+    ));
+    assert_eq!(md("atom", feed.as_bytes()), "## T\n\nПолный текст\n");
     // Пустое содержимое не ломает запись.
     let feed =
         atom(r#"<entry><title>T</title><summary>S</summary><content type="xhtml"/></entry>"#);
@@ -4204,7 +4237,16 @@ fn found_declaration(ext: &str, head: &str) -> String {
     )
     .unwrap_or_else(|error| panic!("{head}: {}", error.ru));
     assert_eq!(doc.notices.len(), 1, "{head}: {:?}", doc.notices);
-    doc.notices[0].ru.clone()
+    let notice = doc.notices[0].ru.clone();
+    // Текст страницы прочитан в найденной кодировке: «Привет» в Windows-1251 читается
+    // так в Windows-1251 и как «оПХБЕР» в KOI8-R.
+    let body = if notice == declared_as("KOI8-R") {
+        "оПХБЕР"
+    } else {
+        "Привет"
+    };
+    assert!(doc.markdown.contains(body), "{head}: {}", doc.markdown);
+    notice
 }
 
 // Объявление в HTML ищется алгоритмом «prescan a byte stream to determine its encoding»
@@ -4413,6 +4455,52 @@ fn encoding_prescan_follows_the_html_standard() {
 }
 
 #[test]
+fn html_page_falls_back_to_its_xml_declaration() {
+    // Стандарт HTML: без подходящего meta кодировку даёт объявление XML в самом начале.
+    let koi8 = declared_as("KOI8-R");
+    let cases: Vec<(&str, &str, &str)> = vec![
+        (
+            "только объявление XML",
+            r#"<?xml version="1.0" encoding="koi8-r"?>"#,
+            &koi8,
+        ),
+        (
+            "одинарные кавычки и пробелы вокруг знака равенства",
+            "<?xml version='1.0' encoding = 'KOI8-R'?>",
+            &koi8,
+        ),
+        (
+            "meta главнее объявления XML",
+            r#"<?xml version="1.0" encoding="koi8-r"?><meta charset=windows-1251>"#,
+            "Текст прочитан в кодировке windows-1251, указанной в файле.",
+        ),
+        (
+            "объявление не в начале файла",
+            r#" <?xml version="1.0" encoding="koi8-r"?>"#,
+            FALLBACK_1251,
+        ),
+        (
+            "слово encoding после конца объявления",
+            r#"<?xml version="1.0"?><p title='encoding="koi8-r"'>"#,
+            FALLBACK_1251,
+        ),
+    ];
+    for (name, head, expected) in cases {
+        assert_eq!(found_declaration("html", head), expected, "{name}");
+    }
+    // Объявление XML в UTF-16 без BOM узнаётся по первым байтам «<?x».
+    let page = "<?xml version=\"1.0\"?><p>Привет</p>";
+    let le: Vec<u8> = page.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let be: Vec<u8> = page.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    for (bytes, name) in [(le, "UTF-16LE"), (be, "UTF-16BE")] {
+        let doc = convert("html", &bytes).unwrap();
+        assert_eq!(doc.markdown, "Привет\n", "{name}");
+        assert_eq!(doc.notices.len(), 1, "{name}: {:?}", doc.notices);
+        assert_eq!(doc.notices[0].ru, declared_as(name));
+    }
+}
+
+#[test]
 fn xhtml_and_xml_take_the_encoding_only_from_the_xml_declaration() {
     // R4-04: в XHTML без объявления XML элемент meta не читается – ни настоящий, ни в
     // комментарии внутри заголовка.
@@ -4474,6 +4562,26 @@ fn xhtml_and_xml_take_the_encoding_only_from_the_xml_declaration() {
             r#"<?xml version="1.0" encoding="koi 8"?>"#,
             FALLBACK_1251,
         ),
+        (
+            "неверная версия",
+            r#"<?xml version="bad" encoding="koi8-r"?>"#,
+            FALLBACK_1251,
+        ),
+        (
+            "объявление без «?>»",
+            r#"<?xml version="1.0" encoding="koi8-r">"#,
+            FALLBACK_1251,
+        ),
+        (
+            "неверное значение standalone",
+            r#"<?xml version="1.0" encoding="koi8-r" standalone="maybe"?>"#,
+            FALLBACK_1251,
+        ),
+        (
+            "лишний атрибут",
+            r#"<?xml version="1.0" encoding="koi8-r" x="1"?>"#,
+            FALLBACK_1251,
+        ),
     ] {
         // Документ XML с таким началом неверен и получает отказ разбора; XHTML читается.
         let valid_xml = !matches!(
@@ -4483,6 +4591,10 @@ fn xhtml_and_xml_take_the_encoding_only_from_the_xml_declaration() {
                 | "значение без кавычек"
                 | "недопустимое имя кодировки"
                 | "атрибут корневого элемента"
+                | "неверная версия"
+                | "объявление без «?>»"
+                | "неверное значение standalone"
+                | "лишний атрибут"
         );
         for ext in ["xml", "xhtml"]
             .into_iter()
@@ -4537,6 +4649,46 @@ fn html_table_written_by_the_library_keeps_the_cell_limit() {
         format!("<tr>{}</tr>", "<td>x</td>".repeat(500)).repeat(501)
     );
     assert!(convert("html", plain.as_bytes()).is_ok());
+}
+
+#[test]
+fn html_table_with_spans_keeps_values_under_their_headers() {
+    // Таблица с заголовками только в первой строке и объединёнными ячейками: значение
+    // стоит в своём столбце, а не сдвигается влево.
+    let page = r#"<table><tr><th>A</th><th>B</th></tr><tr><td rowspan="2">X</td><td>Y</td></tr><tr><td>Z</td></tr></table>"#;
+    assert_eq!(
+        md("html", page.as_bytes()),
+        "| A | B |\n| - | - |\n| X | Y |\n|   | Z |\n"
+    );
+    let page = r#"<table><tr><th colspan="2">Name</th><th>Age</th></tr><tr><td>Ann</td><td>Lee</td><td>30</td></tr></table>"#;
+    assert_eq!(
+        md("html", page.as_bytes()),
+        "| Name |     | Age |\n| ---- | --- | --- |\n| Ann  | Lee | 30  |\n"
+    );
+    // Без объединений таблицу по-прежнему пишет библиотека.
+    let page = "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>";
+    assert_eq!(
+        md("html", page.as_bytes()),
+        "| A | B |\n| - | - |\n| 1 | 2 |\n"
+    );
+}
+
+#[test]
+fn html_table_with_a_long_cell_is_not_padded_by_the_library() {
+    // Одна ячейка в 7000 знаков: выравнивание пробелами дало бы её ширину каждой из
+    // 1000 строк, больше 7 млн знаков. Такая таблица выводится без выравнивания.
+    let long = "x".repeat(7000);
+    let page = format!(
+        "<table><tr><th>{long}</th><th>B</th></tr>{}</table>",
+        "<tr><td>1</td><td>2</td></tr>".repeat(1000)
+    );
+    let markdown = md("html", page.as_bytes());
+    assert!(markdown.len() < 20_000, "{}", markdown.len());
+    let lines: Vec<&str> = markdown.lines().collect();
+    assert_eq!(lines[0], format!("| {long} | B |"));
+    assert_eq!(lines[1], "| --- | --- |");
+    assert_eq!(lines[2], "| 1 | 2 |");
+    assert_eq!(lines.len(), 1002);
 }
 
 #[test]
@@ -4648,6 +4800,60 @@ fn latin_declaration_over_windows_1251_text_is_read_as_windows_1251() {
         assert_eq!(doc.markdown, format!("{expected}\n"));
         assert_eq!(doc.notices.len(), 1, "{expected}: {:?}", doc.notices);
         assert_eq!(doc.notices[0].ru, declared_as("windows-1252"), "{expected}");
+    }
+    // Порог 90%: из десяти байтов выше 0x7F девять – кириллица, десятый – неразрывный
+    // пробел (A0). «Привет мир» переключается, «Молоко да» с долей 8 из 9 – нет.
+    let switched = convert(
+        "html",
+        b"<meta charset=windows-1252><p>\xCF\xF0\xE8\xE2\xE5\xF2\xA0\xEC\xE8\xF0</p>",
+    )
+    .unwrap();
+    assert_eq!(switched.markdown, "Привет\u{a0}мир\n");
+    assert_eq!(
+        switched.notices[0].ru,
+        "Объявлена кодировка windows-1252, но текст похож на Windows-1251; прочитан как Windows-1251."
+    );
+    let kept = convert(
+        "html",
+        b"<meta charset=windows-1252><p>\xCC\xEE\xEB\xEE\xEA\xEE\xA0\xE4\xE0</p>",
+    )
+    .unwrap();
+    assert_eq!(kept.markdown, "Ìîëîêî\u{a0}äà\n");
+    assert_eq!(kept.notices[0].ru, declared_as("windows-1252"));
+    // Считается текст вне тегов: латиница разметки и стилей решению не мешает, а русский
+    // текст с английским словом остаётся русским.
+    let mut page = b"<meta charset=windows-1252><style>body { font-family: Arial, Helvetica, sans-serif; margin: 0 auto; }</style><p class=\"lead\">".to_vec();
+    page.extend_from_slice(&WINDOWS_1251.encode("Скачайте Windows сейчас").0);
+    page.extend_from_slice(b"</p>");
+    let doc = convert("html", &page).unwrap();
+    assert_eq!(doc.markdown, "Скачайте Windows сейчас\n");
+    assert!(
+        doc.notices[0]
+            .ru
+            .starts_with("Объявлена кодировка windows-1252")
+    );
+    // «Отчёт»: в Windows-1252 «ч» и «ё» дают знаки ÷ и ¸, а не буквы, и делят слово.
+    let report = convert(
+        "html",
+        b"<meta charset=windows-1252><p>\xCE\xF2\xF7\xB8\xF2</p>",
+    )
+    .unwrap();
+    assert_eq!(report.markdown, "Отчёт\n");
+    // Западные слова только из букв с диакритикой остаются в объявленной кодировке,
+    // когда остальной текст латинский.
+    for (label, body, expected) in [
+        ("windows-1252", &b"\xDE\xFA ert best"[..], "Þú ert best"),
+        ("windows-1252", b"\xC4\xD6\xDC und mehr", "ÄÖÜ und mehr"),
+        (
+            "windows-1250",
+            b"Za\xBF\xF3\xB3\xE6 g\xEA\x9Cl\xB9 ja\x9F\xF1",
+            "Zażółć gęślą jaźń",
+        ),
+    ] {
+        let page = joined(&[format!("<meta charset={label}><p>").as_bytes(), body]);
+        let doc = convert("html", &page).unwrap();
+        assert_eq!(doc.markdown, format!("{expected}\n"), "{label}");
+        assert_eq!(doc.notices[0].ru, declared_as(label), "{expected}");
     }
     // Не латинская кодировка не проверяется: KOI8-R остаётся KOI8-R.
     let doc = convert("html", &joined(&[b"<meta charset=koi8-r><p>", KOI8_HELLO])).unwrap();

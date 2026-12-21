@@ -151,10 +151,62 @@ fn charset_in_content(content: &[u8]) -> Option<&'static Encoding> {
 }
 
 // Алгоритм «prescan a byte stream to determine its encoding» стандарта HTML
-// (раздел 13.2.3.2) на первых 1024 байтах. Шаг об объявлении XML в UTF-16 опущен:
-// UTF-16 без BOM программа всё равно не принимает.
+// (раздел 13.2.3.2) на первых 1024 байтах: объявление XML в UTF-16 по первым байтам,
+// затем поиск meta, а если meta не нашлась – объявление XML в начале страницы.
 fn prescan(bytes: &[u8]) -> Option<&'static Encoding> {
     let bytes = &bytes[..bytes.len().min(META_PRESCAN)];
+    if let Some(encoding) = utf16_xml_declaration(bytes) {
+        return Some(encoding);
+    }
+    meta_prescan(bytes).or_else(|| xml_encoding(bytes))
+}
+
+// «<?x» в UTF-16 без BOM.
+fn utf16_xml_declaration(bytes: &[u8]) -> Option<&'static Encoding> {
+    if bytes.starts_with(b"<\0?\0x\0") {
+        Some(encoding_rs::UTF_16LE)
+    } else if bytes.starts_with(b"\0<\0?\0x") {
+        Some(encoding_rs::UTF_16BE)
+    } else {
+        None
+    }
+}
+
+// «Get an XML encoding» стандарта HTML: метка после слова encoding в объявлении XML,
+// с которого начинается страница. Пробелом здесь считается любой байт до 0x20.
+// Слово и значение ищутся до конца объявления.
+fn xml_encoding(bytes: &[u8]) -> Option<&'static Encoding> {
+    let rest = bytes.strip_prefix(b"<?xml")?;
+    let declaration = &rest[..rest.iter().position(|byte| *byte == b'>')?];
+    let mut at = declaration
+        .windows(8)
+        .position(|word| word.eq_ignore_ascii_case(b"encoding"))?
+        + 8;
+    let skip = |at: &mut usize| {
+        while declaration.get(*at).is_some_and(|byte| *byte <= 0x20) {
+            *at += 1;
+        }
+    };
+    skip(&mut at);
+    if declaration.get(at) != Some(&b'=') {
+        return None;
+    }
+    at += 1;
+    skip(&mut at);
+    let quote = *declaration.get(at).filter(|q| matches!(q, b'"' | b'\''))?;
+    let value = &declaration[at + 1..];
+    let encoding = Encoding::for_label(&value[..value.iter().position(|byte| *byte == quote)?])?;
+    Some(
+        if encoding == encoding_rs::UTF_16LE || encoding == encoding_rs::UTF_16BE {
+            encoding_rs::UTF_8
+        } else {
+            encoding
+        },
+    )
+}
+
+// Шаги поиска meta. `None` – подходящего meta нет в просмотренных байтах.
+fn meta_prescan(bytes: &[u8]) -> Option<&'static Encoding> {
     let mut at = 0;
     while at < bytes.len() {
         let rest = &bytes[at..];
@@ -236,56 +288,72 @@ fn prescan(bytes: &[u8]) -> Option<&'static Encoding> {
     None
 }
 
-// Объявление XML по спецификации XML: `<?xml` в самом начале, версия, затем, если есть,
-// encoding. Знак равенства с пробелами вокруг, значение в кавычках, имя кодировки
-// начинается с латинской буквы и состоит из букв, цифр, «.», «_» и «-».
+// Объявление XML по спецификации XML 1.0 (правило XMLDecl): `<?xml` в самом начале,
+// версия «1.» с цифрами, encoding, необязательный standalone со значением yes или no,
+// пробелы и `?>`. Знак равенства с пробелами вокруг, значения в кавычках, имя кодировки
+// начинается с латинской буквы и состоит из букв, цифр, «.», «_» и «-». Объявление,
+// которое этому не отвечает, кодировку не задаёт.
 fn xml_label(bytes: &[u8]) -> Option<&[u8]> {
     let mut rest = bytes.strip_prefix(b"<?xml")?;
-    pseudo_attribute(&mut rest, b"version")?;
+    let version = pseudo_attribute(&mut rest, b"version")?;
+    let digits = version.strip_prefix(b"1.")?;
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
     let label = pseudo_attribute(&mut rest, b"encoding")?;
     let valid = label.first().is_some_and(u8::is_ascii_alphabetic)
         && label
             .iter()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
-    valid.then_some(label)
+    let mut after = rest;
+    if let Some(standalone) = pseudo_attribute(&mut after, b"standalone") {
+        if !matches!(standalone, b"yes" | b"no") {
+            return None;
+        }
+        rest = after;
+    }
+    let end = rest[xml_spaces(rest)..].starts_with(b"?>");
+    (valid && end).then_some(label)
+}
+
+// Число пробелов XML (пробел, табуляция, CR, LF) в начале.
+fn xml_spaces(text: &[u8]) -> usize {
+    text.iter()
+        .take_while(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+        .count()
 }
 
 // Обязательный пробел, имя, знак равенства и значение в кавычках из объявления XML.
 fn pseudo_attribute<'a>(rest: &mut &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
     let text: &'a [u8] = rest;
-    let spaces = text
-        .iter()
-        .take_while(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
-        .count();
+    let spaces = xml_spaces(text);
     if spaces == 0 {
         return None;
     }
     let after = text[spaces..].strip_prefix(name)?;
-    let after = after
-        .trim_ascii_start()
-        .strip_prefix(b"=")?
-        .trim_ascii_start();
+    let after = &after[xml_spaces(after)..];
+    let after = after.strip_prefix(b"=")?;
+    let after = &after[xml_spaces(after)..];
     let quote = *after.first().filter(|q| matches!(q, b'"' | b'\''))?;
     let end = after[1..].iter().position(|byte| *byte == quote)?;
     *rest = &after[end + 2..];
     Some(&after[1..=end])
 }
 
-// Кодировка, которую файл называет сам. UTF-16 без BOM здесь быть не может:
-// объявление такого файла не читалось бы как однобайтовый текст.
+// Кодировка, которую файл называет сам. UTF-16 без BOM бывает только у страницы HTML,
+// которая начинается с объявления XML в UTF-16: метку UTF-16 в тексте стандарт HTML
+// читает как UTF-8, а в XML такой файл обязан начинаться с BOM.
 fn declared_encoding(bytes: &[u8], declared: Declared) -> Option<&'static Encoding> {
     let encoding = match declared {
         Declared::None => None,
         Declared::Html => prescan(bytes),
         Declared::Xml | Declared::Xhtml => xml_label(bytes).and_then(Encoding::for_label),
     }?;
-    let unusable = [
-        encoding_rs::UTF_16LE,
-        encoding_rs::UTF_16BE,
-        encoding_rs::REPLACEMENT,
-        encoding_rs::X_USER_DEFINED,
-    ];
-    (!unusable.contains(&encoding)).then_some(encoding)
+    let utf16 = [encoding_rs::UTF_16LE, encoding_rs::UTF_16BE];
+    let unusable = [encoding_rs::REPLACEMENT, encoding_rs::X_USER_DEFINED];
+    let usable =
+        !unusable.contains(&encoding) && (!utf16.contains(&encoding) || declared == Declared::Html);
+    usable.then_some(encoding)
 }
 
 // Однобайтовые кодировки латиницы. Текст в Windows-1251, прочитанный в них, даёт
@@ -307,46 +375,76 @@ const LATIN: [&Encoding; 14] = [
     encoding_rs::MACINTOSH,
 ];
 
-// Объявлена латиница, а текст – Windows-1251. Два условия вместе:
-// 1. В объявленной кодировке буквы из байтов выше 0x7F стоят словами без латинских
-//    букв, длиной от двух: так выглядит «Ïðèâåò». В западных языках такая буква стоит
-//    в слове рядом с латинскими («Café», «Größe») или одна («à»). Не меньше 3/4 букв.
-// 2. В Windows-1251 не меньше 90% байтов выше 0x7F – кириллические буквы. Одного этого
-//    мало: любой байт 0xC0–0xFF в Windows-1251 – русская буква.
-fn looks_like_windows_1251(bytes: &[u8], encoding: &'static Encoding, text: &str) -> bool {
+// Объявлена латиница, а текст – Windows-1251. Решают байты текста вне тегов, отрезки
+// между тегами, где есть хотя бы один байт выше 0x7F, который в Windows-1251 –
+// кириллическая буква («буква 1251»). Буквой слова считается латинская буква ASCII или
+// буква 1251; знаки, которыми становятся «ч» и «ё» в windows-1252 («÷», «¸»), тоже буквы.
+// Все три условия вместе:
+// 1. В таких отрезках букв 1251 не меньше, чем латинских: западный текст – латиница
+//    с отдельными буквами с диакритикой («Þú ert best», «ÄÖÜ und mehr»).
+// 2. «Кракозябры»: не меньше 3/4 букв 1251 стоят в словах от двух букв без латиницы, как
+//    «Ïðèâåò». В западных словах такие буквы стоят рядом с латинскими («Café», «Größe»)
+//    или по одной («à»).
+// 3. Не меньше 90% байтов выше 0x7F во всём файле – буквы 1251. Одного этого мало:
+//    любой байт 0xC0–0xFF в Windows-1251 – русская буква.
+fn looks_like_windows_1251(bytes: &[u8], encoding: &'static Encoding) -> bool {
     if !LATIN.contains(&encoding) {
         return false;
     }
     let cyrillic = WINDOWS_1251.decode_without_bom_handling(bytes).0;
-    let (mut high, mut cyrillic_letters) = (0usize, 0usize);
-    for (byte, ch) in bytes.iter().zip(cyrillic.chars()) {
-        if *byte > 0x7F {
-            high += 1;
-            cyrillic_letters += usize::from(matches!(ch, '\u{400}'..='\u{4FF}'));
+    // Однобайтовая кодировка: знак текста стоит на месте своего байта.
+    let letters: Vec<bool> = cyrillic
+        .chars()
+        .map(|ch| matches!(ch, '\u{400}'..='\u{4FF}'))
+        .collect();
+    let high = bytes.iter().filter(|byte| **byte > 0x7F).count();
+    let cyrillic_bytes = letters.iter().filter(|letter| **letter).count();
+    // Отрезок между тегами: буквы 1251, латинские буквы, буквы 1251 в словах без латиницы.
+    let (mut cyrillic_in_runs, mut latin_in_runs, mut in_pure_words) = (0usize, 0usize, 0usize);
+    let mut run = (0usize, 0usize, 0usize);
+    let mut word = (0usize, false);
+    let mut in_tag = false;
+    let end_word = |word: &mut (usize, bool), run: &mut (usize, usize, usize)| {
+        if word.0 >= 2 && !word.1 {
+            run.2 += word.0;
         }
-    }
-    // Однобайтовые кодировки: знак текста стоит на месте своего байта.
-    let (mut letters, mut in_words) = (0usize, 0usize);
-    let mut word = (0usize, true);
-    let mut end_word = |word: &mut (usize, bool)| {
-        if word.0 >= 2 && word.1 {
-            in_words += word.0;
-        }
-        *word = (0, true);
+        *word = (0, false);
     };
-    for (byte, ch) in bytes.iter().zip(text.chars()) {
-        if ch.is_alphabetic() {
-            letters += usize::from(*byte > 0x7F);
-            word = (word.0 + 1, word.1 && *byte > 0x7F);
+    for (index, byte) in bytes.iter().enumerate() {
+        let tag_edge = if in_tag { *byte == b'>' } else { *byte == b'<' };
+        if tag_edge || in_tag {
+            end_word(&mut word, &mut run);
+            if run.0 > 0 {
+                cyrillic_in_runs += run.0;
+                latin_in_runs += run.1;
+                in_pure_words += run.2;
+            }
+            run = (0, 0, 0);
+            in_tag ^= tag_edge;
+            continue;
+        }
+        if byte.is_ascii_alphabetic() {
+            run.1 += 1;
+            word = (word.0, true);
+        } else if letters[index] {
+            run.0 += 1;
+            word = (word.0 + 1, word.1);
         } else {
-            end_word(&mut word);
+            end_word(&mut word, &mut run);
         }
     }
-    end_word(&mut word);
-    letters > 0
-        && in_words.saturating_mul(4) >= letters.saturating_mul(3)
-        && cyrillic_letters.saturating_mul(10) >= high.saturating_mul(9)
+    end_word(&mut word, &mut run);
+    if run.0 > 0 {
+        cyrillic_in_runs += run.0;
+        latin_in_runs += run.1;
+        in_pure_words += run.2;
+    }
+    cyrillic_in_runs > 0
+        && cyrillic_in_runs >= latin_in_runs
+        && in_pure_words.saturating_mul(4) >= cyrillic_in_runs.saturating_mul(3)
+        && cyrillic_bytes.saturating_mul(10) >= high.saturating_mul(9)
 }
+
 // На одно повреждённое место должно приходиться не меньше стольких корректных
 // символов вне ASCII, чтобы текст считался UTF-8, а не другой кодировкой.
 const UTF8_EVIDENCE: usize = 10;
@@ -376,6 +474,23 @@ pub(super) fn decode(
             ));
         }
         s.into_owned()
+    } else if let Some(encoding) =
+        utf16_xml_declaration(bytes).filter(|_| declared == Declared::Html)
+    {
+        let text = encoding
+            .decode_without_bom_handling_and_without_replacement(bytes)
+            .ok_or_else(|| {
+                Message::new(
+                    "Could not decode the text.",
+                    "Не удалось определить кодировку текста.",
+                )
+            })?;
+        let name = encoding.name();
+        notices.push(Message::new(
+            format!("The text was read as {name}, the encoding declared in the file."),
+            format!("Текст прочитан в кодировке {name}, указанной в файле."),
+        ));
+        text.into_owned()
     } else if let Ok(s) = std::str::from_utf8(bytes) {
         s.to_owned()
     } else if let Some((encoding, text)) = declared_encoding(bytes, declared).and_then(|encoding| {
@@ -385,7 +500,7 @@ pub(super) fn decode(
         ))
     }) {
         let name = encoding.name();
-        if looks_like_windows_1251(bytes, encoding, &text) {
+        if looks_like_windows_1251(bytes, encoding) {
             notices.push(Message::new(
                 format!(
                     "The file declares the encoding {name}, but the text looks like Windows-1251. It was read as Windows-1251."
@@ -460,12 +575,15 @@ fn table_rows(table: &Node<'_>, visit: &mut dyn FnMut(&Node<'_>, usize)) {
 // строка дополняется до самой широкой, строка заголовка есть всегда. Таблица без <th>
 // и <thead> выводится текстом, ячеек у неё нет. Считается до вывода: дополненная
 // таблица бывает в тысячи раз больше страницы.
+// Есть ли у таблицы <th> или <thead> вне вложенных таблиц: без них библиотека пишет
+// таблицу текстом.
+fn has_headers(node: &Node<'_>) -> bool {
+    node.children().iter().any(|child| {
+        named(&child, &["th", "thead"]) || (!named(&child, &["table"]) && has_headers(&child))
+    })
+}
+
 fn library_table_cells(table: &Node<'_>) -> usize {
-    fn has_headers(node: &Node<'_>) -> bool {
-        node.children().iter().any(|child| {
-            named(&child, &["th", "thead"]) || (!named(&child, &["table"]) && has_headers(&child))
-        })
-    }
     if !has_headers(table) {
         return 0;
     }
@@ -566,12 +684,25 @@ fn row_header_table(
             seen += 1;
         }
     });
+    // Остальные таблицы пишет библиотека, но она ставит ячейки подряд без учёта colspan
+    // и rowspan и выравнивает столбцы по самой длинной ячейке. Таблицы с объединениями
+    // и слишком широкие для выравнивания собираются сеткой здесь же.
+    let mut spans = false;
     if !row_headers {
+        if !has_headers(element.node) {
+            return handlers.fallback(element);
+        }
         if library_table_cells(element.node) > MAX_CELLS {
             oversized.store(true, Ordering::Relaxed);
             return Some(String::new().into());
         }
-        return handlers.fallback(element);
+        table_rows(element.node, &mut |row, _| {
+            spans |= row.children().iter().any(|cell| {
+                named(&cell, &["td", "th"])
+                    && (span(&cell, "colspan", 1, 1000) != 1
+                        || span(&cell, "rowspan", usize::MAX, 65_534) != 1)
+            });
+        });
     }
     // Сетка таблицы: ячейки стоят в своих столбцах с учётом colspan и rowspan.
     let mut rows: Vec<Vec<String>> = Vec::new();
@@ -680,6 +811,9 @@ fn row_header_table(
     // столько же пробелов каждой строке, поэтому большая таблица выводится без них.
     let line = widths.iter().sum::<usize>().saturating_add(3 * columns + 2);
     let aligned = line.saturating_mul(rows.len() + 1) <= ALIGNED_TABLE_CHARS;
+    if !row_headers && !spans && aligned {
+        return handlers.fallback(element);
+    }
     for (index, row) in rows.iter().enumerate() {
         out.push('|');
         for (column, width) in widths.iter().enumerate() {
@@ -1147,6 +1281,15 @@ fn feed_text(node: roxmltree::Node<'_, '_>) -> Result<String> {
         Some(space) if in_atom(space) => node.attribute("type").unwrap_or("text"),
         _ => "html",
     };
+    // Содержимое Atom с типом, который не текст и не XML, записано в Base64 (RFC 4287,
+    // раздел 4.1.3.3): текста в нём нет.
+    let binary = kind.contains('/')
+        && !kind.starts_with("text/")
+        && !kind.ends_with("/xml")
+        && !kind.ends_with("+xml");
+    if binary {
+        return Ok(String::new());
+    }
     let markdown = match kind {
         "html" | "text/html" => html(&text)?,
         "xhtml" | "application/xhtml+xml" => html(&xhtml_markup(node))?,
@@ -1208,11 +1351,8 @@ pub(super) fn xml(input: &str, language: Language) -> Result<String> {
             .unwrap_or("")
             .trim();
         // Полный текст записи, а если его нет – аннотация. У Atom главнее своё поле
-        // content, у остальных лент – content:encoded.
-        let summary = match field(&["description", "summary"]) {
-            Some(node) => feed_text(node)?,
-            None => String::new(),
-        };
+        // content, у остальных лент – content:encoded. Аннотация читается, только когда
+        // она нужна: её ошибка не должна мешать полному тексту.
         let own = |c: &roxmltree::Node<'_, '_>| {
             c.tag_name().name() == "content" && c.tag_name().namespace().is_none_or(in_atom)
         };
@@ -1233,7 +1373,10 @@ pub(super) fn xml(input: &str, language: Language) -> Result<String> {
                 }
             }
         }
-        let body = if full.is_empty() { summary } else { full };
+        let body = match field(&["description", "summary"]) {
+            Some(node) if full.is_empty() => feed_text(node)?,
+            _ => full,
+        };
         parts.push(
             format!("## {title}\n\n{body}\n\n{address}")
                 .trim_end()

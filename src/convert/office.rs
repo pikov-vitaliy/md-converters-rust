@@ -708,36 +708,65 @@ fn guard_line(text: &str) -> String {
     }
 }
 
-/// В строке блока кода обратная косая черта была бы видна, а определением сноски такая
-/// строка не станет: блок кода задают отступ или ограждение, а не текст строки. Где в
-/// готовом документе блоки кода, знает только разбор Markdown: тот же отступ в пункте
-/// списка даёт абзац, а не код. В блоке кода защита убирается, в остальных местах
-/// становится обратной косой чертой.
+/// Обратная косая черта нужна только там, где без неё строка стала бы определением
+/// сноски. В блоке кода она была бы видна, а строка продолжения абзаца с отступом
+/// определением не становится. Где начнётся определение, знает только разбор Markdown:
+/// тот же отступ в пункте списка даёт абзац, а не код. Решения связаны: черта в одной
+/// строке может изменить, чем станет следующая. Поэтому сначала все защиты сняты, черта
+/// ставится там, где разбор находит начало определения, и так до тех пор, пока новых
+/// мест не останется. Каждый шаг только добавляет черты. Если за [`GUARD_ROUNDS`] шагов
+/// места не кончились, черта ставится у всех защит: так определение не начнётся нигде.
 fn settle_guards(markdown: String) -> String {
     if !markdown.contains(GUARD) {
         return markdown;
     }
-    // Замена той же длины: места в разобранном тексте совпадают с местами в исходном.
-    let escaped = markdown.replace(GUARD, "\\");
-    let mut code = Parser::new_ext(&escaped, crate::preview::dialect())
-        .into_offset_iter()
-        .filter(|(event, _)| matches!(event, Event::Start(Tag::CodeBlock(_))))
-        .map(|(_, range)| range)
-        .peekable();
-    let mut out = String::with_capacity(markdown.len());
-    for (at, ch) in markdown.char_indices() {
-        if ch != GUARD {
-            out.push(ch);
-            continue;
+    // Начало «[^» перед каждой защитой: там начиналось бы определение.
+    let guards: Vec<(usize, usize)> = markdown
+        .match_indices(GUARD)
+        .map(|(at, _)| (at, markdown[..at].rfind("[^").unwrap_or(at)))
+        .collect();
+    let mut escaped = vec![false; guards.len()];
+    for round in 0.. {
+        if round == GUARD_ROUNDS {
+            escaped.fill(true);
         }
-        // Блоки кода идут по порядку и не пересекаются.
-        while code.next_if(|range| range.end <= at).is_some() {}
-        if code.peek().is_none_or(|range| !range.contains(&at)) {
-            out.push('\\');
+        let mut text = String::with_capacity(markdown.len());
+        let mut starts = Vec::with_capacity(guards.len());
+        let mut last = 0;
+        let mut removed = 0;
+        for (index, &(at, label)) in guards.iter().enumerate() {
+            text.push_str(&markdown[last..at]);
+            starts.push(label - removed);
+            if escaped[index] {
+                text.push('\\');
+            } else {
+                removed += GUARD.len_utf8();
+            }
+            last = at + GUARD.len_utf8();
+        }
+        text.push_str(&markdown[last..]);
+        let definitions: std::collections::HashSet<usize> =
+            Parser::new_ext(&text, crate::preview::dialect())
+                .into_offset_iter()
+                .filter(|(event, _)| matches!(event, Event::Start(Tag::FootnoteDefinition(_))))
+                .map(|(_, range)| range.start)
+                .collect();
+        let mut changed = false;
+        for (index, start) in starts.iter().enumerate() {
+            if !escaped[index] && definitions.contains(start) {
+                escaped[index] = true;
+                changed = true;
+            }
+        }
+        if !changed || round >= GUARD_ROUNDS {
+            return text;
         }
     }
-    out
+    unreachable!("the rounds above always return")
 }
+
+/// Сколько раз разбирается документ, пока черты ставятся по месту.
+const GUARD_ROUNDS: usize = 8;
 
 /// Содержимое абзаца без содержимого вложенных в него абзацев надписи.
 fn word_inline(p: Node<'_, '_>, part: &WordPart<'_>) -> String {
