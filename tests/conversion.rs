@@ -5361,6 +5361,156 @@ fn html_table_with_a_long_cell_is_not_padded_beyond_the_size_limit() {
     );
 }
 
+// Преобразование в отдельном потоке: зависшее не держит весь прогон тестов.
+fn md_within(ext: &'static str, data: Vec<u8>, seconds: u64) -> String {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(convert(ext, &data).map(|document| document.markdown));
+    });
+    match receiver.recv_timeout(std::time::Duration::from_secs(seconds)) {
+        Ok(result) => result.unwrap(),
+        Err(_) => panic!("conversion took longer than {seconds} s"),
+    }
+}
+
+#[test]
+fn html_tables_nested_through_captions_are_read_once() {
+    // Каждая таблица вложена в подпись следующей. Если таблица разбирает свои части,
+    // а затем отдаёт себя библиотеке, работа удваивается на каждом уровне: 40 уровней –
+    // 2^40 разборов.
+    let shapes = [
+        // Обычная таблица со строкой заголовка: её пишет библиотека.
+        "<table><caption>{}</caption><tr><th>h</th></tr><tr><td>v</td></tr></table>",
+        // Таблица с заголовками строк: её пишет сетка.
+        "<table><caption>{}</caption><tr><th>h</th><td>v</td></tr></table>",
+        // Таблица с объединённой ячейкой: тоже сетка.
+        r#"<table><caption>{}</caption><tr><th>h</th><th>g</th></tr><tr><td colspan="2">v</td></tr></table>"#,
+        // Заголовок в <thead>.
+        "<table><caption>{}</caption><thead><tr><th>h</th></tr></thead><tbody><tr><td>v</td></tr></tbody></table>",
+    ];
+    for shape in shapes {
+        let mut page = String::from("x");
+        for _ in 0..40 {
+            page = shape.replace("{}", &page);
+        }
+        let markdown = md_within("html", page.into_bytes(), 30);
+        // Текст каждого уровня на месте: подпись самой глубокой таблицы и 40 значений.
+        assert!(markdown.starts_with("x\n\n"), "{shape}\n{markdown}");
+        assert_eq!(markdown.matches('v').count(), 40, "{shape}\n{markdown}");
+        assert_eq!(markdown.matches('h').count(), 40, "{shape}\n{markdown}");
+    }
+    // Два уровня целиком: внутренняя таблица выводится перед внешней, как подпись.
+    let inner = "<table><caption>x</caption><tr><th>h</th><td>v</td></tr></table>";
+    let page =
+        format!("<table><caption>{inner}</caption><tr><th>A</th></tr><tr><td>1</td></tr></table>");
+    assert_eq!(
+        md("html", page.as_bytes()),
+        "x\n\n| h | v |\n| - | - |\n\n| A |\n| - |\n| 1 |\n"
+    );
+}
+
+#[test]
+fn html_ordinary_tables_are_written_as_before() {
+    // Обычная таблица с подписью и строкой заголовка: её по-прежнему пишет библиотека.
+    let page = "<table><caption>Итоги <b>года</b></caption><thead><tr><th>Месяц</th><th>Сумма</th></tr></thead><tbody><tr><td>Январь</td><td>1 200</td></tr><tr><td>Май</td><td>35</td></tr></tbody></table>";
+    assert_eq!(
+        md("html", page.as_bytes()),
+        "Итоги **года**\n\n| Месяц  | Сумма |\n| ------ | ----- |\n| Январь | 1 200 |\n| Май    | 35    |\n"
+    );
+    // Таблица с объединениями собирается сеткой.
+    let page = r#"<table><caption>План</caption><tr><th>Этап</th><th colspan="2">Срок</th></tr><tr><td rowspan="2">Сборка</td><td>пн</td><td>вт</td></tr><tr><td>ср</td><td>чт</td></tr></table>"#;
+    assert_eq!(
+        md("html", page.as_bytes()),
+        "План\n\n| Этап   | Срок |    |\n| ------ | ---- | -- |\n| Сборка | пн   | вт |\n|        | ср   | чт |\n"
+    );
+    // Таблица с заголовками строк тоже собирается сеткой.
+    let page =
+        "<table><tr><th>Вес</th><td>5 кг</td></tr><tr><th>Цвет</th><td>синий</td></tr></table>";
+    assert_eq!(
+        md("html", page.as_bytes()),
+        "| Вес  | 5 кг  |\n| ---- | ----- |\n| Цвет | синий |\n"
+    );
+}
+
+#[test]
+fn html_large_ordinary_table_keeps_its_alignment() {
+    // 1000 строк по 30 ячеек с абзацем внутри: оценка ширины сверху выходит за предел
+    // выравнивания, а сама таблица укладывается в него. Её пишет сетка, и выглядит она так
+    // же, как у библиотеки: столбцы выровнены пробелами.
+    let header: String = (0..30).map(|c| format!("<th>C{c:02}</th>")).collect();
+    let row: String = (0..30).map(|_| "<td><p>v</p></td>").collect();
+    let page = format!(
+        "<table><tr>{header}</tr>{}</table>",
+        format!("<tr>{row}</tr>").repeat(1000)
+    );
+    let head: String = (0..30).map(|c| format!(" C{c:02} |")).collect();
+    let expected = format!(
+        "|{head}\n|{}\n{}",
+        " --- |".repeat(30),
+        format!("|{}\n", " v   |".repeat(30)).repeat(1000)
+    );
+    assert_eq!(md("html", page.as_bytes()), expected);
+}
+
+#[test]
+fn html_table_cell_with_long_markup_is_not_padded() {
+    // Короткий текст ссылки, длинный адрес: ширина ячейки в Markdown – это адрес, и
+    // выравнивание по ней дало бы 20 000 пробелов каждой из 1000 строк.
+    let url = format!("https://example.org/{}", "a".repeat(20_000));
+    let page = format!(
+        r#"<table><tr><th>K</th><th>V</th></tr><tr><td><a href="{url}">x</a></td><td>1</td></tr>{}</table>"#,
+        "<tr><td>k</td><td>2</td></tr>".repeat(1000)
+    );
+    let markdown = md("html", page.as_bytes());
+    assert!(markdown.len() < 40_000, "{}", markdown.len());
+    assert!(
+        markdown.contains(&format!("| [x]({url}) | 1 |\n")),
+        "{markdown:.200}"
+    );
+    // Вложенные цитаты добавляют отступ каждой строке ячейки.
+    let mut quote = "q<br>".repeat(100);
+    for _ in 0..40 {
+        quote = format!("<blockquote>{quote}</blockquote>");
+    }
+    let page = format!(
+        "<table><tr><th>K</th></tr><tr><td>{quote}</td></tr>{}</table>",
+        "<tr><td>k</td></tr>".repeat(200)
+    );
+    let markdown = md("html", page.as_bytes());
+    assert!(markdown.contains("| k |\n"), "{markdown:.200}");
+    assert!(markdown.len() < 200_000, "{}", markdown.len());
+}
+
+#[test]
+fn html_tables_in_captions_keep_the_limits() {
+    // Таблица в подписи проходит те же проверки, что и снаружи: больше предела – отказ,
+    // длинная ячейка не выравнивается.
+    let row = format!("<tr>{}</tr>", "<td>x</td>".repeat(500));
+    let large = format!("<table><tr><th>A</th></tr>{}</table>", row.repeat(500));
+    let page =
+        format!("<table><caption>{large}</caption><tr><th>h</th></tr><tr><td>v</td></tr></table>");
+    let error = convert("html", page.as_bytes()).unwrap_err();
+    assert_eq!(
+        error.ru,
+        "Таблица слишком велика. Разделите её на несколько частей."
+    );
+    let long = "y".repeat(7000);
+    let inner = format!(
+        "<table><tr><th>{long}</th><th>B</th></tr>{}</table>",
+        "<tr><td>1</td><td>2</td></tr>".repeat(1000)
+    );
+    let page =
+        format!("<table><caption>{inner}</caption><tr><th>h</th></tr><tr><td>v</td></tr></table>");
+    let markdown = md("html", page.as_bytes());
+    assert!(markdown.len() < 20_000, "{}", markdown.len());
+    assert!(markdown.contains(&format!("| {long} | B |\n| --- | --- |\n| 1 | 2 |\n")));
+    assert!(
+        markdown.ends_with("| h |\n| - |\n| v |\n"),
+        "{}",
+        &markdown[markdown.len() - 40..]
+    );
+}
+
 #[test]
 fn feed_text_keeps_cdata_comments_and_prefixed_structure() {
     let xhtml = "http://www.w3.org/1999/xhtml";

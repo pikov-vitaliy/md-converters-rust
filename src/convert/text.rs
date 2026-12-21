@@ -686,9 +686,174 @@ fn span(cell: &Node<'_>, name: &str, zero: usize, most: usize) -> usize {
 // До этого числа знаков таблица с заголовками строк выравнивается пробелами.
 const ALIGNED_TABLE_CHARS: usize = 1 << 20;
 
+// Элементы, которые не добавляют отступа строкам внутри себя.
+const UNINDENTED_ELEMENTS: [&str; 22] = [
+    "a", "abbr", "b", "br", "cite", "code", "del", "div", "em", "font", "i", "ins", "kbd", "mark",
+    "p", "s", "small", "span", "strong", "sub", "sup", "u",
+];
+
+// Верхняя граница числа знаков, которые ячейка даст в Markdown, по дереву без
+// преобразования. Знак текста становится не больше чем шестью (экранирование, &#13;,
+// подчёркивание), знак атрибута – не больше чем двенадцатью (процентная запись четырёх
+// байтов UTF-8), элемент добавляет разметку не длиннее 16 знаков и двух имён тега. Строк
+// не больше, чем переводов строки в тексте и по два на элемент, а отступ строки –
+// не больше 24 знаков на уровень списка, цитаты или другого элемента вне
+// UNINDENTED_ELEMENTS. Атрибуты самой ячейки в Markdown не попадают.
+fn cell_width_bound(cell: &Node<'_>) -> usize {
+    struct Bound {
+        marks: usize,
+        lines: usize,
+        deepest: usize,
+    }
+    fn visit(node: &Node<'_>, depth: usize, bound: &mut Bound) {
+        bound.deepest = bound.deepest.max(depth);
+        fn add_text(text: &str, bound: &mut Bound) {
+            bound.marks = bound
+                .marks
+                .saturating_add(text.chars().count().saturating_mul(6));
+            bound.lines = bound.lines.saturating_add(text.matches('\n').count());
+        }
+        for child in node.children().iter() {
+            if let Some(text) = child.text() {
+                add_text(&text, bound);
+            } else if let Some(text) = child.comment() {
+                add_text(text, bound);
+            } else if let Some(tag) = child.tag_name() {
+                let mut marks = 16usize.saturating_add(tag.len().saturating_mul(2));
+                for (name, value) in child.attrs().iter() {
+                    marks = marks
+                        .saturating_add(name.len())
+                        .saturating_add(4)
+                        .saturating_add(value.chars().count().saturating_mul(12));
+                }
+                bound.marks = bound.marks.saturating_add(marks);
+                bound.lines = bound.lines.saturating_add(2);
+                let indented = !UNINDENTED_ELEMENTS.contains(&tag);
+                visit(&child, depth + usize::from(indented), bound);
+            }
+        }
+    }
+    let mut bound = Bound {
+        marks: 0,
+        lines: 1,
+        deepest: 0,
+    };
+    visit(cell, 0, &mut bound);
+    bound
+        .marks
+        .saturating_add(bound.lines.saturating_mul(24).saturating_mul(bound.deepest))
+}
+
+// Сетка таблицы: в каждой строке значения ячеек стоят в своих столбцах с учётом colspan
+// и rowspan, занятые объединениями места пустые. `value` вызывается для каждой ячейки
+// по порядку. Сетка больше предела ячеек не строится: возвращается None.
+fn table_grid<T: Default>(
+    table: &Node<'_>,
+    value: &mut dyn FnMut(&Node<'_>) -> T,
+) -> Option<Vec<Vec<T>>> {
+    let mut rows: Vec<Vec<T>> = Vec::new();
+    // Для каждого столбца: сколько следующих строк ещё занято ячейкой сверху (rowspan).
+    let mut covered: Vec<usize> = Vec::new();
+    let mut group = 0;
+    let mut widest = 0usize;
+    let mut too_large = false;
+    table_rows(table, &mut |row, section| {
+        if too_large {
+            return;
+        }
+        // Объединение по вертикали кончается вместе со своим разделом таблицы.
+        if section != group {
+            group = section;
+            covered.clear();
+        }
+        let cells = row.children();
+        let cells: Vec<_> = cells
+            .iter()
+            .filter(|cell| named(cell, &["td", "th"]))
+            .collect();
+        if cells.is_empty() {
+            // Пустая строка тоже занимает одну строку каждого объединения.
+            for left in &mut covered {
+                *left = left.saturating_sub(1);
+            }
+            return;
+        }
+        // Предел считается по прямоугольнику: самая широкая строка на число строк.
+        // Проверяется до создания пустых ячеек.
+        let fits = |width: usize, rows: &Vec<Vec<T>>| {
+            widest.max(width).saturating_mul(rows.len() + 1) <= MAX_CELLS
+        };
+        let mut line: Vec<T> = Vec::new();
+        for cell in cells {
+            let text = value(&cell);
+            // Столбцы, занятые ячейками сверху, остаются пустыми.
+            while covered.get(line.len()).is_some_and(|left| *left > 0) {
+                covered[line.len()] -= 1;
+                line.push(T::default());
+            }
+            let wide = span(&cell, "colspan", 1, 1000);
+            // Нулевое значение не кончается раньше своей группы строк.
+            let tall = span(&cell, "rowspan", usize::MAX, 65_534);
+            if !fits(line.len() + wide, &rows) {
+                too_large = true;
+                return;
+            }
+            let column = line.len();
+            line.push(text);
+            // Объединённая по горизонтали ячейка занимает несколько столбцов.
+            line.extend((1..wide).map(|_| T::default()));
+            if covered.len() < line.len() {
+                covered.resize(line.len(), 0);
+            }
+            covered[column..line.len()].fill(tall - 1);
+        }
+        // Справа от последней ячейки строки тоже бывают столбцы, занятые сверху.
+        let last = covered
+            .iter()
+            .rposition(|left| *left > 0)
+            .map_or(0, |i| i + 1);
+        if !fits(last, &rows) {
+            too_large = true;
+            return;
+        }
+        while line.len() < last {
+            let column = line.len();
+            covered[column] = covered[column].saturating_sub(1);
+            line.push(T::default());
+        }
+        widest = widest.max(line.len());
+        rows.push(line);
+    });
+    (!too_large).then_some(rows)
+}
+
+// Знаков в строке таблицы, выровненной по столбцам такой ширины, на число строк вместе
+// со строкой-разделителем.
+fn aligned_table_chars(widths: &[usize], rows: usize) -> usize {
+    widths
+        .iter()
+        .fold(0usize, |sum, width| sum.saturating_add(*width))
+        .saturating_add(3 * widths.len() + 2)
+        .saturating_mul(rows + 1)
+}
+
+// Ширина каждого столбца сетки: самое большое значение в нём, но не меньше одного.
+fn column_widths(rows: &[Vec<usize>]) -> Vec<usize> {
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let mut widths = vec![1; columns];
+    for row in rows {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(*cell);
+        }
+    }
+    widths
+}
+
 // Библиотека берёт в строку заголовка только <th>, а в строки данных только <td>.
 // Таблицу с заголовками строк собираем сами: в каждой строке все ячейки по порядку.
-// Остальные таблицы, в том числе вложенные в ячейку, выводит библиотека.
+// Остальные таблицы, в том числе вложенные в ячейку, выводит библиотека, кроме тех,
+// которые она не выровняла бы в пределах ALIGNED_TABLE_CHARS. Кто пишет таблицу,
+// решается до преобразования её ячеек и подписи: каждая часть разбирается один раз.
 // Сетка больше предела ячеек не строится: обработчик поднимает `oversized`, и страница
 // получает отказ по размеру таблицы. Запись такой таблицы без сетки сама выходила бы
 // за предел, а разбор Markdown дополнял бы её строки до ширины первой.
@@ -766,110 +931,42 @@ fn row_header_table(
             return (!content.is_empty()).then(|| format!("\n\n{content}\n\n").into());
         }
     }
-    // Сетка таблицы: ячейки стоят в своих столбцах с учётом colspan и rowspan.
-    let mut rows: Vec<Vec<String>> = Vec::new();
-    // Для каждого столбца: сколько следующих строк ещё занято ячейкой сверху (rowspan).
-    let mut covered: Vec<usize> = Vec::new();
-    let mut group = 0;
-    let mut widest = 0usize;
-    let mut too_large = false;
-    table_rows(element.node, &mut |row, section| {
-        if too_large {
-            return;
-        }
-        // Объединение по вертикали кончается вместе со своим разделом таблицы.
-        if section != group {
-            group = section;
-            covered.clear();
-        }
-        let cells = row.children();
-        let cells: Vec<_> = cells
-            .iter()
-            .filter(|cell| named(cell, &["td", "th"]))
-            .collect();
-        if cells.is_empty() {
-            // Пустая строка тоже занимает одну строку каждого объединения.
-            for left in &mut covered {
-                *left = left.saturating_sub(1);
-            }
-            return;
-        }
-        // Предел считается по прямоугольнику: самая широкая строка на число строк.
-        // Проверяется до создания пустых ячеек.
-        let fits = |width: usize, rows: &Vec<Vec<String>>| {
-            widest.max(width).saturating_mul(rows.len() + 1) <= MAX_CELLS
-        };
-        let mut line: Vec<String> = Vec::new();
-        for cell in cells {
-            let text = handlers
-                .handle(&cell, Context::BLOCK)
-                .map(|result| result.content)
-                .unwrap_or_default();
-            let text = trim_cell(&text)
-                .replace('\r', "")
-                .replace('\n', " ")
-                .replace('|', "\\|");
-            let text = trim_cell(&text).to_owned();
-            // Столбцы, занятые ячейками сверху, остаются пустыми.
-            while covered.get(line.len()).is_some_and(|left| *left > 0) {
-                covered[line.len()] -= 1;
-                line.push(String::new());
-            }
-            let wide = span(&cell, "colspan", 1, 1000);
-            // Нулевое значение не кончается раньше своей группы строк.
-            let tall = span(&cell, "rowspan", usize::MAX, 65_534);
-            if !fits(line.len() + wide, &rows) {
-                too_large = true;
-                return;
-            }
-            let column = line.len();
-            line.push(text);
-            // Объединённая по горизонтали ячейка занимает несколько столбцов.
-            line.extend(std::iter::repeat_n(String::new(), wide - 1));
-            if covered.len() < line.len() {
-                covered.resize(line.len(), 0);
-            }
-            covered[column..line.len()].fill(tall - 1);
-        }
-        // Справа от последней ячейки строки тоже бывают столбцы, занятые сверху.
-        let last = covered
-            .iter()
-            .rposition(|left| *left > 0)
-            .map_or(0, |i| i + 1);
-        if !fits(last, &rows) {
-            too_large = true;
-            return;
-        }
-        while line.len() < last {
-            let column = line.len();
-            covered[column] = covered[column].saturating_sub(1);
-            line.push(String::new());
-        }
-        widest = widest.max(line.len());
-        rows.push(line);
-    });
-    if too_large {
+    // Кто пишет таблицу, решается до преобразования любой её части: ячейки и подпись
+    // разбираются ровно один раз, сеткой или библиотекой. Иначе таблица, вложенная в
+    // подпись, разбиралась бы заново на каждом уровне вложенности.
+    // Сначала сетка строится без текста: по ней видно, укладывается ли таблица в предел
+    // ячеек, и оценивается сверху ширина столбцов.
+    let Some(bounds) = table_grid(element.node, &mut |cell| cell_width_bound(cell)) else {
         oversized.store(true, Ordering::Relaxed);
         return Some(String::new().into());
-    }
-    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-    let mut widths = vec![1; columns];
-    for row in &rows {
-        for (width, cell) in widths.iter_mut().zip(row) {
-            *width = (*width).max(cell.chars().count());
-        }
-    }
+    };
     // Столбцы выравниваются пробелами, как у библиотеки. Одна длинная ячейка добавила бы
     // столько же пробелов каждой строке, поэтому большая таблица выводится без них.
-    let line = widths.iter().sum::<usize>().saturating_add(3 * columns + 2);
-    let aligned = line.saturating_mul(rows.len() + 1) <= ALIGNED_TABLE_CHARS;
-    // Решение принимается до подписи: иначе подпись, а в ней бывает таблица, разбиралась
-    // бы дважды на каждом уровне.
-    // Предел библиотеки проверяется по её ячейкам; если она бы его превысила, а сетка нет,
-    // выводится сетка.
-    if !grid && aligned && library_table_cells(element.node) <= MAX_CELLS {
+    // Таблицу пишет библиотека, только если она заведомо выравнивается в пределах
+    // ALIGNED_TABLE_CHARS и её ячейки укладываются в предел. Остальные пишет сетка.
+    let surely_aligned =
+        aligned_table_chars(&column_widths(&bounds), bounds.len()) <= ALIGNED_TABLE_CHARS;
+    if !grid && surely_aligned && library_table_cells(element.node) <= MAX_CELLS {
         return handlers.fallback(element);
     }
+    let rows = table_grid(element.node, &mut |cell| {
+        let text = handlers
+            .handle(cell, Context::BLOCK)
+            .map(|result| result.content)
+            .unwrap_or_default();
+        let text = trim_cell(&text)
+            .replace('\r', "")
+            .replace('\n', " ")
+            .replace('|', "\\|");
+        trim_cell(&text).to_owned()
+    })
+    .unwrap_or_default();
+    let counts: Vec<Vec<usize>> = rows
+        .iter()
+        .map(|row| row.iter().map(|cell| cell.chars().count()).collect())
+        .collect();
+    let widths = column_widths(&counts);
+    let aligned = aligned_table_chars(&widths, rows.len()) <= ALIGNED_TABLE_CHARS;
     let mut out = String::from("\n\n");
     // Подпись – абзац перед таблицей, как у библиотеки.
     for caption in element.node.children().iter() {
