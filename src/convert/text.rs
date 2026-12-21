@@ -949,7 +949,9 @@ fn row_header_table(
     if !grid && surely_aligned && library_table_cells(element.node) <= MAX_CELLS {
         return handlers.fallback(element);
     }
-    let rows = table_grid(element.node, &mut |cell| {
+    // Та же сетка второй раз, теперь с текстом ячеек. Её размер уже проверен, но и здесь
+    // отказ по размеру не превращается в пустую таблицу.
+    let Some(rows) = table_grid(element.node, &mut |cell| {
         let text = handlers
             .handle(cell, Context::BLOCK)
             .map(|result| result.content)
@@ -959,8 +961,10 @@ fn row_header_table(
             .replace('\n', " ")
             .replace('|', "\\|");
         trim_cell(&text).to_owned()
-    })
-    .unwrap_or_default();
+    }) else {
+        oversized.store(true, Ordering::Relaxed);
+        return Some(String::new().into());
+    };
     let counts: Vec<Vec<usize>> = rows
         .iter()
         .map(|row| row.iter().map(|cell| cell.chars().count()).collect())

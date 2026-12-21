@@ -5479,6 +5479,37 @@ fn html_table_cell_with_long_markup_is_not_padded() {
     let markdown = md("html", page.as_bytes());
     assert!(markdown.contains("| k |\n"), "{markdown:.200}");
     assert!(markdown.len() < 200_000, "{}", markdown.len());
+    // Каждая звёздочка экранируется: 3000 знаков текста дают ячейку в 6000 знаков, и
+    // выравнивание по ней дало бы 6000 пробелов каждой из 300 строк.
+    let page = format!(
+        "<table><tr><th>K</th></tr><tr><td>{}</td></tr>{}</table>",
+        "*".repeat(3000),
+        "<tr><td>k</td></tr>".repeat(300)
+    );
+    assert_eq!(
+        md("html", page.as_bytes()),
+        format!(
+            "| K |\n| --- |\n| {} |\n{}",
+            "\\*".repeat(3000),
+            "| k |\n".repeat(300)
+        )
+    );
+}
+
+#[test]
+fn html_table_the_library_would_overfill_is_written_by_the_grid() {
+    // Пустая строка <thead> и 500 строк по 500 пустых ячеек. Библиотека добавила бы
+    // строку заголовка из 500 ячеек: 250 500 ячеек, больше предела. Сетка пишет ровно
+    // 250 000: первая строка данных становится заголовком.
+    let page = format!(
+        "<table><thead><tr></tr></thead><tbody>{}</tbody></table>",
+        format!("<tr>{}</tr>", "<td></td>".repeat(500)).repeat(500)
+    );
+    let markdown = md("html", page.as_bytes());
+    let lines: Vec<&str> = markdown.lines().filter(|l| l.starts_with('|')).collect();
+    // Строка заголовка, разделитель и 499 строк данных.
+    assert_eq!(lines.len(), 501);
+    assert_eq!(lines[1], format!("|{}", " - |".repeat(500)));
 }
 
 #[test]
