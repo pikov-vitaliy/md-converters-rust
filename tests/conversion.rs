@@ -2131,6 +2131,19 @@ fn word_table_rows_deleted_with_tracked_changes_are_left_out() {
 }
 
 #[test]
+fn word_document_with_a_branch_choice_is_read_in_linear_time() {
+    // Выбор ветви не должен перебирать соседние абзацы для каждого фрагмента текста:
+    // так 20 000 абзацев читались бы десятки секунд вместо долей секунды.
+    let choice = r#"<mc:AlternateContent><mc:Choice Requires="x"><w:p><w:r><w:t>New</w:t></w:r></w:p></mc:Choice><mc:Fallback><w:p><w:r><w:t>Old</w:t></w:r></w:p></mc:Fallback></mc:AlternateContent>"#;
+    let body = format!("{choice}{}", para("A").repeat(20_000));
+    let started = std::time::Instant::now();
+    let result = md("docx", &docx(&body));
+    let elapsed = started.elapsed();
+    assert_eq!(result, format!("New{}\n", "\n\nA".repeat(20_000)));
+    assert!(elapsed < std::time::Duration::from_secs(8), "{elapsed:?}");
+}
+
+#[test]
 fn alternate_content_prefers_the_branch_with_visible_text() {
     let two = |choice: &str, old: &str| {
         format!(

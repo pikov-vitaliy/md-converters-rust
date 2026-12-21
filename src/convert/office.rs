@@ -196,10 +196,13 @@ fn grid(node: Node<'_, '_>, properties: &str, name: &str) -> Option<usize> {
 
 /// Строка таблицы Word, удалённая в режиме правок: отметка `w:del` в её свойствах.
 fn row_deleted(row: Node<'_, '_>) -> bool {
-    row.children()
-        .filter(|n| tag(*n) == "trPr")
-        .flat_map(|n| n.children())
-        .any(|n| tag(n) == "del")
+    // Имя проверяется первым: у других элементов детей бывает много.
+    tag(row) == "tr"
+        && row
+            .children()
+            .filter(|n| tag(*n) == "trPr")
+            .flat_map(|n| n.children())
+            .any(|n| tag(n) == "del")
 }
 
 /// Поместится ли ещё одна строка шириной `width` в предел ячеек таблицы.
