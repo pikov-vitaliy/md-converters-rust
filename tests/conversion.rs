@@ -2268,6 +2268,23 @@ fn word_emphasis_is_closed_before_a_blank_line_and_keeps_accents() {
 }
 
 #[test]
+fn word_list_level_without_a_format_restarts_its_sub_items() {
+    let numbering = r#"<w:numbering xmlns:w="w"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/></w:lvl><w:lvl w:ilvl="1"><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#;
+    let body = [
+        item(1, 0, "A"),
+        item(1, 1, "B"),
+        item(1, 0, "C"),
+        item(1, 1, "D"),
+    ]
+    .concat();
+    let file = package(&[
+        ("word/document.xml", &word_xml(&body)),
+        ("word/numbering.xml", numbering),
+    ]);
+    assert_eq!(md("docx", &file), "- A\n\n  1. B\n\n- C\n\n  1. D\n");
+}
+
+#[test]
 fn word_edge_cases_found_in_review_keep_their_shape() {
     let run = |text: &str| format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#);
     let blank_note = r#"<w:p><w:r><w:t xml:space="preserve"> </w:t></w:r></w:p>"#;

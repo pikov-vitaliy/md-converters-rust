@@ -783,9 +783,11 @@ impl Lists {
     fn item(&mut self, info: &WordInfo, num_pr: Node<'_, '_>, fallback: &str) -> String {
         let key = Self::key(num_pr);
         let depth = key.1;
+        // Пункт начинает заново нумерацию подпунктов, даже когда его собственный
+        // уровень в части нумерации не описан.
+        self.restart_below(&key);
         let marker = match info.numbering.get(&key) {
             Some(ordered) => {
-                self.restart_below(&key);
                 if *ordered {
                     let number = self.counters.entry(key).or_insert(0);
                     *number += 1;
