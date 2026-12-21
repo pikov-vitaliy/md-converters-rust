@@ -3978,6 +3978,31 @@ fn feed_text_keeps_cdata_comments_and_prefixed_structure() {
 }
 
 #[test]
+fn mail_reports_a_lost_part_of_the_chosen_version() {
+    let broken = mime(BROKEN_BASE64, "%%%%");
+    let notice = "Часть текста письма не удалось декодировать, она пропущена.";
+    // Единственная версия письма – составная, одна её часть не читается.
+    let inner = multipart("mixed", "MIX", &[plain("First"), broken.clone()]);
+    let doc = convert("eml", &mail(&multipart("alternative", "ALT", &[inner]))).unwrap();
+    assert_eq!(doc.markdown, "# S\n\nFirst\n");
+    assert_eq!(doc.notices.len(), 1, "{:?}", doc.notices);
+    assert_eq!(doc.notices[0].ru, notice);
+    // Нечитаемая текстовая версия отвергнута, выбранная составная потеряла часть.
+    let inner = multipart("mixed", "MIX", &[web("<p>Readable</p>"), broken.clone()]);
+    let letter = multipart("alternative", "ALT", &[broken.clone(), inner]);
+    let doc = convert("eml", &mail(&letter)).unwrap();
+    assert_eq!(doc.markdown, "# S\n\nReadable\n");
+    assert_eq!(doc.notices.len(), 1, "{:?}", doc.notices);
+    assert_eq!(doc.notices[0].ru, notice);
+    // Отвергнутая версия с потерей не даёт уведомления, когда выбрана целая.
+    let inner = multipart("mixed", "MIX", &[broken.clone(), broken.clone()]);
+    let letter = multipart("alternative", "ALT", &[inner, web("<p>Whole</p>")]);
+    let doc = convert("eml", &mail(&letter)).unwrap();
+    assert_eq!(doc.markdown, "# S\n\nWhole\n");
+    assert!(doc.notices.is_empty(), "{:?}", doc.notices);
+}
+
+#[test]
 fn mail_keeps_equal_parts_and_leaves_out_html_attachments() {
     let report = mime(
         "Content-Type: text/html; charset=utf-8\r\nContent-Disposition: attachment; filename=\"report.html\"",

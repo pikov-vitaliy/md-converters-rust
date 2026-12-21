@@ -958,10 +958,15 @@ fn mail_body(part: &ParsedMail<'_>, failures: &mut Vec<Undecoded>) -> Result<Str
             ];
             for kind in kinds {
                 for version in part.subparts.iter().filter(|p| kind(p)) {
-                    let text = mail_body(version, &mut unread)?;
+                    // Потери выбранной версии – потери письма; потери отвергнутых
+                    // версий важны, только если не прочитана ни одна.
+                    let mut own = Vec::new();
+                    let text = mail_body(version, &mut own)?;
                     if !text.is_empty() {
+                        failures.append(&mut own);
                         return Ok(text);
                     }
+                    unread.append(&mut own);
                 }
             }
             failures.append(&mut unread);
