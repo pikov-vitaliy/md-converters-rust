@@ -1175,8 +1175,8 @@ fn word_merged_cells_keep_the_following_column() {
                 table(&[&wide, &wide, &wide]),
                 too_large,
             ),
-            // Пустые строки надписи не выводятся, но работа с их ячейками идёт в счёт
-            // предела, как в 1.0.3: иначе тысяча таких строк – это 250 млн ячеек.
+            // Пустые строки надписи не выводятся, но их ячейки создаются и идут в счёт
+            // предела: иначе тысяча таких строк – это 250 млн ячеек.
             (
                 "три пустые строки надписи с gridSpan 100000 отклоняются",
                 docx(&format!(
@@ -1184,6 +1184,30 @@ fn word_merged_cells_keep_the_following_column() {
                     vml_box(&format!(
                         "<w:tbl>{}</w:tbl>",
                         row("", &[spanned("100000", "")]).repeat(3)
+                    ))
+                )),
+                too_large,
+            ),
+            (
+                "пустая строка надписи шириной 125000 и строка с текстом – ровно предел",
+                docx(&format!(
+                    "<w:p><w:r>{}</w:r></w:p>",
+                    vml_box(&format!(
+                        "<w:tbl>{}{}</w:tbl>",
+                        row("", &[spanned("125000", "")]),
+                        row("", &[cell("X")])
+                    ))
+                )),
+                "| X |\n| --- |\n",
+            ),
+            (
+                "пустая строка надписи шириной 125001 и строка с текстом – отказ",
+                docx(&format!(
+                    "<w:p><w:r>{}</w:r></w:p>",
+                    vml_box(&format!(
+                        "<w:tbl>{}{}</w:tbl>",
+                        row("", &[spanned("125001", "")]),
+                        row("", &[cell("X")])
                     ))
                 )),
                 too_large,
@@ -4091,6 +4115,27 @@ fn feed_entries_give_full_text_or_else_summary() {
         "<item><title>T</title><description>Описание</description><content:encoded>&lt;hr/&gt;</content:encoded></item>",
     );
     assert_eq!(md("rss", feed.as_bytes()), "## T\n\nОписание\n");
+    // Текст решается по самому полю: знаки препинания в тексте – текст, пустой пункт
+    // нумерованного списка – нет, хотя Markdown даёт ему номер. Ожидания – как у 1.0.3.
+    let feed = atom(
+        r#"<entry><title>T</title><content type="text">:-)</content><summary>Описание</summary></entry><entry><title>T2</title><summary>Описание</summary><content type="html">&lt;ol&gt;&lt;li&gt;&lt;/li&gt;&lt;/ol&gt;</content></entry><entry><title>T3</title><content type="html">&lt;p&gt;:-)&lt;/p&gt;</content><summary>S3</summary></entry>"#,
+    );
+    assert_eq!(
+        md("atom", feed.as_bytes()),
+        "## T\n\n:-)\n\n## T2\n\nОписание\n\n## T3\n\n:-)\n"
+    );
+    let feed = rss(
+        "<item><title>T</title><description>Описание</description><content:encoded>&lt;ol&gt;&lt;li&gt;&lt;/li&gt;&lt;/ol&gt;</content:encoded></item>",
+    );
+    assert_eq!(md("rss", feed.as_bytes()), "## T\n\nОписание\n");
+    // То же для содержимого XHTML и XML: элементы без текста – не полный текст.
+    let feed = atom(
+        r#"<entry><title>T</title><content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><hr/></div></content><summary>S</summary></entry><entry><title>T2</title><content type="application/xml"><a xmlns="urn:a"><b/></a></content><summary>S2</summary></entry><entry><title>T3</title><content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>;)</p></div></content><summary>S3</summary></entry><entry><title>T4</title><content type="html">&lt;p&gt;&amp;nbsp;&lt;/p&gt;</content><summary>S4</summary></entry>"#,
+    );
+    assert_eq!(
+        md("atom", feed.as_bytes()),
+        "## T\n\nS\n\n## T2\n\nS2\n\n## T3\n\n;)\n\n## T4\n\nS4\n"
+    );
     // Без аннотации или с пустой аннотацией остаётся то, что есть.
     let feed = atom(
         r#"<entry><title>T</title><content type="html">&lt;hr&gt;</content></entry><entry><title>T2</title><summary/><content type="html">&lt;hr&gt;</content></entry>"#,

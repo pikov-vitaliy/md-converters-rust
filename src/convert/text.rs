@@ -1498,9 +1498,19 @@ fn direct_text(node: roxmltree::Node<'_, '_>) -> String {
         .collect()
 }
 
-// Текст поля записи. У полей Atom вид содержимого задаёт атрибут type,
-// остальные поля лент по обычаю несут HTML.
-fn feed_text(node: roxmltree::Node<'_, '_>) -> Result<String> {
+// Видимый текст разметки HTML: есть ли в ней что-то, кроме пробелов.
+fn html_has_text(markup: &str) -> bool {
+    document_text(markup, Declared::Html)
+        .chars()
+        .any(|c| !c.is_whitespace())
+}
+
+// Текст поля записи и есть ли в поле текст. У полей Atom вид содержимого задаёт
+// атрибут type, остальные поля лент по обычаю несут HTML. Текст решается по самому
+// полю, а не по Markdown: пустой пункт списка или черта дают в Markdown знаки, но не
+// текст, а знаки препинания в обычном тексте – текст. Картинки преобразование HTML не
+// выводит, поэтому и текстом их не считаем.
+fn feed_text(node: roxmltree::Node<'_, '_>) -> Result<(String, bool)> {
     let text = direct_text(node);
     // Тип MIME сравнивается без параметров и без учёта регистра.
     let kind = match node.tag_name().namespace() {
@@ -1521,11 +1531,14 @@ fn feed_text(node: roxmltree::Node<'_, '_>) -> Result<String> {
         && !kind.ends_with("/xml")
         && !kind.ends_with("+xml");
     if binary {
-        return Ok(String::new());
+        return Ok((String::new(), false));
     }
-    let markdown = match kind {
-        "html" | "text/html" => html(&text)?,
-        "xhtml" | "application/xhtml+xml" => html(&xhtml_markup(node))?,
+    let (markdown, has_text) = match kind {
+        "html" | "text/html" => (html(&text)?, html_has_text(&text)),
+        "xhtml" | "application/xhtml+xml" => {
+            let markup = xhtml_markup(node);
+            (html(&markup)?, html_has_text(&markup))
+        }
         // Содержимое другого типа XML – вложенные элементы: нужен весь их текст.
         // Границы элементов разделяют текст, комментарий – нет.
         _ if kind.ends_with("/xml") || kind.ends_with("+xml") => {
@@ -1547,12 +1560,13 @@ fn feed_text(node: roxmltree::Node<'_, '_>) -> Result<String> {
                     Some(_) => {}
                 }
             }
-            html(&escaped(&text))?
+            let has_text = !text.trim().is_empty();
+            (html(&escaped(&text))?, has_text)
         }
         // Буквальные угловые скобки должны дойти до результата текстом.
-        _ => html(&escaped(&text))?,
+        _ => (html(&escaped(&text))?, !text.trim().is_empty()),
     };
-    Ok(markdown.trim().to_owned())
+    Ok((markdown.trim().to_owned(), has_text))
 }
 
 pub(super) fn xml(input: &str, language: Language) -> Result<String> {
@@ -1634,19 +1648,16 @@ pub(super) fn xml(input: &str, language: Language) -> Result<String> {
         } else {
             [&encoded, &own]
         };
-        // Поле из одной разметки без текста (черта, пустой листинг) полным текстом не
-        // считается, но выводится, если больше ничего нет.
-        let has_text = |markdown: &str| {
-            markdown
-                .chars()
-                .any(|c| !c.is_whitespace() && !c.is_ascii_punctuation())
-        };
+        // Поле из одной разметки без текста (черта, пустой листинг, пустой пункт списка)
+        // полным текстом не считается, но выводится, если больше ничего нет.
         let mut full = String::new();
+        let mut full_has_text = false;
         for wanted in order {
             if let Some(node) = item.children().find(|c| wanted(c)) {
-                let text = feed_text(node)?;
-                if has_text(&text) {
+                let (text, has_text) = feed_text(node)?;
+                if has_text {
                     full = text;
+                    full_has_text = true;
                     break;
                 }
                 if full.is_empty() {
@@ -1655,8 +1666,8 @@ pub(super) fn xml(input: &str, language: Language) -> Result<String> {
             }
         }
         let body = match field(&["description", "summary"]) {
-            Some(node) if !has_text(&full) => {
-                let summary = feed_text(node)?;
+            Some(node) if !full_has_text => {
+                let (summary, _) = feed_text(node)?;
                 if summary.is_empty() { full } else { summary }
             }
             _ => full,

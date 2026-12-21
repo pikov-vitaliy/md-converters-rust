@@ -339,6 +339,18 @@ fn csv_commas_followed_by_spaces_do_not_make_the_separator_doubtful() {
     assert_eq!(lines[2], "| 1 |  Alice |  red;blue |");
     assert_eq!(lines[66], "| 2 |  Bob |  green |");
     assert!(guessed(&input));
+    // То же для правила о пробелах: запятая без пробела после первых 64 записей
+    // возвращает сомнение. Без этой записи сомнения нет.
+    let mut input = String::from("a, b;c\n");
+    input.push_str(&"x, y;z\n".repeat(64));
+    assert!(!guessed(&input));
+    input.push_str("x,y;z\n");
+    let table = markdown("csv", &input);
+    let lines: Vec<&str> = table.lines().collect();
+    assert_eq!(lines.len(), 67);
+    assert_eq!(lines[0], "| a, b | c |");
+    assert_eq!(lines[66], "| x,y | z |");
+    assert!(guessed(&input));
 }
 
 #[test]
