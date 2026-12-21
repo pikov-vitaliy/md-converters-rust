@@ -2565,6 +2565,15 @@ fn note_mark_on_an_indented_code_line_keeps_its_colon() {
     let markdown = md("odt", &continued(3));
     assert_eq!(markdown, "Start\n   [^1]\\: text\n\n[^1]: Note\n");
     assert_eq!(labels(&markdown), 1);
+    // Больше 64 защит: документ не разбирается на каждую, но строка блока кода по-прежнему
+    // остаётся без черты.
+    let mut body: String = (0..65)
+        .map(|n| format!("<text:p>[^1]: a{n}</text:p>"))
+        .collect();
+    body.push_str("<text:p>```<text:line-break/>[^1]: code<text:line-break/>```</text:p>");
+    let markdown = md("odt", &odt(&body));
+    assert_eq!(markdown.matches("[^1]\\: a").count(), 65);
+    assert!(markdown.contains("```\n[^1]: code\n```"), "{markdown}");
     // Две отметки после пустой строки: первая была бы определением, черта нужна. Вторая
     // с отступом в четыре пробела после этого – строка кода, черта в ней была бы видна.
     let markdown = md(
@@ -4131,6 +4140,16 @@ fn atom_content_types_are_respected() {
         md("atom", feed.as_bytes()),
         "## T\n\nПолный текст\n\n## T2\n\nПолный текст\n\n## T3\n\nS3\n"
     );
+    // Параметры типа отбрасываются и у XML и HTML; соседние куски текста XML, между
+    // которыми только комментарий, не разделяются; элемент item внутри содержимого –
+    // не запись ленты.
+    let feed = atom(
+        r#"<entry><title>T</title><summary>S</summary><content type="Application/Xml; charset=utf-8"><p xmlns="urn:test">Полный текст</p></content></entry><entry><title>T2</title><summary>S2</summary><content type="Text/Html; charset=utf-8">&lt;b&gt;x&lt;/b&gt;</content></entry><entry><title>T3</title><content type="application/xml"><r xmlns="urn:test">12<!-- разделитель -->34</r></content></entry><entry><title>T4</title><content type="application/xml"><items xmlns="urn:inventory"><item>Товар</item></items></content></entry>"#,
+    );
+    assert_eq!(
+        md("atom", feed.as_bytes()),
+        "## T\n\nПолный текст\n\n## T2\n\n**x**\n\n## T3\n\n1234\n\n## T4\n\nТовар\n"
+    );
     // Аннотация, которую не выводят, не читается: её ошибка не мешает полному тексту.
     let deep = format!(
         "{}x{}",
@@ -4752,6 +4771,36 @@ fn html_table_with_spans_keeps_values_under_their_headers() {
         started.elapsed()
     );
     assert!(markdown.starts_with("x\n\n| h |"), "{markdown}");
+    // Строка заголовка с ячейками после пустой строки <thead> тоже не теряется.
+    let page = "<table><thead><tr></tr><tr><th>Цена</th></tr></thead><tbody><tr><td>100</td></tr></tbody></table>";
+    assert_eq!(
+        md("html", page.as_bytes()),
+        "| Цена |\n| ---- |\n| 100  |\n"
+    );
+    // Широкая таблица без объединений, которую нельзя выровнять, собирается сеткой: пустая
+    // строка <thead> не идёт в счёт и здесь.
+    let mut body = format!(
+        "<tr><td>{}</td>{}</tr>",
+        "y".repeat(200),
+        "<td>x</td>".repeat(499)
+    );
+    body.push_str(&format!("<tr>{}</tr>", "<td>x</td>".repeat(500)).repeat(499));
+    let page = format!("<table><thead><tr></tr></thead><tbody>{body}</tbody></table>");
+    let markdown = md("html", page.as_bytes());
+    assert_eq!(markdown.lines().filter(|l| l.starts_with('|')).count(), 501);
+    // Пустые таблицы, вложенные через подписи, тоже разбираются по одному разу.
+    let mut nested = String::from("x");
+    for _ in 0..18 {
+        nested = format!("<table><caption>{nested}</caption><thead><tr></tr></thead></table>");
+    }
+    let started = std::time::Instant::now();
+    let markdown = md("html", nested.as_bytes());
+    assert!(
+        started.elapsed().as_secs_f64() < 5.0,
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(markdown, "x\n");
     // Без объединений таблицу по-прежнему пишет библиотека.
     let page = "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>";
     assert_eq!(
@@ -4955,6 +5004,36 @@ fn latin_declaration_over_windows_1251_text_is_read_as_windows_1251() {
     page.extend_from_slice(&WINDOWS_1251.encode("Привет").0);
     let doc = convert("html", &page).unwrap();
     assert_eq!(doc.markdown, "Привет\n");
+    assert!(
+        doc.notices[0]
+            .ru
+            .starts_with("Объявлена кодировка windows-1252")
+    );
+    // Считается только текст, который войдёт в документ: заголовок страницы, значения
+    // атрибутов (даже со знаком «>») и имена тегов – нет.
+    for head in [
+        &b"<meta charset=windows-1252><title>Welcome to the site</title><p>"[..],
+        b"<meta charset=windows-1252><p title=\"x > description of the page\">",
+        b"<meta charset=windows-1252><style-guide>",
+    ] {
+        let mut page = head.to_vec();
+        page.extend_from_slice(&WINDOWS_1251.encode("Привет").0);
+        let doc = convert("html", &page).unwrap();
+        assert!(doc.markdown.contains("Привет"), "{}", doc.markdown);
+        assert!(
+            doc.notices[0]
+                .ru
+                .starts_with("Объявлена кодировка windows-1252"),
+            "{:?}",
+            doc.notices
+        );
+    }
+    // Комментарий внутри CDATA – текст секции.
+    let mut xml = br#"<?xml version="1.0" encoding="windows-1252"?><r><![CDATA[<!--"#.to_vec();
+    xml.extend_from_slice(&WINDOWS_1251.encode("Привет").0);
+    xml.extend_from_slice(b"-->]]></r>");
+    let doc = convert("xml", &xml).unwrap();
+    assert!(doc.markdown.contains("<!--Привет-->"), "{}", doc.markdown);
     assert!(
         doc.notices[0]
             .ru

@@ -375,9 +375,44 @@ const LATIN: [&Encoding; 14] = [
     encoding_rs::MACINTOSH,
 ];
 
-// Объявлена латиница, а текст – Windows-1251. Решает текст вне разметки: теги,
-// комментарии и содержимое script и style пропускаются, текст секций CDATA считается.
-// Буквой слова считается латинская буква ASCII или байт выше 0x7F, который в Windows-1251 –
+// Текст документа без разметки, каким его читает преобразование: у XML – текстовые узлы
+// и секции CDATA, у HTML и XHTML – текст страницы без тегов, атрибутов, комментариев и
+// содержимого script, style и title. Сущности &lt; &gt; &amp; &quot; &nbsp; возвращаются
+// знаками, чтобы их буквы не считались латиницей.
+fn document_text(text: &str, declared: Declared) -> String {
+    if declared == Declared::Xml {
+        let options = roxmltree::ParsingOptions {
+            allow_dtd: true,
+            ..Default::default()
+        };
+        if let Ok(doc) = roxmltree::Document::parse_with_options(text, options) {
+            return doc
+                .descendants()
+                .filter(|node| node.is_text())
+                .filter_map(|node| node.text())
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+    }
+    let page = if declared == Declared::Xhtml {
+        close_empty_elements(text)
+    } else {
+        text.to_owned()
+    };
+    ammonia::Builder::empty()
+        .clean_content_tags(["script", "style", "title"].into_iter().collect())
+        .clean(&page)
+        .to_string()
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&nbsp;", "\u{a0}")
+        .replace("&amp;", "&")
+}
+
+// Объявлена латиница, а текст – Windows-1251. Решает текст документа без разметки
+// (`document_text`). Буквой слова считается латинская буква ASCII или знак, который в
+// объявленной кодировке записан байтом выше 0x7F, а в Windows-1251 этот байт –
 // кириллическая буква («буква 1251»); знаки, которыми становятся «ч» и «ё» в
 // windows-1252 («÷», «¸»), тоже буквы. Все три условия вместе:
 // 1. Букв 1251 не меньше, чем латинских: западный текст – латиница с отдельными буквами
@@ -387,25 +422,38 @@ const LATIN: [&Encoding; 14] = [
 //    или по одной («à»).
 // 3. Не меньше 90% байтов выше 0x7F во всём файле – буквы 1251. Одного этого мало:
 //    любой байт 0xC0–0xFF в Windows-1251 – русская буква.
-fn looks_like_windows_1251(bytes: &[u8], encoding: &'static Encoding) -> bool {
+fn looks_like_windows_1251(
+    bytes: &[u8],
+    encoding: &'static Encoding,
+    text: &str,
+    declared: Declared,
+) -> bool {
     if !LATIN.contains(&encoding) {
         return false;
     }
-    let cyrillic = WINDOWS_1251.decode_without_bom_handling(bytes).0;
-    // Однобайтовая кодировка: знак текста стоит на месте своего байта.
-    let letters: Vec<bool> = cyrillic
-        .chars()
-        .map(|ch| matches!(ch, '\u{400}'..='\u{4FF}'))
-        .collect();
+    let is_cyrillic = |ch: char| matches!(ch, '\u{400}'..='\u{4FF}');
     let high = bytes.iter().filter(|byte| **byte > 0x7F).count();
-    let cyrillic_bytes = letters.iter().filter(|letter| **letter).count();
-    let find = |from: usize, needle: &[u8]| {
-        bytes[from.min(bytes.len())..]
-            .windows(needle.len())
-            .position(|window| window.eq_ignore_ascii_case(needle))
-            .map(|at| from + at)
-    };
-    // Буквы 1251, латинские буквы, буквы 1251 в словах без латиницы.
+    let cyrillic_bytes = WINDOWS_1251
+        .decode_without_bom_handling(bytes)
+        .0
+        .chars()
+        .filter(|ch| is_cyrillic(*ch))
+        .count();
+    if cyrillic_bytes == 0 || cyrillic_bytes.saturating_mul(10) < high.saturating_mul(9) {
+        return false;
+    }
+    // Знаки объявленной кодировки, чьи байты в Windows-1251 – кириллические буквы.
+    let mut cyrillic_signs = std::collections::HashSet::new();
+    for byte in 0x80..=0xFFu8 {
+        let one = [byte];
+        let sign = encoding.decode_without_bom_handling(&one).0;
+        let letter = WINDOWS_1251.decode_without_bom_handling(&one).0;
+        if letter.chars().all(is_cyrillic)
+            && let Some(sign) = sign.chars().next()
+        {
+            cyrillic_signs.insert(sign);
+        }
+    }
     let (mut cyrillic_letters, mut latin_letters, mut in_pure_words) = (0usize, 0usize, 0usize);
     let mut word = (0usize, false);
     let mut end_word = |word: &mut (usize, bool)| {
@@ -414,57 +462,21 @@ fn looks_like_windows_1251(bytes: &[u8], encoding: &'static Encoding) -> bool {
         }
         *word = (0, false);
     };
-    let mut at = 0;
-    while at < bytes.len() {
-        let rest = &bytes[at..];
-        if rest.starts_with(b"<!--") {
-            end_word(&mut word);
-            at = find(at + 4, b"-->").map_or(bytes.len(), |end| end + 3);
-            continue;
-        }
-        if rest.starts_with(b"<![CDATA[") {
-            end_word(&mut word);
-            at += b"<![CDATA[".len();
-            continue;
-        }
-        let markup = rest.len() > 1
-            && rest[0] == b'<'
-            && (rest[1].is_ascii_alphabetic() || matches!(rest[1], b'/' | b'!' | b'?'));
-        if markup {
-            end_word(&mut word);
-            let name_end = rest[1..]
-                .iter()
-                .position(|byte| !byte.is_ascii_alphanumeric())
-                .map_or(rest.len(), |end| end + 1);
-            let name = &rest[1..name_end];
-            let close = find(at, b">").unwrap_or(bytes.len());
-            let empty = bytes[at..close].ends_with(b"/");
-            at = close + 1;
-            for raw in [&b"script"[..], b"style"] {
-                if name.eq_ignore_ascii_case(raw) && !empty {
-                    let mut end_tag = b"</".to_vec();
-                    end_tag.extend_from_slice(raw);
-                    at = find(at, &end_tag).unwrap_or(bytes.len());
-                }
-            }
-            continue;
-        }
-        if rest[0].is_ascii_alphabetic() {
+    for ch in document_text(text, declared).chars() {
+        if ch.is_ascii_alphabetic() {
             latin_letters += 1;
             word.1 = true;
-        } else if letters[at] {
+        } else if cyrillic_signs.contains(&ch) {
             cyrillic_letters += 1;
             word.0 += 1;
         } else {
             end_word(&mut word);
         }
-        at += 1;
     }
     end_word(&mut word);
     cyrillic_letters > 0
         && cyrillic_letters >= latin_letters
         && in_pure_words.saturating_mul(4) >= cyrillic_letters.saturating_mul(3)
-        && cyrillic_bytes.saturating_mul(10) >= high.saturating_mul(9)
 }
 
 // На одно повреждённое место должно приходиться не меньше стольких корректных
@@ -522,7 +534,7 @@ pub(super) fn decode(
         ))
     }) {
         let name = encoding.name();
-        if looks_like_windows_1251(bytes, encoding) {
+        if looks_like_windows_1251(bytes, encoding, &text, declared) {
             notices.push(Message::new(
                 format!(
                     "The file declares the encoding {name}, but the text looks like Windows-1251. It was read as Windows-1251."
@@ -716,27 +728,39 @@ fn row_header_table(
         if !has_headers(element.node) {
             return handlers.fallback(element);
         }
-        let mut head_rows = 0;
-        table_rows(element.node, &mut |row, _| {
+        // Строка <thead> после первой: библиотека её не видит.
+        let mut later_head_row = false;
+        let mut any_cells = false;
+        let mut section_now = usize::MAX;
+        let mut row_in_section = 0usize;
+        table_rows(element.node, &mut |row, section| {
+            if section == section_now {
+                row_in_section += 1;
+            } else {
+                section_now = section;
+                row_in_section = 0;
+            }
             let cells = row.children();
             let has_cells = cells.iter().any(|cell| named(&cell, &["td", "th"]));
-            head_rows += usize::from(
-                has_cells
-                    && row
-                        .parent()
-                        .is_some_and(|section| named(&section, &["thead"])),
-            );
+            any_cells |= has_cells;
+            later_head_row |= has_cells
+                && row_in_section > 0
+                && row
+                    .parent()
+                    .is_some_and(|parent| named(&parent, &["thead"]));
             grid |= cells.iter().any(|cell| {
                 named(&cell, &["td", "th"])
                     && (span(&cell, "colspan", 1, 1000) != 1
                         || span(&cell, "rowspan", usize::MAX, 65_534) != 1)
             });
         });
-        grid |= head_rows > 1;
-        // Сетка считает свои ячейки сама; библиотеке предел проверяется до вывода.
-        if !grid && library_table_cells(element.node) > MAX_CELLS {
-            oversized.store(true, Ordering::Relaxed);
-            return Some(String::new().into());
+        grid |= later_head_row;
+        // В таблице без ячеек нечего выравнивать: её дети, в том числе подпись, выводятся
+        // один раз. Библиотека разобрала бы подпись дважды, а с ней и вложенные таблицы.
+        if !any_cells {
+            let content = handlers.walk_children_content(element.node, element.context);
+            let content = content.trim_matches('\n');
+            return (!content.is_empty()).then(|| format!("\n\n{content}\n\n").into());
         }
     }
     // Сетка таблицы: ячейки стоят в своих столбцах с учётом colspan и rowspan.
@@ -838,7 +862,9 @@ fn row_header_table(
     let aligned = line.saturating_mul(rows.len() + 1) <= ALIGNED_TABLE_CHARS;
     // Решение принимается до подписи: иначе подпись, а в ней бывает таблица, разбиралась
     // бы дважды на каждом уровне.
-    if !grid && aligned {
+    // Предел библиотеки проверяется по её ячейкам; если она бы его превысила, а сетка нет,
+    // выводится сетка.
+    if !grid && aligned && library_table_cells(element.node) <= MAX_CELLS {
         return handlers.fallback(element);
     }
     let mut out = String::from("\n\n");
@@ -1339,13 +1365,27 @@ fn feed_text(node: roxmltree::Node<'_, '_>) -> Result<String> {
         "html" | "text/html" => html(&text)?,
         "xhtml" | "application/xhtml+xml" => html(&xhtml_markup(node))?,
         // Содержимое другого типа XML – вложенные элементы: нужен весь их текст.
+        // Границы элементов разделяют текст, комментарий – нет.
         _ if kind.ends_with("/xml") || kind.ends_with("+xml") => {
-            let text: Vec<&str> = node
-                .descendants()
-                .filter(|child| child.is_text())
-                .filter_map(|child| child.text())
-                .collect();
-            html(&escaped(&text.join("\n")))?
+            let mut text = String::new();
+            // Обход без рекурсии: вложенность XML бывает большой. None – конец элемента.
+            let mut stack: Vec<Option<roxmltree::Node<'_, '_>>> =
+                node.children().rev().map(Some).collect();
+            while let Some(step) = stack.pop() {
+                match step {
+                    None => text.push('\n'),
+                    Some(child) if child.is_text() => {
+                        text.push_str(child.text().unwrap_or_default());
+                    }
+                    Some(child) if child.is_element() => {
+                        text.push('\n');
+                        stack.push(None);
+                        stack.extend(child.children().rev().map(Some));
+                    }
+                    Some(_) => {}
+                }
+            }
+            html(&escaped(&text))?
         }
         // Буквальные угловые скобки должны дойти до результата текстом.
         _ => html(&escaped(&text))?,
@@ -1382,9 +1422,18 @@ pub(super) fn xml(input: &str, language: Language) -> Result<String> {
     }
     let atom = root.name() == "feed";
     let mut parts = Vec::new();
+    // Записи – дети корня ленты либо её channel, а не элементы внутри содержимого записей.
+    let feed_root = doc.root_element();
+    let in_feed = |item: &roxmltree::Node<'_, '_>| {
+        item.parent_element().is_some_and(|parent| {
+            parent == feed_root
+                || (parent.tag_name().name() == "channel"
+                    && parent.parent_element() == Some(feed_root))
+        })
+    };
     for item in doc
         .descendants()
-        .filter(|n| matches!(n.tag_name().name(), "item" | "entry"))
+        .filter(|n| matches!(n.tag_name().name(), "item" | "entry") && in_feed(n))
     {
         let field = |names: &[&str]| {
             item.children()

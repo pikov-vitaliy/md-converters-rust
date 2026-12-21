@@ -304,6 +304,14 @@ fn csv_commas_followed_by_spaces_do_not_make_the_separator_doubtful() {
     assert_eq!(lines[0], "| Цена, руб. | Сумма, руб. |");
     assert_eq!(lines[66], "| 12,50 | 25,00 |");
     assert!(!guessed(&input));
+    // Запятая внутри текста в кавычках числом быть не обязана: кавычки её защищают.
+    let mut input = String::from("Цена, руб.;Сумма, руб.\n");
+    input.push_str(&"15,5;20,3\n".repeat(64));
+    input.push_str("\"нет, данных\";\"25,00\"\n");
+    let table = markdown("csv", &input);
+    let lines: Vec<&str> = table.lines().collect();
+    assert_eq!(lines[66], "| нет, данных | 25,00 |");
+    assert!(!guessed(&input));
     // Решают все записи, а не первые 64: запись после них опровергает точку с запятой.
     let mut input = String::from("id, name, tags;codes\n");
     input.push_str(&"1, Alice, red;blue\n".repeat(64));

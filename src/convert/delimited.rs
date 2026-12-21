@@ -217,13 +217,12 @@ fn detect_separator(input: &str) -> (u8, bool) {
                 || records(input).filter(|record| record.has_data && record.start > first.start);
             let even = data().all(|record| record.counts[1] == first.counts[1]);
             let decimal = data().all(|record| {
+                // Запятая внутри кавычек защищена ими при любом разделителе, поэтому
+                // поле в кавычках против точки с запятой не свидетельствует.
                 input[record.start..record.end].split(';').all(|field| {
                     let field = field.trim();
-                    let field = field
-                        .strip_prefix('"')
-                        .and_then(|inner| inner.strip_suffix('"'))
-                        .unwrap_or(field);
-                    decimal_comma(field) != Some(false)
+                    let quoted = field.len() > 1 && field.starts_with('"') && field.ends_with('"');
+                    quoted || decimal_comma(field) != Some(false)
                 })
             });
             // После каждой запятой пробел, после точки с запятой – нет: запятая здесь –
@@ -238,7 +237,18 @@ fn detect_separator(input: &str) -> (u8, bool) {
     match chosen {
         // Новый выбор не должен превращать читаемый файл в ошибку кавычек.
         Some(sep) if sep == by_count || check_quotes(input, sep, 1).is_ok() => (sep, false),
-        _ => (by_count, true),
+        // Наугад – самый частый в первой записи, но такой, с которым кавычки читаются.
+        _ => {
+            let readable = |sep: u8| check_quotes(input, sep, 1).is_ok();
+            let other = alive
+                .iter()
+                .map(|index| SEPARATORS[*index] as u8)
+                .find(|sep| *sep != by_count && readable(*sep));
+            match other {
+                Some(sep) if !readable(by_count) => (sep, true),
+                _ => (by_count, true),
+            }
+        }
     }
 }
 

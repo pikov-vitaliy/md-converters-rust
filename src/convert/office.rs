@@ -715,7 +715,8 @@ fn guard_line(text: &str) -> String {
 /// строки до неё, поэтому защиты решаются по порядку: прежние – как уже решено, текущая –
 /// без черты, следующие – с чертой. Черта ставится, если разбор находит на её месте начало
 /// определения. Документ разбирается на каждую защиту, поэтому при числе защит больше
-/// [`GUARD_LIMIT`] черта ставится у всех: так определение не начнётся нигде.
+/// [`GUARD_LIMIT`] черта ставится у всех, кроме стоящих в блоках кода одного разбора со
+/// всеми чертами: определение не начнётся нигде, а в коде черты не будет видно.
 fn settle_guards(markdown: String) -> String {
     if !markdown.contains(GUARD) {
         return markdown;
@@ -744,7 +745,17 @@ fn settle_guards(markdown: String) -> String {
         (text, starts)
     };
     let mut escaped = vec![true; guards.len()];
-    if guards.len() <= GUARD_LIMIT {
+    if guards.len() > GUARD_LIMIT {
+        let (text, starts) = build(&escaped);
+        let code: Vec<std::ops::Range<usize>> = Parser::new_ext(&text, crate::preview::dialect())
+            .into_offset_iter()
+            .filter(|(event, _)| matches!(event, Event::Start(Tag::CodeBlock(_))))
+            .map(|(_, range)| range)
+            .collect();
+        for (index, start) in starts.iter().enumerate() {
+            escaped[index] = !code.iter().any(|range| range.contains(start));
+        }
+    } else {
         for index in 0..guards.len() {
             escaped[index] = false;
             let (text, starts) = build(&escaped);
