@@ -664,10 +664,14 @@ fn emphasize(spans: &[Span]) -> String {
     out
 }
 
-/// Абзац, который начинается с отметки сноски и двоеточия, Markdown прочитал бы
+/// Строку, которая начинается с отметки сноски и двоеточия, Markdown прочитал бы
 /// как определение этой сноски. Обратная косая черта перед двоеточием оставляет
-/// его текстом.
+/// его текстом. Проверяется каждая строка: внутри абзаца бывают переносы и пустые строки.
 fn guard_note_start(text: &str) -> String {
+    text.split_inclusive('\n').map(guard_line).collect()
+}
+
+fn guard_line(text: &str) -> String {
     let body = text.trim_start();
     let marked = body
         .strip_prefix("[^")

@@ -2244,6 +2244,37 @@ fn word_note_marks_stay_whole_next_to_emphasis_and_colons() {
             ),
         ],
     );
+    // То же после пустой строки внутри абзаца; после одного переноса строки
+    // определение не начинается, но обратная косая черта и там безвредна.
+    let breaks = |count: usize| {
+        with_notes(&format!(
+            "<w:p>{}<w:r>{}</w:r>{}{}</w:p>",
+            run("Start"),
+            "<w:br/>".repeat(count),
+            note_ref("footnote", "1"),
+            run(": text")
+        ))
+    };
+    assert_eq!(
+        md("docx", &breaks(2)),
+        "Start\n\n[^1]\\: text\n\n[^1]: Note\n"
+    );
+    assert_eq!(
+        md("docx", &breaks(1)),
+        "Start\n[^1]\\: text\n\n[^1]: Note\n"
+    );
+    let shown = preview::render(&md("docx", &breaks(2)));
+    assert_eq!(shown.matches("footnote-definition-label").count(), 1);
+    assert_eq!(
+        md(
+            "odt",
+            &odt(&format!(
+                "<text:p>Start<text:line-break/><text:line-break/>{}: text</text:p>",
+                odt_note("1", "<text:p>Note</text:p>")
+            ))
+        ),
+        "Start\n\n[^1]\\: text\n\n[^1]: Note\n"
+    );
     let shown = preview::render("[^1]\\: text\n\n[^1]: Note\n");
     assert_eq!(
         shown,
