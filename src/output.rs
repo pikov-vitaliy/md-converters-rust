@@ -174,3 +174,51 @@ fn combined_parts(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_write_leaves_no_partial_file_and_keeps_the_old_one() {
+        let dir = std::env::temp_dir().join(format!(
+            "md-output-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let old = dir.join("report.md");
+        fs::write(&old, "old text").unwrap();
+        let new = dir.join("report (2).md");
+
+        // Part of the text reaches the disk, then the write fails.
+        let written = write_or_remove(&new, |file| {
+            file.write_all(b"partial")?;
+            file.sync_all()?;
+            Err(io::Error::other("the disk is full"))
+        })
+        .unwrap();
+        assert_eq!(written.unwrap_err().to_string(), "the disk is full");
+        assert!(!new.exists());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(fs::read_to_string(&old).unwrap(), "old text");
+
+        // A write that succeeds keeps the file.
+        write_or_remove(&new, |file| file.write_all(b"whole"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(fs::read_to_string(&new).unwrap(), "whole");
+
+        // An existing file is neither written to nor removed.
+        let refused = write_or_remove(&old, |file| file.write_all(b"other")).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&old).unwrap(), "old text");
+
+        fs::remove_file(new).unwrap();
+        fs::remove_file(old).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+}
