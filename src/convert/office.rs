@@ -448,11 +448,16 @@ impl<'a> WordPart<'a> {
     }
 }
 
-/// Текст одного фрагмента. Текст надписи, вложенной во фрагмент, сюда не входит:
-/// у него свой фрагмент и свой абзац. Отметки сносок идут в текст либо в `marks`,
-/// когда текст станет подписью ссылки.
-fn run_text(r: Node<'_, '_>, part: &WordPart<'_>, mut marks: Option<&mut String>) -> String {
-    let mut out = String::new();
+/// Часть фрагмента: его текст или отметка сноски. Отметка начертания не получает.
+enum Piece {
+    Text(String),
+    Mark(String),
+}
+
+/// Текст одного фрагмента по частям. Текст надписи, вложенной во фрагмент, сюда
+/// не входит: у него свой фрагмент и свой абзац.
+fn run_pieces(r: Node<'_, '_>, part: &WordPart<'_>) -> Vec<Piece> {
+    let mut pieces = Vec::new();
     for n in r.descendants().filter(Node::is_element) {
         let note = match tag(n) {
             "footnoteReference" => Some(Note::Foot),
@@ -467,12 +472,17 @@ fn run_text(r: Node<'_, '_>, part: &WordPart<'_>, mut marks: Option<&mut String>
             continue;
         }
         if let Some(number) = note.and_then(|kind| part.cite(kind, attr(n, "id"))) {
-            let mark = format!("[^{number}]");
-            marks.as_deref_mut().unwrap_or(&mut out).push_str(&mark);
+            pieces.push(Piece::Mark(format!("[^{number}]")));
         }
-        out.push_str(piece.unwrap_or_default());
+        let Some(piece) = piece.filter(|text| !text.is_empty()) else {
+            continue;
+        };
+        match pieces.last_mut() {
+            Some(Piece::Text(text)) => text.push_str(piece),
+            _ => pieces.push(Piece::Text(piece.to_owned())),
+        }
     }
-    out
+    pieces
 }
 
 /// Определение сноски в конце документа. Продолжение идёт с отступом в четыре
@@ -527,8 +537,46 @@ impl Span {
         } else {
             self.text.chars().next()
         };
-        !self.link && self.plain() && edge.is_some_and(char::is_alphanumeric)
+        !self.link && self.plain() && edge.is_some_and(in_word)
     }
+}
+
+/// Буква, цифра или знак, который пишется поверх предыдущей буквы: ударение,
+/// диакритика. Такой знак от своей буквы не отделяется.
+fn in_word(c: char) -> bool {
+    c.is_alphanumeric()
+        || matches!(c,
+            '\u{300}'..='\u{36F}'
+            | '\u{483}'..='\u{489}'
+            | '\u{1AB0}'..='\u{1AFF}'
+            | '\u{1DC0}'..='\u{1DFF}'
+            | '\u{20D0}'..='\u{20FF}'
+            | '\u{FE20}'..='\u{FE2F}')
+}
+
+/// Делит текст по пустым строкам: пробельный отрезок с двумя переводами строки
+/// начинает в Markdown новый абзац, и выделение через него не действует.
+/// Чётные части – текст, нечётные – такие отрезки.
+fn split_at_blank_lines(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    // Начало пробельного отрезка и число переводов строки в нём.
+    let mut gap: Option<(usize, usize)> = None;
+    // Конец текста закрывает отрезок так же, как любой знак, кроме пробельного.
+    for (at, c) in text.char_indices().chain([(text.len(), '.')]) {
+        if c.is_whitespace() {
+            let (_, breaks) = gap.get_or_insert((at, 0));
+            *breaks += usize::from(c == '\n');
+        } else if let Some((from, breaks)) = gap.take()
+            && breaks >= 2
+        {
+            parts.push(&text[start..from]);
+            parts.push(&text[from..at]);
+            start = at;
+        }
+    }
+    parts.push(&text[start..]);
+    parts
 }
 
 /// Word делит слово на фрагменты после правки и проверки орфографии. Соседние
@@ -554,6 +602,25 @@ fn push_span(spans: &mut Vec<Span>, bold: bool, italic: bool, text: String) {
 /// препинания тоже, если вплотную к ним стоит буква или цифра: иначе по правилам
 /// CommonMark маркер не сработает и в тексте останутся звёздочки.
 fn emphasize(spans: &[Span]) -> String {
+    // Выделение закрывается перед пустой строкой и открывается после неё заново.
+    let mut parts: Vec<Span> = Vec::new();
+    for span in spans {
+        let pieces = if span.plain() {
+            vec![span.text.as_str()]
+        } else {
+            split_at_blank_lines(&span.text)
+        };
+        parts.extend(
+            pieces
+                .into_iter()
+                .filter(|text| !text.is_empty())
+                .map(|text| Span {
+                    text: text.to_owned(),
+                    ..*span
+                }),
+        );
+    }
+    let spans = parts.as_slice();
     let mut out = String::new();
     for (index, span) in spans.iter().enumerate() {
         if span.plain() {
@@ -565,17 +632,17 @@ fn emphasize(spans: &[Span]) -> String {
         let trail = &text[text.trim_end().len()..];
         let mut core = text.trim();
         let (mut before, mut after) = ("", "");
-        if core.chars().any(char::is_alphanumeric) {
+        if core.chars().any(in_word) {
             let previous = index.checked_sub(1).and_then(|i| spans.get(i));
             if lead.is_empty() && previous.is_some_and(|s| s.touches_with_letter(true)) {
-                let cut = core.find(char::is_alphanumeric).unwrap_or(0);
+                let cut = core.find(in_word).unwrap_or(0);
                 (before, core) = core.split_at(cut);
             }
             let next = spans.get(index + 1);
             if trail.is_empty() && next.is_some_and(|s| s.touches_with_letter(false)) {
                 let cut = core
                     .char_indices()
-                    .rfind(|(_, c)| c.is_alphanumeric())
+                    .rfind(|(_, c)| in_word(*c))
                     .map_or(core.len(), |(i, c)| i + c.len_utf8());
                 (core, after) = core.split_at(cut);
             }
@@ -586,6 +653,26 @@ fn emphasize(spans: &[Span]) -> String {
         }
     }
     out
+}
+
+/// Абзац, который начинается с отметки сноски и двоеточия, Markdown прочитал бы
+/// как определение этой сноски. Обратная косая черта перед двоеточием оставляет
+/// его текстом.
+fn guard_note_start(text: &str) -> String {
+    let body = text.trim_start();
+    let marked = body
+        .strip_prefix("[^")
+        .and_then(|rest| rest.split_once(']'))
+        .filter(|(label, tail)| {
+            !label.is_empty() && label.bytes().all(|b| b.is_ascii_digit()) && tail.starts_with(':')
+        });
+    match marked {
+        Some((label, tail)) => {
+            let lead = &text[..text.len() - body.len()];
+            format!("{lead}[^{label}]\\{tail}")
+        }
+        None => text.to_owned(),
+    }
 }
 
 /// Содержимое абзаца без содержимого вложенных в него абзацев надписи.
@@ -605,12 +692,17 @@ fn word_inline(p: Node<'_, '_>, part: &WordPart<'_>) -> String {
             continue;
         }
         if tag(r) == "hyperlink" {
+            // Отметки сносок идут после подписи ссылки.
             let mut marks = String::new();
-            let label: String = r
-                .descendants()
-                .filter(|n| tag(*n) == "r" && own(*n))
-                .map(|run| run_text(run, part, Some(&mut marks)))
-                .collect();
+            let mut label = String::new();
+            for run in r.descendants().filter(|n| tag(*n) == "r" && own(*n)) {
+                for piece in run_pieces(run, part) {
+                    match piece {
+                        Piece::Text(text) => label.push_str(&text),
+                        Piece::Mark(mark) => marks.push_str(&mark),
+                    }
+                }
+            }
             let target = attr(r, "id")
                 .filter(|_| part.main)
                 .and_then(|id| part.info.links.get(id));
@@ -640,7 +732,13 @@ fn word_inline(p: Node<'_, '_>, part: &WordPart<'_>) -> String {
                 .flat_map(|n| n.descendants())
                 .any(|n| tag(n) == name && !matches!(attr(n, "val"), Some("false" | "0" | "off")))
         };
-        push_span(&mut spans, style("b"), style("i"), run_text(r, part, None));
+        let (bold, italic) = (style("b"), style("i"));
+        for piece in run_pieces(r, part) {
+            match piece {
+                Piece::Text(text) => push_span(&mut spans, bold, italic, text),
+                Piece::Mark(mark) => push_span(&mut spans, false, false, mark),
+            }
+        }
     }
     emphasize(&spans)
 }
@@ -718,6 +816,8 @@ fn word_paragraph(p: Node<'_, '_>, part: &WordPart<'_>, lists: &mut Lists) -> St
     if text.is_empty() {
         return String::new();
     }
+    let text = guard_note_start(text);
+    let text = text.as_str();
     let style_id = paragraph_property(p, "pStyle")
         .and_then(|n| attr(n, "val"))
         .unwrap_or("");
@@ -1172,7 +1272,7 @@ pub(super) fn open_document(data: &[u8]) -> Result<String> {
                 .clamp(1, 6);
             parts.push(format!("{} {s}", "#".repeat(level)));
         } else {
-            parts.push(s);
+            parts.push(guard_note_start(&s));
         }
     }
     for (index, blocks) in text.notes.iter().enumerate() {

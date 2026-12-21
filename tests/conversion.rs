@@ -2140,6 +2140,134 @@ fn alternate_content_prefers_the_branch_with_visible_text() {
 }
 
 #[test]
+fn word_note_marks_stay_whole_next_to_emphasis_and_colons() {
+    let run = |text: &str| format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#);
+    let marked = |properties: &str, kind: &str| {
+        format!(r#"<w:r><w:rPr>{properties}</w:rPr><w:{kind}Reference w:id="1"/></w:r>"#)
+    };
+    let with_notes = |body: &str| {
+        package(&[
+            ("word/document.xml", &word_xml(body)),
+            (
+                "word/footnotes.xml",
+                &notes_xml("footnote", &[("1", &note_para("footnote", "Note"))]),
+            ),
+            (
+                "word/endnotes.xml",
+                &notes_xml("endnote", &[("1", &note_para("endnote", "End"))]),
+            ),
+        ])
+    };
+    expect_all(
+        "docx",
+        &[
+            (
+                "полужирная отметка сноски между обычным текстом",
+                with_notes(&format!(
+                    "<w:p>{}{}{}</w:p>",
+                    run("See"),
+                    marked("<w:b/>", "footnote"),
+                    run(" next")
+                )),
+                "See[^1] next\n\n[^1]: Note\n",
+            ),
+            (
+                "курсивная отметка концевой сноски после курсива",
+                with_notes(&format!(
+                    "<w:p>{}{}{}</w:p>",
+                    styled("<w:i/>", "See"),
+                    marked("<w:i/>", "endnote"),
+                    run("next")
+                )),
+                "*See*[^1]next\n\n[^1]: End\n",
+            ),
+            (
+                "отметка и текст в одном полужирном фрагменте",
+                with_notes(&format!(
+                    r#"<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Bold</w:t><w:footnoteReference w:id="1"/><w:t>more</w:t></w:r>{}</w:p>"#,
+                    run(" plain")
+                )),
+                "**Bold**[^1]**more** plain\n\n[^1]: Note\n",
+            ),
+            (
+                "отметка в начале абзаца перед двоеточием не становится определением",
+                with_notes(&format!(
+                    "<w:p>{}{}</w:p>",
+                    note_ref("footnote", "1"),
+                    run(": text")
+                )),
+                "[^1]\\: text\n\n[^1]: Note\n",
+            ),
+        ],
+    );
+    let shown = preview::render("[^1]\\: text\n\n[^1]: Note\n");
+    assert_eq!(
+        shown,
+        "<p>[^1]: text</p>\n<div class=\"footnote-definition\"><span class=\"footnote-definition-label\">[^1]</span>\n<p>Note</p>\n</div>\n"
+    );
+    assert_eq!(
+        md(
+            "odt",
+            &odt(&format!(
+                "<text:p>{}: text</text:p>",
+                odt_note("1", "<text:p>Note</text:p>")
+            ))
+        ),
+        "[^1]\\: text\n\n[^1]: Note\n"
+    );
+}
+
+#[test]
+fn word_emphasis_is_closed_before_a_blank_line_and_keeps_accents() {
+    let bold = |text: &str| styled("<w:b/>", text);
+    let plain = |text: &str| styled("", text);
+    let breaks = |inner: &str| format!("<w:r><w:rPr><w:b/></w:rPr>{inner}</w:r>");
+    let paragraph = |runs: &[String]| docx(&format!("<w:p>{}</w:p>", runs.concat()));
+    expect_all(
+        "docx",
+        &[
+            (
+                "два переноса между полужирными фрагментами",
+                paragraph(&[bold("one"), breaks("<w:br/><w:br/>"), bold("two")]),
+                "**one**\n\n**two**\n",
+            ),
+            (
+                "перенос, пробел и возврат каретки",
+                paragraph(&[
+                    bold("one"),
+                    breaks("<w:br/><w:t xml:space=\"preserve\"> </w:t><w:cr/>"),
+                    bold("two"),
+                ]),
+                "**one**\n \n**two**\n",
+            ),
+            (
+                "один перенос выделения не рвёт",
+                paragraph(&[bold("one"), breaks("<w:br/>"), bold("two")]),
+                "**one\ntwo**\n",
+            ),
+            (
+                "знак ударения на краю выделения остаётся со своей буквой",
+                paragraph(&[bold("cafe\u{301}"), plain("s")]),
+                "**cafe\u{301}**s\n",
+            ),
+            (
+                "знак после буквы с ударением выносится за выделение",
+                paragraph(&[bold("cafe\u{301}:"), plain("s")]),
+                "**cafe\u{301}**:s\n",
+            ),
+        ],
+    );
+    let shown = preview::render(&md(
+        "docx",
+        &paragraph(&[bold("one"), breaks("<w:br/><w:br/>"), bold("two")]),
+    ));
+    assert_eq!(
+        shown,
+        "<p><strong>one</strong></p>\n<p><strong>two</strong></p>\n"
+    );
+}
+
+#[test]
 fn word_edge_cases_found_in_review_keep_their_shape() {
     let run = |text: &str| format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#);
     let blank_note = r#"<w:p><w:r><w:t xml:space="preserve"> </w:t></w:r></w:p>"#;
