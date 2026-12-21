@@ -445,6 +445,39 @@ fn no_network_elements_in_preview() {
     );
     assert!(!out.contains("<script") && !out.contains("<a ") && !out.contains("<img"));
     assert!(out.contains("link") && out.contains("text"));
+
+    // HTML inside a paragraph, a heading and table cells is shown as typed, not as elements.
+    let out = preview::render(concat!(
+        "a <img src=https://example.org/x.png onerror=alert(1)> b\n\n",
+        "# Title <b onclick=alert(2)>bold</b>\n\n",
+        "| A <i id=x>h</i> | B |\n| --- | --- |\n",
+        "| <a href=https://example.org/>x</a> | <img src=x onerror=alert(3)> |\n",
+    ));
+    assert_eq!(
+        out,
+        concat!(
+            "<p>a &lt;img src=https://example.org/x.png onerror=alert(1)&gt; b</p>\n",
+            "<h1>Title &lt;b onclick=alert(2)&gt;bold&lt;/b&gt;</h1>\n",
+            "<table><thead><tr><th>A &lt;i id=x&gt;h&lt;/i&gt;</th><th>B</th></tr></thead><tbody>\n",
+            "<tr><td>&lt;a href=https://example.org/&gt;x&lt;/a&gt;</td>",
+            "<td>&lt;img src=x onerror=alert(3)&gt;</td></tr>\n",
+            "</tbody></table>\n",
+        )
+    );
+    assert!(!out.contains("<img") && !out.contains("<b ") && !out.contains("<a "));
+    // Every element of the result is one the preview builds itself, and none has an attribute.
+    let elements: Vec<_> = out
+        .split('<')
+        .skip(1)
+        .map(|rest| rest.split('>').next().unwrap())
+        .collect();
+    assert_eq!(
+        elements,
+        [
+            "p", "/p", "h1", "/h1", "table", "thead", "tr", "th", "/th", "th", "/th", "/tr",
+            "/thead", "tbody", "tr", "td", "/td", "td", "/td", "/tr", "/tbody", "/table",
+        ]
+    );
 }
 
 #[test]
