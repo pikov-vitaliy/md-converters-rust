@@ -36,9 +36,15 @@ fn small_form(form: &Stream) -> Option<Content> {
     Content::decode_strict(&bytes).ok()
 }
 
-// Only bypass a single call in unchanged coordinates with no text operators.
+// The forms a form draws, and whether the form is a plain wrapper that can be
+// bypassed: a single call in unchanged coordinates with no text operators.
 // Even an empty text block may set the font or the leading before Do.
-fn form_link(doc: &Document, form: &Stream) -> Option<(ObjectId, bool)> {
+struct Link {
+    children: Vec<ObjectId>,
+    plain: bool,
+}
+
+fn form_link(doc: &Document, form: &Stream) -> Option<Link> {
     let resources = form
         .dict
         .get_deref(b"Resources", doc)
@@ -46,8 +52,8 @@ fn form_link(doc: &Document, form: &Stream) -> Option<(ObjectId, bool)> {
         .as_dict()
         .ok()?;
     let objects = resources.get_deref(b"XObject", doc).ok()?.as_dict().ok()?;
-    // A form above the small limit is never bypassed or joined, but the form
-    // it calls still counts towards the depth. Skipping it here would hide the
+    // A form above the small limit is never bypassed or joined, but the forms
+    // it calls still count towards the depth. Skipping it here would hide the
     // rest of the chain and lose the innermost text without an error.
     let (content, small) = match small_form(form) {
         Some(content) => (content, true),
@@ -57,7 +63,8 @@ fn form_link(doc: &Document, form: &Stream) -> Option<(ObjectId, bool)> {
         }
     };
     let mut plain = small && untransformed(form);
-    let mut child = None;
+    let mut children = Vec::new();
+    let mut calls = 0;
     let mut saves = 0;
     for op in content.operations {
         match op.operator.as_str() {
@@ -65,27 +72,42 @@ fn form_link(doc: &Document, form: &Stream) -> Option<(ObjectId, bool)> {
             "Q" if op.operands.is_empty() && saves > 0 => saves -= 1,
             "cm" => plain &= identity(&op.operands),
             "Do" => {
-                if child.is_some() || op.operands.len() != 1 {
-                    return None;
+                calls += 1;
+                // A call that cannot be followed makes the form no wrapper, and
+                // so does a called form that relies on resources of its caller.
+                // The other calls of the form still count: a form that calls
+                // two forms, or one form twice, is as deep as the deeper call.
+                let child = match op.operands.as_slice() {
+                    [name] => name
+                        .as_name()
+                        .ok()
+                        .and_then(|name| objects.get(name).ok()?.as_reference().ok()),
+                    _ => None,
                 }
-                let name = op.operands.first()?.as_name().ok()?;
-                let id = objects.get(name).ok()?.as_reference().ok()?;
-                let target = doc.get_object(id).ok()?.as_stream().ok()?;
-                if !is_form(target) {
-                    return None;
+                .filter(|&id| {
+                    doc.get_object(id)
+                        .and_then(Object::as_stream)
+                        .is_ok_and(is_form)
+                });
+                let Some(id) = child else {
+                    plain = false;
+                    continue;
+                };
+                plain &= doc
+                    .get_object(id)
+                    .and_then(Object::as_stream)
+                    .and_then(|target| target.dict.get_deref(b"Resources", doc))
+                    .and_then(Object::as_dict)
+                    .is_ok();
+                if !children.contains(&id) {
+                    children.push(id);
                 }
-                target
-                    .dict
-                    .get_deref(b"Resources", doc)
-                    .ok()?
-                    .as_dict()
-                    .ok()?;
-                child = Some(id);
             }
             _ => plain = false,
         }
     }
-    Some((child?, plain && saves == 0))
+    let plain = plain && saves == 0 && calls == 1;
+    (!children.is_empty()).then_some(Link { children, plain })
 }
 
 // A terminal text fragment can be moved into the caller only when the font
@@ -148,41 +170,79 @@ fn compact_forms(doc: &mut Document) -> Result<()> {
     if forms.clone().take(FORM_DEPTH + 1).count() <= FORM_DEPTH {
         return Ok(());
     }
-    // Keep this optional pass bounded. Follow each link once, without recursion.
-    let mut links: BTreeMap<_, _> = forms
+    // Keep this optional pass bounded: at most 1024 forms, each read once.
+    let links: BTreeMap<_, _> = forms
         .take(1024)
         .filter_map(|(id, form)| Some((id, form_link(doc, form)?)))
         .collect();
     // Independent figures are common. Only rewrite forms if a chain really
-    // reaches the extractor's limit. The bounded walk also terminates on cycles.
-    if !links.keys().any(|&start| {
-        let mut current = start;
-        (0..FORM_DEPTH).all(|_| match links.get(&current) {
-            Some(&(next, _)) => {
-                current = next;
-                true
-            }
-            None => false,
-        })
-    }) {
+    // reaches the extractor's limit. The walk is bounded in depth, so it also
+    // terminates on cycles, and each form is asked once for each length.
+    fn reaches(
+        links: &BTreeMap<ObjectId, Link>,
+        seen: &mut BTreeMap<(ObjectId, usize), bool>,
+        from: ObjectId,
+        steps: usize,
+    ) -> bool {
+        if steps == 0 {
+            return true;
+        }
+        let Some(link) = links.get(&from) else {
+            return false;
+        };
+        if let Some(&known) = seen.get(&(from, steps)) {
+            return known;
+        }
+        let found = link
+            .children
+            .iter()
+            .any(|&child| reaches(links, seen, child, steps - 1));
+        seen.insert((from, steps), found);
+        found
+    }
+    let mut seen = BTreeMap::new();
+    if !links
+        .keys()
+        .any(|&start| reaches(&links, &mut seen, start, FORM_DEPTH))
+    {
         return Ok(());
     }
-    let mut resolved = BTreeMap::new();
-    while let Some(&start) = links.keys().next() {
-        let mut path = Vec::new();
-        let mut end = start;
-        while let Some((next, plain)) = links.remove(&end) {
-            path.push((end, plain));
-            end = next;
+    // For each form: the form that is drawn in its place, and how many forms
+    // deep the drawing still is. A form is settled after all forms it calls.
+    let mut resolved: BTreeMap<ObjectId, (ObjectId, usize)> = BTreeMap::new();
+    for &start in links.keys() {
+        if resolved.contains_key(&start) {
+            continue;
         }
-        if path.iter().any(|&(id, _)| id == end) {
-            return Err(unreadable());
-        }
-        let (mut target, mut depth) = resolved.get(&end).copied().unwrap_or((end, 1));
-        for (id, plain) in path.into_iter().rev() {
-            if plain {
+        let mut path = vec![(start, 0)];
+        while let Some((id, next)) = path.last_mut() {
+            let id = *id;
+            let link = &links[&id];
+            if let Some(&child) = link.children.get(*next) {
+                *next += 1;
+                if path.iter().any(|&(open, _)| open == child) {
+                    return Err(unreadable());
+                }
+                if links.contains_key(&child) && !resolved.contains_key(&child) {
+                    path.push((child, 0));
+                }
+                continue;
+            }
+            path.pop();
+            let settled = |child: &ObjectId| resolved.get(child).copied().unwrap_or((*child, 1));
+            let deepest = link
+                .children
+                .iter()
+                .map(settled)
+                .max_by_key(|&(_, depth)| depth);
+            let Some((mut target, mut depth)) = deepest else {
+                continue;
+            };
+            let single = link.children.len() == 1;
+            if single && link.plain {
                 doc.objects.insert(id, Object::Reference(target));
-            } else if depth == 1
+            } else if single
+                && depth == 1
                 && let Some(bytes) = join_text(doc, id, target)
             {
                 let stream = doc

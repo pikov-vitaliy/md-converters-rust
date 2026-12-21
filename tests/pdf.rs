@@ -759,3 +759,99 @@ fn compressed_form_is_measured_by_its_decoded_size() {
         "TOP L0 L1 L2 L3 L4 L5 L6 L7 L8 L9 L10 L11 L12 BOTTOM"
     );
 }
+
+#[test]
+fn form_that_calls_a_form_twice_does_not_hide_the_rest_of_the_chain() {
+    let twice = |figures: &[u8], size: usize| {
+        with_form(figures, 0, |stream, text| {
+            let text = text.replace("/Next Do", "/Next Do /Next Do");
+            let padding = " ".repeat(size.saturating_sub(text.len()));
+            stream.set_plain_content(format!("{padding}{text}").into_bytes());
+        })
+    };
+    let all = "L1 L2 L3 L4 L5 L6 L7 L8 L9 L10 L11 L12";
+    // A wrapper that draws the next figure twice is not replaced by that figure.
+    let mut doc = Document::load_mem(&nested_figures(Figures::Wrappers)).unwrap();
+    let wrapper = doc
+        .objects
+        .values_mut()
+        .filter_map(|object| object.as_stream_mut().ok())
+        .find(|stream| stream.content == b"/Next Do")
+        .unwrap();
+    wrapper.set_plain_content(b"/Next Do /Next Do".to_vec());
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+    assert_eq!(
+        words(&convert("pdf", &bytes).unwrap().markdown),
+        "TOP L12L12 BOTTOM"
+    );
+    // Labels that can be joined: the chain gets shorter and both calls show
+    // every label, whether the calling form is small or large.
+    for size in [0, 4100] {
+        let bytes = twice(&nested_figures(Figures::Labels), size);
+        assert_eq!(
+            words(&convert("pdf", &bytes).unwrap().markdown),
+            format!("TOP L0 {all} {all} BOTTOM"),
+            "form of {size} bytes"
+        );
+    }
+    // Labels that cannot be joined: thirteen forms deep is one more than the
+    // extractor follows, and the last label must not be dropped silently.
+    for size in [0, 4100] {
+        let bytes = twice(&nested_figures(Figures::DifferentFonts), size);
+        let error = convert("pdf", &bytes).unwrap_err();
+        assert_eq!(
+            error.ru,
+            "Не удалось прочитать весь текст во вложенных рисунках PDF. \
+             Упростите вложенные рисунки и повторите попытку.",
+            "form of {size} bytes"
+        );
+    }
+}
+
+#[test]
+fn form_that_calls_two_forms_is_as_deep_as_the_deeper_one() {
+    // The first form draws a short side figure and then the long chain.
+    let branch = |figures: &[u8]| {
+        let mut doc = Document::load_mem(figures).unwrap();
+        let side = doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Form",
+                "BBox" => vec![0.into(), 0.into(), 500.into(), 700.into()],
+                "Resources" => dictionary! {},
+            },
+            b"q Q".to_vec(),
+        ));
+        let mut found = 0;
+        for object in doc.objects.values_mut() {
+            if let Ok(stream) = object.as_stream_mut()
+                && let Ok(text) = String::from_utf8(stream.content.clone())
+                && text.contains("(L0) Tj ET\n")
+            {
+                let resources = stream.dict.get_mut(b"Resources").unwrap();
+                let objects = resources
+                    .as_dict_mut()
+                    .unwrap()
+                    .get_mut(b"XObject")
+                    .unwrap()
+                    .as_dict_mut()
+                    .unwrap();
+                objects.set("Side", side);
+                stream
+                    .set_plain_content(text.replace("/Next Do", "/Side Do /Next Do").into_bytes());
+                found += 1;
+            }
+        }
+        assert_eq!(found, 1);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        bytes
+    };
+    let bytes = branch(&nested_figures(Figures::Labels));
+    assert_eq!(
+        words(&convert("pdf", &bytes).unwrap().markdown),
+        "TOP L0 L1 L2 L3 L4 L5 L6 L7 L8 L9 L10 L11 L12 BOTTOM"
+    );
+    let error = convert("pdf", &branch(&nested_figures(Figures::DifferentFonts))).unwrap_err();
+    assert!(error.en.contains("nested") && error.ru.contains("вложенных"));
+}
