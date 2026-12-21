@@ -4625,6 +4625,8 @@ fn latin_declaration_over_windows_1251_text_is_read_as_windows_1251() {
             "Il est à Paris, déjà là",
         ),
         (b"\xC9t\xE9", "Été"),
+        // Слово только из таких букв, но в Windows-1251 это не кириллица: знак микро.
+        (b"5 \xB5\xB5", "5 µµ"),
     ] {
         let doc = convert("html", &joined(&[b"<meta charset=windows-1252><p>", body])).unwrap();
         assert_eq!(doc.markdown, format!("{expected}\n"));
