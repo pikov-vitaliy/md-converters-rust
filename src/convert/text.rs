@@ -134,9 +134,25 @@ fn meta_label(bytes: &[u8]) -> Option<&[u8]> {
                 .iter()
                 .position(|byte| byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>'))
                 .map_or(rest.len(), |end| end + 1);
-            let (attributes, used) = tag_attributes(&rest[name..])?;
+            // Тег, который не удалось разобрать (например, с незакрытой кавычкой),
+            // поиск не прекращает: разбор идёт дальше со следующего байта.
+            let Some((attributes, used)) = tag_attributes(&rest[name..]) else {
+                at += 1;
+                continue;
+            };
             at += name + used;
-            if !rest[1..name].eq_ignore_ascii_case(b"meta") {
+            let tag = &rest[1..name];
+            // Содержимое сценария и стиля – текст, а не теги: разметка в строке
+            // сценария объявлением не считается и разбор не сбивает.
+            if let Some(raw) = [&b"script"[..], b"style"]
+                .into_iter()
+                .find(|raw| tag.eq_ignore_ascii_case(raw))
+            {
+                let close = [&b"</"[..], raw].concat();
+                at += find(&head[at..], &close)?;
+                continue;
+            }
+            if !tag.eq_ignore_ascii_case(b"meta") {
                 continue;
             }
             let get = |wanted: &[u8]| {

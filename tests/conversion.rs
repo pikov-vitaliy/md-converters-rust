@@ -3845,6 +3845,34 @@ fn encoding_is_taken_only_from_a_real_meta_declaration() {
     let doc = convert("html", &page).unwrap();
     assert_eq!(doc.markdown, "Привет\n");
     assert_eq!(doc.notices[0].ru, old);
+    // Разметка в строке сценария – не теги: настоящее объявление после сценария
+    // находится, а объявление внутри сценария или стиля не действует.
+    for (name, head) in [
+        (
+            "незакрытая кавычка в строке сценария",
+            &br#"<script>const s = "<div class='";</script><meta charset=windows-1251>"#[..],
+        ),
+        (
+            "объявление в строке сценария",
+            &br#"<script>document.write("<meta charset=windows-1252>");</script><meta charset=windows-1251>"#[..],
+        ),
+        (
+            "объявление в тексте стиля",
+            &br#"<STYLE>/* <meta charset=windows-1252> */</STYLE><meta charset=windows-1251>"#[..],
+        ),
+        (
+            "незакрытая кавычка в заголовке страницы",
+            &br#"<title>Use <a href="x</title><meta charset=windows-1251>"#[..],
+        ),
+    ] {
+        let page = joined(&[head, b"<p>", hello_1251, b"</p>"]);
+        let doc = convert("html", &page).unwrap();
+        assert_eq!(
+            doc.notices[0].ru,
+            "Текст прочитан в кодировке windows-1251, указанной в файле.",
+            "{name}"
+        );
+    }
     // Обычный служебный meta перед объявлением поиск не останавливает.
     let page = joined(&[
         br#"<meta name="viewport" content="width=device-width"><meta charset=koi8-r><p>"#,
