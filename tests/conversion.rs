@@ -2089,6 +2089,35 @@ fn word_table_rows_deleted_with_tracked_changes_are_left_out() {
                 "| Head |\n| --- |\n| New |\n",
             ),
             (
+                "удалённая строка вложенной таблицы",
+                docx(&format!(
+                    "<w:tbl>{}<w:tr><w:tc><w:tbl>{}{}</w:tbl></w:tc></w:tr></w:tbl>",
+                    row("", &[cell("Head")]),
+                    row(deleted, &[cell("Old")]),
+                    row("", &[cell("New")]),
+                )),
+                "| Head |\n| --- |\n| New |\n",
+            ),
+            (
+                "удалённая строка в Choice не мешает выбрать Fallback",
+                docx(&format!(
+                    r#"{}<mc:AlternateContent><mc:Choice Requires="x"><w:tbl>{}</w:tbl></mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>"#,
+                    para("Head"),
+                    row(deleted, &[cell("Deleted")]),
+                    para("Actual"),
+                )),
+                "Head\n\nActual\n",
+            ),
+            (
+                "удалённый текст в Choice не мешает выбрать Fallback",
+                docx(&format!(
+                    r#"{}<mc:AlternateContent><mc:Choice Requires="x"><w:p><w:del w:id="3" w:author="A"><w:r><w:t>Deleted</w:t></w:r></w:del></w:p></mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>"#,
+                    para("Head"),
+                    para("Actual"),
+                )),
+                "Head\n\nActual\n",
+            ),
+            (
                 "вставленная строка остаётся",
                 docx(&format!(
                     "<w:tbl>{}{}</w:tbl>",

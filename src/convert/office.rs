@@ -100,9 +100,12 @@ impl Branches {
         // пробелов в результат не попадает.
         let mut readable = HashSet::new();
         let mut visible = HashSet::new();
+        // Удалённый в режиме правок текст и текст удалённых строк таблицы не читается,
+        // поэтому ветвь он читаемой не делает.
+        let removed = |n: Node<'_, '_>| n.ancestors().any(|a| tag(a) == "del" || row_deleted(a));
         for t in doc
             .descendants()
-            .filter(|n| tag(*n) == "t" && n.text().is_some_and(|s| !s.is_empty()))
+            .filter(|n| tag(*n) == "t" && n.text().is_some_and(|s| !s.is_empty()) && !removed(*n))
         {
             let mut branches = Vec::new();
             let mut in_run = false;
@@ -243,7 +246,13 @@ fn doc_table(
         for (cell, span) in cells {
             line.push(
                 cell.descendants()
-                    .filter(|n| tag(*n) == "p" && !skipped.skips(*n))
+                    .filter(|n| {
+                        // Ячейка вложенной таблицы читается вместе с этой: её удалённые
+                        // строки тоже не выводятся.
+                        tag(*n) == "p"
+                            && !skipped.skips(*n)
+                            && !n.ancestors().take_while(|a| *a != cell).any(row_deleted)
+                    })
                     .map(paragraph)
                     .collect::<Vec<_>>()
                     .join("\n"),
