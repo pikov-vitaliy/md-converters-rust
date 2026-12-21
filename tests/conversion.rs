@@ -2288,6 +2288,27 @@ fn word_note_marks_stay_whole_next_to_emphasis_and_colons() {
         ),
         "Start\n\n[^1]\\: text\n\n[^1]: Note\n"
     );
+    // В заголовке ODT и после возврата каретки, записанного числовой ссылкой.
+    assert_eq!(
+        md(
+            "odt",
+            &odt(&format!(
+                r#"<text:h text:outline-level="1">Start<text:line-break/><text:line-break/>{}: text</text:h>"#,
+                odt_note("1", "<text:p>Note</text:p>")
+            ))
+        ),
+        "# Start\n\n[^1]\\: text\n\n[^1]: Note\n"
+    );
+    assert_eq!(
+        md(
+            "odt",
+            &odt(&format!(
+                "<text:p>Start&#13;&#13;{}: text</text:p>",
+                odt_note("1", "<text:p>Note</text:p>")
+            ))
+        ),
+        "Start\n\n[^1]\\: text\n\n[^1]: Note\n"
+    );
     let shown = preview::render("[^1]\\: text\n\n[^1]: Note\n");
     assert_eq!(
         shown,

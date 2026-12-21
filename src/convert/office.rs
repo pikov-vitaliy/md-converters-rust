@@ -671,7 +671,8 @@ fn emphasize(spans: &[Span]) -> String {
 /// как определение этой сноски. Обратная косая черта перед двоеточием оставляет
 /// его текстом. Проверяется каждая строка: внутри абзаца бывают переносы и пустые строки.
 fn guard_note_start(text: &str) -> String {
-    text.split_inclusive('\n').map(guard_line).collect()
+    // Возврат каретки позже становится переводом строки.
+    text.split_inclusive(['\n', '\r']).map(guard_line).collect()
 }
 
 fn guard_line(text: &str) -> String {
@@ -1310,7 +1311,7 @@ pub(super) fn open_document(data: &[u8]) -> Result<String> {
                 .and_then(|v| v.parse::<usize>().ok())
                 .unwrap_or(1)
                 .clamp(1, 6);
-            parts.push(format!("{} {s}", "#".repeat(level)));
+            parts.push(format!("{} {}", "#".repeat(level), guard_note_start(&s)));
         } else {
             parts.push(guard_note_start(&s));
         }
