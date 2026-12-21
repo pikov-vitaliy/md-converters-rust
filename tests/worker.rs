@@ -220,6 +220,36 @@ fn worker_reads_html_nested_as_deep_as_version_1_0_3_did() {
 }
 
 #[test]
+fn worker_checks_a_latin_declaration_on_deep_html_without_crashing() {
+    // Текст Windows-1251 под объявлением windows-1252: проверка кодировки разбирает
+    // страницу до преобразования. На глубине у предела страница читается, глубже –
+    // понятный отказ, и страница в 5000 уровней не роняет процесс чтения.
+    let dir = directory("глубина и кодировка");
+    let file = dir.join("страница.html");
+    let page = |depth: usize| {
+        let mut bytes =
+            format!("<meta charset=windows-1252>{}", "<div>".repeat(depth)).into_bytes();
+        bytes.extend_from_slice(b"\xCF\xF0\xE8\xE2\xE5\xF2");
+        bytes.extend_from_slice("</div>".repeat(depth).as_bytes());
+        bytes
+    };
+    fs::write(&file, page(1021)).unwrap();
+    let result = run(&file).unwrap_or_else(|error| panic!("1021: {}", error.ru));
+    assert_eq!(result.markdown, "Привет\n");
+    for depth in [1023, 5000] {
+        fs::write(&file, page(depth)).unwrap();
+        let error = run(&file).expect_err(&depth.to_string());
+        assert_eq!(
+            error.ru,
+            "Вложенность HTML больше 1024 уровней. Упростите разметку и повторите попытку.",
+            "{depth}"
+        );
+    }
+    fs::remove_file(file).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
 fn worker_passes_on_every_notice_of_an_archive() {
     // Two entries are written as a.txt and b.txt, then the second name is changed in
     // place, so the archive holds two entries called a.txt.

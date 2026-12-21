@@ -4144,11 +4144,11 @@ fn atom_content_types_are_respected() {
     // которыми только комментарий, не разделяются; элемент item внутри содержимого –
     // не запись ленты.
     let feed = atom(
-        r#"<entry><title>T</title><summary>S</summary><content type="Application/Xml; charset=utf-8"><p xmlns="urn:test">Полный текст</p></content></entry><entry><title>T2</title><summary>S2</summary><content type="Text/Html; charset=utf-8">&lt;b&gt;x&lt;/b&gt;</content></entry><entry><title>T3</title><content type="application/xml"><r xmlns="urn:test">12<!-- разделитель -->34</r></content></entry><entry><title>T4</title><content type="application/xml"><items xmlns="urn:inventory"><item>Товар</item></items></content></entry>"#,
+        r#"<entry><title>T</title><summary>S</summary><content type="Application/Xml; charset=utf-8"><p xmlns="urn:test">Полный текст</p></content></entry><entry><title>T2</title><summary>S2</summary><content type="Text/Html; charset=utf-8">&lt;b&gt;x&lt;/b&gt;</content></entry><entry><title>T3</title><content type="application/xml"><r xmlns="urn:test">12<!-- разделитель -->34</r></content></entry><entry><title>T4</title><content type="application/xml"><items xmlns="urn:inventory"><item>Товар</item></items></content></entry><entry><title>T5</title><content type="application/xml"><r xmlns="urn:test"><v>12</v>кг</r></content></entry>"#,
     );
     assert_eq!(
         md("atom", feed.as_bytes()),
-        "## T\n\nПолный текст\n\n## T2\n\n**x**\n\n## T3\n\n1234\n\n## T4\n\nТовар\n"
+        "## T\n\nПолный текст\n\n## T2\n\n**x**\n\n## T3\n\n1234\n\n## T4\n\nТовар\n\n## T5\n\n12 кг\n"
     );
     // Аннотация, которую не выводят, не читается: её ошибка не мешает полному тексту.
     let deep = format!(
@@ -4790,8 +4790,10 @@ fn html_table_with_spans_keeps_values_under_their_headers() {
     assert_eq!(markdown.lines().filter(|l| l.starts_with('|')).count(), 501);
     // Пустые таблицы, вложенные через подписи, тоже разбираются по одному разу.
     let mut nested = String::from("x");
-    for _ in 0..18 {
-        nested = format!("<table><caption>{nested}</caption><thead><tr></tr></thead></table>");
+    for _ in 0..22 {
+        nested = format!(
+            "<table><caption>{nested}</caption><thead><tr></tr></thead></table><table><thead><tr></tr></thead></table>"
+        );
     }
     let started = std::time::Instant::now();
     let markdown = md("html", nested.as_bytes());
