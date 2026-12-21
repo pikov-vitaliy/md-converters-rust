@@ -193,6 +193,28 @@ fn worker_reads_html_nested_as_deep_as_version_1_0_3_did() {
         let result = run(&file).unwrap_or_else(|error| panic!("{open} {depth}: {}", error.ru));
         assert_eq!(result.markdown, expected, "{open} {depth}");
     }
+    // На шаг глубже предела каждый вид вложенности получает понятный отказ, а не падение.
+    for (open, close, depth) in [
+        ("<div>", "</div>", 1023),
+        ("<table><tr><td>", "</td></tr></table>", 256),
+        ("<ul><li>", "</li></ul>", 512),
+        ("<blockquote>", "</blockquote>", 1023),
+        ("<b><i>", "</i></b>", 512),
+    ] {
+        fs::write(&file, page(open, close, depth)).unwrap();
+        let error = run(&file).expect_err(&format!("{open} {depth}"));
+        assert_eq!(
+            error.ru,
+            "Вложенность HTML больше 1024 уровней. Упростите разметку и повторите попытку.",
+            "{open} {depth}"
+        );
+        assert_eq!(
+            error.en,
+            "The HTML is nested deeper than 1024 levels. Simplify the markup and try again.",
+            "{open} {depth}"
+        );
+        assert_eq!(error.topic, Some(Topic::Limits), "{open} {depth}");
+    }
     fs::remove_file(file).unwrap();
     fs::remove_dir(dir).unwrap();
 }
