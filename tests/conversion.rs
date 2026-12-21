@@ -4084,6 +4084,38 @@ fn html_table_spans_keep_values_under_their_headers() {
             "| Name | Item  |\n".repeat(250)
         )
     );
+    // Без сетки пустыми ячейками дополняется только первая строка: широкая первая
+    // строка не умножается на число строк.
+    let mut page = format!("<table><tr><th>A</th>{}</tr>", "<td>B</td>".repeat(1000));
+    for _ in 0..250 {
+        page.push_str(r#"<tr><th colspan="1000">k</th><td>v</td></tr>"#);
+    }
+    page.push_str("</table>");
+    let wide = md("html", page.as_bytes());
+    let lines: Vec<&str> = wide.lines().collect();
+    assert_eq!(lines.len(), 252);
+    assert_eq!(lines[0].matches("| B").count(), 1000);
+    assert_eq!(lines[1].matches('|').count(), 1002);
+    assert!(
+        lines[2..].iter().all(|line| *line == "| k | v |"),
+        "{}",
+        lines[2]
+    );
+    // Первая строка короче остальных: до их ширины дополняется она одна.
+    assert_eq!(
+        md(
+            "html",
+            format!(
+                "<table><tr><th>A</th></tr>{}</table>",
+                r#"<tr><th colspan="1000">k</th><td>v</td><td>w</td></tr>"#.repeat(300)
+            )
+            .as_bytes()
+        ),
+        format!(
+            "| A |   |   |\n| - | - | - |\n{}",
+            "| k | v | w |\n".repeat(300)
+        )
+    );
     // Ниже предела та же таблица выводится сеткой: 1001 столбец на 249 строк.
     let mut page = String::from(r#"<table><tr><th colspan="1000">Head</th><td>Value</td></tr>"#);
     for _ in 0..248 {
@@ -4113,6 +4145,14 @@ fn html_table_row_spans_end_with_their_rows_and_sections() {
         ),
         "| A | B |\n| - | - |\n| C | D |\n"
     );
+    // rowspan="0" не кончается раньше своей группы, сколько бы в ней ни было строк.
+    let long = format!(
+        r#"<table><tbody><tr><th rowspan="0">A</th><td>1</td></tr>{}<tr><td>last</td></tr></tbody></table>"#,
+        "<tr><td>2</td></tr>".repeat(65_534)
+    );
+    let long = md("html", long.as_bytes());
+    assert_eq!(long.lines().count(), 65_537);
+    assert_eq!(long.lines().last(), Some("|   | last |"));
     // rowspan="0" – до конца своей группы строк.
     assert_eq!(
         md(

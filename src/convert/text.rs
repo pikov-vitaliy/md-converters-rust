@@ -401,7 +401,8 @@ fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<Handle
                 line.push(String::new());
             }
             let wide = span(&cell, "colspan", 1, 1000);
-            let tall = span(&cell, "rowspan", 65_534, 65_534);
+            // Нулевое значение не кончается раньше своей группы строк.
+            let tall = span(&cell, "rowspan", usize::MAX, 65_534);
             if !fits(line.len() + wide, &rows) {
                 too_large = true;
                 continue;
@@ -460,7 +461,14 @@ fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<Handle
     let aligned = line.saturating_mul(rows.len() + 1) <= ALIGNED_TABLE_CHARS;
     for (index, row) in rows.iter().enumerate() {
         out.push('|');
-        for (column, width) in widths.iter().enumerate() {
+        // Без сетки пустыми ячейками дополняется только первая строка: по ней считается
+        // число столбцов. Иначе одна широкая строка умножилась бы на число строк.
+        let shown = if too_large && index > 0 {
+            row.len()
+        } else {
+            columns
+        };
+        for (column, width) in widths.iter().enumerate().take(shown) {
             let cell = row.get(column).map_or("", String::as_str);
             let pad = if aligned {
                 width - cell.chars().count()
