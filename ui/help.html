@@ -43,25 +43,27 @@
       <section id="guide-formats" hidden>
         <h3>Supported formats</h3>
         <dl id="support"></dl>
-        <p>PDFs need a text layer. Use an OCR tool first for scans. Check the reading order in tables and columns.</p>
-        <p>Images, macros and email attachments are skipped. Formulas are not recalculated. Negative Excel date values stay numeric. Each archive becomes one document. Nested archives are skipped.</p>
+        <p>PDFs need a text layer. Use an OCR tool first for scans. Check the reading order in tables and columns. When the app finds damaged page content in a PDF, it does not convert the file, and the error names the page.</p>
+        <p>Images, macros and email attachments are skipped. Word and ODT footnotes are kept as <code>[^1]</code> markers with their text at the end of the document. Comments, Word headers and footers, and text deleted with tracked changes are skipped. Speaker notes follow the text of their slide. If the file lacks them, the slide is read without notes, and a note says so. Formulas are not recalculated. Negative Excel date values stay numeric. Each archive becomes one document. Nested archives are skipped. If a ZIP holds several entries with the same name, only one of them is read, and a note says so.</p>
+        <p>A feed entry gives its full text, or its summary when there is no full text. In an email, the text parts are read in their order. From equivalent versions of one text, the plain one is used. If a part cannot be decoded and no equivalent version replaces it, a note or an error says so.</p>
         <p>A leading Excel directive such as <code>sep=;</code> sets the CSV delimiter. Quote it if it belongs in the data.</p>
-        <p>If a text file looks like binary data, check its format or save it as UTF-8. For XML, check matching tags and quotes around attributes.</p>
+        <p>Cell values from CSV, TSV and JSON tables are shown as typed. In the Markdown, a backslash precedes characters such as <code>*</code>, <code>[</code> or <code>&lt;</code>. JSON numbers keep the digits written in the file. A JSON list whose text contains a null character stays a code block.</p>
+        <p>Text is read as UTF-8. Otherwise the app uses the encoding declared in an HTML <code>meta</code> tag or an XML declaration (for XHTML, only the XML declaration counts), replaces a few damaged bytes in UTF-8 text with the � character, or reads the text as Windows-1251. A note says which of these happened. If a text file looks like binary data, check its format or save it as UTF-8. For XML, check matching tags and quotes around attributes.</p>
         <details id="tableHelp" name="inputHelp"><summary>Fix CSV or TSV errors</summary>
           <p>Open the original in a text editor. At least one cell needs a value. Zero counts as a value.</p>
           <p>For a quoting error, go to the line shown. A cell starting with a double quote needs a closing quote and may contain several lines. To keep the text <code>Room "A"</code>, write <code>"Room ""A"""</code>.</p>
           <p>If the end of a cell looks like another row, check the quotes. This warning counts data rows without the header. Keep the line break if you intended it.</p>
-          <p>Separate TSV cells with tabs. For CSV, set the delimiter on the first line if detection fails. Save your changes and choose <b>Retry</b>.</p>
+          <p>Separate TSV cells with tabs. For CSV, set the delimiter on the first line if detection fails or a note says the delimiter was guessed. Save your changes and choose <b>Retry</b>.</p>
         </details>
         <details id="jsonHelp" name="inputHelp"><summary>Fix JSON or IPYNB errors</summary>
           <p>Go to the line and character shown in the error. Both start at one. Check quotes, commas, brackets and values after field names.</p>
           <p>Keys must be unique within each object. Replace duplicate <code>"id"</code> fields with distinct names such as <code>"course_id"</code> and <code>"class_id"</code>. Separate objects can reuse names.</p>
-          <p>If the <code>cells</code> array is missing, export the notebook from Jupyter as IPYNB again. Save the corrected file and select <b>Retry</b>.</p>
+          <p>If the <code>cells</code> array is missing, export the notebook from Jupyter as IPYNB again. Do the same if the error names a cell whose <code>source</code> is missing or is not text. Save the corrected file and select <b>Retry</b>.</p>
         </details>
         <details id="limitsHelp" name="inputHelp"><summary>Size limits</summary>
           <p>Split oversized documents into smaller files. The queue holds up to 100 entries and 96 MiB of converted text. Each file, pasted note or example counts as one entry. Each input can be up to 48 MiB. Each conversion can produce up to 6 MiB of Markdown, including the final newline if added. When saving, metadata counts toward the 6 MiB export limit. Turn it off if the header would exceed the limit. A file has about one minute to finish.</p>
-          <p>Tables support up to 250,000 cells. Archives allow 200 files and 120 MiB of uncompressed data.</p>
-          <p>Editing is available for up to 160,000 UTF-8 bytes. A new note includes a final newline, added automatically if needed. For larger results, the preview shows only the beginning. Save or copy to get the full text.</p>
+          <p>Tables support up to 250,000 cells. Archives allow 200 files and 120 MiB of uncompressed data. HTML elements can be nested up to 1024 levels deep.</p>
+          <p>Editing is available for up to 160,000 UTF-8 bytes. A new note includes a final newline, added automatically if needed. For larger results, the preview shows only the beginning. The preview draws block quotes and lists nested up to 32 levels deep, and a list with its items counts as two. The same limit applies to italic, bold and strikethrough inside one another. Text from deeper levels is shown at the last drawn level. Save or copy to get the full text.</p>
         </details>
       </section>
       <section id="guide-keys" hidden>

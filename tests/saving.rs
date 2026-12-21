@@ -87,3 +87,23 @@ fn single_file_limit_includes_metadata() {
         assert!(!metadata_fits(name, usize::MAX));
     }
 }
+
+#[test]
+fn saved_file_is_complete_beyond_the_preview_limit() {
+    // The editor shows at most 160,000 bytes. Here a two-byte letter lies across that boundary
+    // and a marker follows it.
+    let content = "x".repeat(159_999) + "я\nEND\n";
+    assert_eq!(content.len(), 160_006);
+    assert_eq!(
+        md_converters_rust::preview::excerpt(&content).len(),
+        159_999
+    );
+    let dir = temporary();
+    let path = save_new(&dir.join("long.md"), &content).unwrap();
+    let saved = fs::read(&path).unwrap();
+    assert_eq!(saved.len(), 160_006);
+    assert!(saved.ends_with("xя\nEND\n".as_bytes()));
+    assert!(saved == content.as_bytes());
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}

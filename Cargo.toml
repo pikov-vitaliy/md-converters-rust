@@ -1,6 +1,6 @@
 [package]
 name = "md-converters-rust"
-version = "1.0.3"
+version = "1.0.4"
 edition = "2024"
 description = "Convert documents to Markdown in a local Windows desktop app"
 authors = ["Vitaly Pikov", "OpenAI Codex"]
@@ -16,6 +16,7 @@ calamine = "0.40"
 cfb = "0.17"
 csv = "1.4"
 encoding_rs = "0.8"
+flate2 = "1.1"
 htmd = "0.8"
 mailparse = "0.19"
 percent-encoding = "2.3"
@@ -24,7 +25,7 @@ pulldown-cmark = { version = "0.13", default-features = false, features = ["html
 rfd = "0.18"
 roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 sevenz-rust2 = { version = "0.28", default-features = false, features = ["bzip2", "ppmd", "deflate"] }
 tao = "0.38"
 tar = { version = "0.4", default-features = false }

@@ -7,6 +7,7 @@ mod worker;
 use app::{App, Preferences, Request};
 use md_converters_rust::{convert::Document, locale::Message};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tao::{
     dpi::LogicalSize,
     event::{Event as WindowEventLoop, WindowEvent},
@@ -24,6 +25,24 @@ fn open_explorer(target: &std::ffi::OsStr) -> std::io::Result<()> {
         .arg(target)
         .spawn()
         .map(|_| ())
+}
+
+/// Окно открывает только свою встроенную страницу и только один раз. Повторная загрузка
+/// («Обновить» в стандартном меню) показала бы пустую очередь, хотя документы и правки
+/// остаются в программе.
+fn first_load_only(opened: &AtomicBool, url: &str) -> bool {
+    matches!(
+        url,
+        "mdconverters://localhost/index.html"
+            | "http://mdconverters.localhost/index.html"
+            | "https://mdconverters.localhost/index.html"
+    ) && !opened.swap(true, Ordering::Relaxed)
+}
+
+/// The rule for navigation in the window, together with its memory of the first load.
+fn navigation_rule() -> impl Fn(String) -> bool {
+    let opened = AtomicBool::new(false);
+    move |url| first_load_only(&opened, &url)
 }
 
 enum Event {
@@ -151,14 +170,7 @@ fn desktop(data: PathBuf, settings: Preferences) -> Result<(), Box<dyn std::erro
                 .body(std::borrow::Cow::Owned(page.clone()))
                 .unwrap()
         })
-        .with_navigation_handler(|url| {
-            matches!(
-                url.as_str(),
-                "mdconverters://localhost/index.html"
-                    | "http://mdconverters.localhost/index.html"
-                    | "https://mdconverters.localhost/index.html"
-            )
-        })
+        .with_navigation_handler(navigation_rule())
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_browser_accelerator_keys(false)
         .with_additional_browser_args("--disable-gpu")
@@ -217,4 +229,65 @@ fn desktop(data: PathBuf, settings: Preferences) -> Result<(), Box<dyn std::erro
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_page_is_loaded_only_once() {
+        let opened = AtomicBool::new(false);
+        // Чужой адрес отклоняется и первую загрузку не расходует.
+        assert!(!first_load_only(&opened, "https://example.org/"));
+        assert!(!first_load_only(
+            &opened,
+            "http://mdconverters.localhost/app.js"
+        ));
+        assert!(first_load_only(
+            &opened,
+            "http://mdconverters.localhost/index.html"
+        ));
+        // Повторная загрузка той же страницы – это «Обновить» из стандартного меню.
+        assert!(!first_load_only(
+            &opened,
+            "http://mdconverters.localhost/index.html"
+        ));
+        assert!(!first_load_only(
+            &opened,
+            "mdconverters://localhost/index.html"
+        ));
+        assert!(!first_load_only(
+            &opened,
+            "https://mdconverters.localhost/index.html"
+        ));
+        assert!(!first_load_only(&opened, "https://example.org/"));
+
+        for address in [
+            "mdconverters://localhost/index.html",
+            "http://mdconverters.localhost/index.html",
+            "https://mdconverters.localhost/index.html",
+        ] {
+            let opened = AtomicBool::new(false);
+            assert!(first_load_only(&opened, address), "{address}");
+            assert!(!first_load_only(&opened, address), "{address}");
+        }
+    }
+
+    #[test]
+    fn window_navigation_rule_remembers_the_first_load() {
+        let page = || "http://mdconverters.localhost/index.html".to_owned();
+        let allow = navigation_rule();
+        // An address with a query or a fragment is not the page of the window.
+        assert!(!allow(format!("{}?again=1", page())));
+        assert!(!allow(format!("{}#top", page())));
+        assert!(!allow("https://example.org/".to_owned()));
+        assert!(allow(page()));
+        // The rule the window holds refuses every later load of the page.
+        assert!(!allow(page()));
+        assert!(!allow(page()));
+        assert!(!allow("mdconverters://localhost/index.html".to_owned()));
+        // Another window would start with its own memory.
+        assert!(navigation_rule()(page()));
+    }
 }

@@ -101,9 +101,13 @@ pub(super) fn documents(
             "Не удалось прочитать архив. Проверьте формат и пароль.",
         )
     };
+    let mut same_names = false;
     match ext {
         "zip" => {
             let mut zip = zip::ZipArchive::new(cursor).map_err(|_| invalid())?;
+            // The library keeps entries by name, so only one of several with the same name
+            // is listed, and it does not tell how many were dropped.
+            same_names = zip.has_duplicate_names();
             for i in 0..zip.len() {
                 let mut file = zip.by_index(i).map_err(|_| invalid())?;
                 if file.is_file() && !file.is_symlink() {
@@ -161,6 +165,12 @@ pub(super) fn documents(
         format!("Files combined: {included}. Skipped: {skipped}."),
         format!("В одном документе собрано файлов: {included}. Пропущено: {skipped}."),
     ));
+    if same_names {
+        notices.push(Message::new(
+            "The archive has entries with the same name. Only one entry of each name was considered, so some data may be missing.",
+            "В архиве есть записи с одинаковыми именами. Из одноимённых записей учтена только одна, часть данных могла быть пропущена.",
+        ));
+    }
     notices.extend(bundle.notes);
     Ok(bundle.markdown)
 }

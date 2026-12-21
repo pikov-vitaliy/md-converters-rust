@@ -105,19 +105,26 @@ pub fn convert_with_language(ext: &str, data: &[u8], language: Language) -> Resu
     let mut notices = Vec::new();
     let output = match ext {
         "docx" => office::word(data)?,
-        "pptx" => office::slides(data, language)?,
+        "pptx" => office::slides(data, language, &mut notices)?,
         "odt" => office::open_document(data)?,
         "xls" | "xlsb" | "xlsx" | "xlsm" | "ods" => office::workbook(data)?,
-        "epub" => office::book(data)?,
+        "epub" => office::book(data, &mut notices)?,
         "pdf" => pdf::convert(data, &mut notices, language)?,
-        "eml" => text::eml(data, language)?,
-        "msg" => text::msg(data, language)?,
+        "eml" => text::eml(data, language, &mut notices)?,
+        "msg" => text::msg(data, language, &mut notices)?,
         "zip" | "tar" | "7z" => archive::documents(ext, data, &mut notices, language)?,
         "html" | "htm" | "xhtml" | "csv" | "tsv" | "json" | "ipynb" | "xml" | "rss" | "atom"
         | "txt" | "md" | "markdown" => {
-            let input = text::decode(data, &mut notices)?;
+            let declared = match ext {
+                "html" | "htm" => text::Declared::Html,
+                "xhtml" => text::Declared::Xhtml,
+                "xml" | "rss" | "atom" => text::Declared::Xml,
+                _ => text::Declared::None,
+            };
+            let input = text::decode(data, declared, &mut notices)?;
             match ext {
-                "html" | "htm" | "xhtml" => text::html(&input)?,
+                "html" | "htm" => text::html(&input)?,
+                "xhtml" => text::xhtml(&input)?,
                 "csv" | "tsv" => delimited::convert(&input, ext == "tsv", &mut notices)?,
                 "json" => text::json(&input)?,
                 "ipynb" => text::notebook(&input)?,
@@ -163,18 +170,78 @@ pub fn convert_with_language(ext: &str, data: &[u8], language: Language) -> Resu
     Ok(Document { markdown, notices })
 }
 
+fn table_too_large() -> Message {
+    Message::new(
+        "The table is too large. Split it into smaller parts.",
+        "Таблица слишком велика. Разделите её на несколько частей.",
+    )
+    .help(Topic::Limits)
+}
+
+/// Что лежит в ячейках: готовая разметка документа или данные, которые нужно показать буквально.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cells {
+    Markdown,
+    Literal,
+}
+
+// Самое длинное имя сущности HTML – 31 знак, числовая запись короче.
+const ENTITY_NAME: usize = 40;
+
+// `&` начинает сущность, только если дальше идёт её полная запись. Точку с запятой
+// ищем рядом: поиск по всей ячейке повторялся бы для каждого знака `&`.
+fn starts_entity(rest: &str) -> bool {
+    let head = &rest.as_bytes()[..rest.len().min(ENTITY_NAME)];
+    let Some(end) = head.iter().position(|byte| *byte == b';') else {
+        return false;
+    };
+    let name = &rest[..end];
+    let all = |text: &str, allowed: fn(&char) -> bool| {
+        !text.is_empty() && text.chars().all(|c| allowed(&c))
+    };
+    match name.strip_prefix('#') {
+        None => all(name, char::is_ascii_alphanumeric),
+        Some(code) => match code.strip_prefix(['x', 'X']) {
+            None => all(code, char::is_ascii_digit),
+            Some(hex) => all(hex, char::is_ascii_hexdigit),
+        },
+    }
+}
+
+// Знаки, которые Markdown прочитал бы как разметку, получают обратную косую черту.
+fn literal(value: &str) -> String {
+    let mut result = String::with_capacity(value.len());
+    let mut previous = None;
+    let mut rest = value.chars();
+    while let Some(ch) = rest.next() {
+        let after = rest.as_str();
+        let escape = match ch {
+            '\\' | '|' | '*' | '`' | '[' | '<' | '~' => true,
+            // Подчёркивание между буквами и цифрами выделения не начинает.
+            '_' => {
+                !(previous.is_some_and(char::is_alphanumeric)
+                    && after.chars().next().is_some_and(char::is_alphanumeric))
+            }
+            '&' => starts_entity(after),
+            _ => false,
+        };
+        if escape {
+            result.push('\\');
+        }
+        result.push(ch);
+        previous = Some(ch);
+    }
+    result
+}
+
 /// Общий вывод для таблиц Word, Excel, CSV и JSON.
-fn table(rows: &[Vec<String>]) -> Result<String> {
+fn table(rows: &[Vec<String>], cells: Cells) -> Result<String> {
     let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
     if cols == 0 {
         return Ok(String::new());
     }
     if cols.saturating_mul(rows.len()) > MAX_CELLS {
-        return Err(Message::new(
-            "The table is too large. Split it into smaller parts.",
-            "Таблица слишком велика. Разделите её на несколько частей.",
-        )
-        .help(Topic::Limits));
+        return Err(table_too_large());
     }
     let mut result = String::new();
     for (index, row) in rows.iter().enumerate() {
@@ -182,11 +249,12 @@ fn table(rows: &[Vec<String>]) -> Result<String> {
         for n in 0..cols {
             result.push(' ');
             if let Some(value) = row.get(n) {
-                let value = value
-                    .replace('\\', "\\\\")
-                    .replace('|', "\\|")
-                    .replace("\r\n", "\n")
-                    .replace(['\n', '\r'], "<br>");
+                let value = match cells {
+                    Cells::Markdown => value.replace('\\', "\\\\").replace('|', "\\|"),
+                    Cells::Literal => literal(value),
+                }
+                .replace("\r\n", "\n")
+                .replace(['\n', '\r'], "<br>");
                 result.push_str(&value);
             }
             result.push_str(" |");

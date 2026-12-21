@@ -1,7 +1,7 @@
 //! Create new Markdown files without overwriting existing documents.
 use crate::{convert::MAX_MARKDOWN, locale::Language};
 use std::{
-    fs::{self, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
 };
@@ -15,6 +15,11 @@ pub fn suggested_name(path: &Path) -> String {
 }
 
 pub fn save_new(requested: &Path, content: &str) -> io::Result<PathBuf> {
+    save_with(requested, |file| file.write_all(content.as_bytes()))
+}
+
+/// Picks a free name next to `requested` and fills the new file with `write`.
+fn save_with(requested: &Path, write: impl Fn(&mut File) -> io::Result<()>) -> io::Result<PathBuf> {
     let name = requested.file_stem().ok_or(io::ErrorKind::InvalidInput)?;
     let parent = requested.parent().ok_or(io::ErrorKind::InvalidInput)?;
     for index in 1..=10_000 {
@@ -23,19 +28,8 @@ pub fn save_new(requested: &Path, content: &str) -> io::Result<PathBuf> {
         } else {
             parent.join(format!("{} ({index}).md", name.to_string_lossy()))
         };
-        // Exclusive creation also handles two saves racing for the same path.
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut file) => {
-                let result = file
-                    .write_all(content.as_bytes())
-                    .and_then(|_| file.sync_all());
-                if let Err(error) = result {
-                    drop(file);
-                    let _ = fs::remove_file(&path);
-                    return Err(error);
-                }
-                return Ok(path);
-            }
+        match write_or_remove(&path, &write) {
+            Ok(written) => return written.map(|()| path),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
         }
@@ -44,6 +38,22 @@ pub fn save_new(requested: &Path, content: &str) -> io::Result<PathBuf> {
         io::ErrorKind::AlreadyExists,
         "Choose a different file name",
     ))
+}
+
+/// Creates a new file and fills it. The outer error means that the file was not created.
+/// The inner one means that writing failed and the partial file has been removed.
+fn write_or_remove(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<io::Result<()>> {
+    // Exclusive creation also handles two saves racing for the same path.
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    let result = write(&mut file).and_then(|_| file.sync_all());
+    if result.is_err() {
+        drop(file);
+        let _ = fs::remove_file(path);
+    }
+    Ok(result)
 }
 
 fn metadata_header(name: &str) -> String {
@@ -168,4 +178,93 @@ fn combined_parts(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_write_leaves_no_partial_file_and_keeps_the_old_one() {
+        let dir = std::env::temp_dir().join(format!(
+            "md-output-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let old = dir.join("report.md");
+        fs::write(&old, "old text").unwrap();
+        let new = dir.join("report (2).md");
+
+        // Part of the text reaches the disk, then the write fails.
+        let written = write_or_remove(&new, |file| {
+            file.write_all(b"partial")?;
+            file.sync_all()?;
+            Err(io::Error::other("the disk is full"))
+        })
+        .unwrap();
+        assert_eq!(written.unwrap_err().to_string(), "the disk is full");
+        assert!(!new.exists());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(fs::read_to_string(&old).unwrap(), "old text");
+
+        // A write that succeeds keeps the file.
+        write_or_remove(&new, |file| file.write_all(b"whole"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(fs::read_to_string(&new).unwrap(), "whole");
+
+        // An existing file is neither written to nor removed.
+        let refused = write_or_remove(&old, |file| file.write_all(b"other")).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&old).unwrap(), "old text");
+
+        fs::remove_file(new).unwrap();
+        fs::remove_file(old).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn saving_reports_a_failed_write_and_leaves_no_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "md-save-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let requested = dir.join("report.md");
+        let failing = |file: &mut File| {
+            file.write_all(b"partial")?;
+            file.sync_all()?;
+            Err(io::Error::other("the disk is full"))
+        };
+
+        // The name is free: the file is created, the write fails, nothing is left.
+        let error = save_with(&requested, failing).unwrap_err();
+        assert_eq!(error.to_string(), "the disk is full");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+
+        // The name is taken: the next name is tried, and the existing file stays as it was.
+        fs::write(&requested, "old text").unwrap();
+        let error = save_with(&requested, failing).unwrap_err();
+        assert_eq!(error.to_string(), "the disk is full");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(fs::read_to_string(&requested).unwrap(), "old text");
+
+        // The same call with a write that succeeds returns the new name.
+        let saved = save_new(&requested, "new text").unwrap();
+        assert_eq!(saved, dir.join("report (2).md"));
+        assert_eq!(fs::read_to_string(&saved).unwrap(), "new text");
+        assert_eq!(fs::read_to_string(&requested).unwrap(), "old text");
+
+        fs::remove_file(saved).unwrap();
+        fs::remove_file(requested).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 }
