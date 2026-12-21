@@ -6046,6 +6046,30 @@ fn western_text_in_every_latin_declaration_keeps_the_declared_encoding() {
             "Tiê\u{301}ng Viê\u{323}t ră\u{301}t đe\u{323}p. Tôi ơ\u{309} đây.",
         ),
         (encoding_rs::MACINTOSH, "Café crème à Zürich, naïve Größe."),
+        // Короткие слова из одних букв с диакритикой, повторённые несколько раз.
+        (
+            encoding_rs::WINDOWS_1250,
+            "Co to jest żółć? Gdzie powstaje żółć?",
+        ),
+        (
+            encoding_rs::WINDOWS_1250,
+            "Čí je to kniha? Čí je to pero? Čí je to auto?",
+        ),
+        (encoding_rs::WINDOWS_1254, "Çığ riski var. Çığ tehlikesi!"),
+        (
+            encoding_rs::WINDOWS_1252,
+            "Þó hann vinni, þó hann tapi, þó hann gefist upp.",
+        ),
+        (
+            encoding_rs::WINDOWS_1257,
+            "Šī ir mana mamma. Šī ir mana skola. Šī ir mana klase.",
+        ),
+        (
+            encoding_rs::WINDOWS_1258,
+            "\u{1AF}\u{300}, em nghe. \u{1AF}\u{300}, em xem ngay. \u{1AF}\u{300}, em h\u{1B0}\u{301}a.",
+        ),
+        // Знаки препинания macintosh, которые в Windows-1251 – буквы.
+        (encoding_rs::MACINTOSH, "Il dit «…» et elle ajoute “…”."),
     ] {
         let (body, _, unmappable) = encoding.encode(text);
         assert!(!unmappable, "{}: {text}", encoding.name());
@@ -6139,6 +6163,29 @@ fn windows_1251_text_with_more_latin_than_cyrillic_is_read_as_windows_1251() {
     )
     .unwrap();
     assert_eq!(doc.markdown, "ПРИВЕТ, this is my home page\n");
+    // Буквы разных слов складываются: 3 + 3.
+    for (text, expected) in [
+        ("Код для Windows", "Код для Windows\n"),
+        // Ровно 3/4 букв 1251 в словах без латиницы (6 из 8).
+        ("Привет, Wordу Excelю", "Привет, Wordу Excelю\n"),
+    ] {
+        let doc = convert(
+            "html",
+            &joined(&[
+                b"<meta charset=windows-1252><p>",
+                &WINDOWS_1251.encode(text).0,
+            ]),
+        )
+        .unwrap();
+        assert_eq!(doc.markdown, expected);
+        assert!(
+            doc.notices[0]
+                .ru
+                .starts_with("Объявлена кодировка windows-1252, но текст"),
+            "{:?}",
+            doc.notices
+        );
+    }
     // Слова из букв с диакритикой, которые в Windows-1251 не похожи на слова: без
     // гласной («ДЦЬ») или с твёрдым знаком в конце («Юъ»), – остаются западными, даже
     // когда их несколько и латиницы больше.
@@ -6158,6 +6205,21 @@ fn windows_1251_text_with_more_latin_than_cyrillic_is_read_as_windows_1251() {
         (
             b"\xC0\xC9 und \xC8\xE0, \xC4\xD6 und Gr\xF6\xDFe",
             "ÀÉ und Èà, ÄÖ und Größe",
+        ),
+        // Шесть букв в похожих словах, но букв с диакритикой в словах с латиницей больше
+        // четверти (6 из 13): условие 2 не выполнено.
+        (
+            b"\xC7\xE0 et l\xE0, \xDE\xF3 \xFE\xE1, und Gr\xF6\xDFe, Gr\xF6\xDFe, Gr\xF6\xDFe",
+            "Çà et là, Þó þá, und Größe, Größe, Größe",
+        ),
+        // «Þú» в Windows-1251 – «Юъ», с «ъ» в конце; без него набралось бы шесть букв.
+        (
+            b"\xDE\xFA ert h\xE9r, \xFE\xE1 kemur hann, \xDE\xF3 ekki.",
+            "Þú ert hér, þá kemur hann, Þó ekki.",
+        ),
+        (
+            b"\xDE\xDA ert h\xE9r, \xDE\xC1 kemur hann, \xDE\xD3 ekki.",
+            "ÞÚ ert hér, ÞÁ kemur hann, ÞÓ ekki.",
         ),
     ] {
         let doc = convert("html", &joined(&[b"<meta charset=windows-1252><p>", body])).unwrap();

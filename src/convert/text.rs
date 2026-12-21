@@ -425,11 +425,14 @@ fn document_text(text: &str, declared: Declared) -> String {
 // объявленной кодировке записан байтом выше 0x7F, а в Windows-1251 этот байт –
 // кириллическая буква («буква 1251»); знаки, которыми становятся «ч» и «ё» в
 // windows-1252 («÷», «¸»), тоже буквы. Все три условия вместе:
-// 1. Букв 1251 не меньше, чем латинских, или в словах из одних букв 1251, похожих на
-//    слова кириллицей (`word_like`), не меньше `WORD_LIKE_EVIDENCE` букв. Западный текст –
-//    латиница с отдельными буквами с диакритикой («Þú ert best», «ÄÖÜ und mehr»), в том
-//    числе выделенными тегом; русский текст бывает с кодом или английскими словами, и
-//    латиницы в нём больше («Привет, this is my home page»).
+// 1. Букв 1251 не меньше, чем латинских, или в разных словах из одних букв 1251, похожих
+//    на слова кириллицей (`word_like`), не меньше `WORD_LIKE_EVIDENCE` букв. Западный
+//    текст – латиница с отдельными буквами с диакритикой («Þú ert best», «ÄÖÜ und mehr»),
+//    в том числе выделенными тегом; русский текст бывает с кодом или английскими словами,
+//    и латиницы в нём больше («Привет, this is my home page»). Повтор слова букв не
+//    прибавляет: западные слова из одних букв с диакритикой короткие и повторяются
+//    («Čí je to kniha? Čí je to pero?»). Слово без единой буквы объявленной кодировки –
+//    знаки препинания, как «…» и кавычки в macintosh, – тоже не считается.
 // 2. «Кракозябры»: не меньше 3/4 букв 1251 стоят в словах от двух букв без латиницы, как
 //    «Ïðèâåò». В западных словах такие буквы стоят рядом с латинскими («Café», «Größe»)
 //    или по одной («à»).
@@ -469,17 +472,19 @@ fn looks_like_windows_1251(
     }
     let (mut cyrillic_letters, mut latin_letters, mut in_pure_words) = (0usize, 0usize, 0usize);
     let mut in_word_like = 0usize;
-    // Буквы 1251 текущего слова и была ли в нём латиница.
-    let mut word: (Vec<char>, bool) = (Vec::new(), false);
-    let mut end_word = |word: &mut (Vec<char>, bool)| {
+    // Разные слова, похожие на кириллические, без учёта регистра.
+    let mut seen = std::collections::HashSet::new();
+    // Текущее слово: его буквы 1251 строчными, была ли в нём латиница и была ли среди
+    // его знаков буква объявленной кодировки.
+    let mut word: (Vec<char>, bool, bool) = (Vec::new(), false, false);
+    let mut end_word = |word: &mut (Vec<char>, bool, bool)| {
         if word.0.len() >= 2 && !word.1 {
             in_pure_words += word.0.len();
-            if word_like(&word.0) {
+            if word.2 && word_like(&word.0) && seen.insert(word.0.clone()) {
                 in_word_like += word.0.len();
             }
         }
-        word.0.clear();
-        word.1 = false;
+        *word = (Vec::new(), false, false);
     };
     for ch in document_text(text, declared).chars() {
         if ch.is_ascii_alphabetic() {
@@ -487,7 +492,8 @@ fn looks_like_windows_1251(
             word.1 = true;
         } else if let Some(letter) = cyrillic_signs.get(&ch) {
             cyrillic_letters += 1;
-            word.0.push(*letter);
+            word.0.extend(letter.to_lowercase());
+            word.2 |= ch.is_alphabetic();
         } else {
             end_word(&mut word);
         }
@@ -503,13 +509,11 @@ fn looks_like_windows_1251(
 // слов, которой больше, чем русских букв («Привет, this is my home page»).
 const WORD_LIKE_EVIDENCE: usize = 6;
 
-// Слово, прочитанное в Windows-1251, похоже на слово кириллицей: в нём есть гласная и
-// оно не кончается на «ъ». Западные слова из одних букв с диакритикой так обычно не
-// читаются: «ÄÖÜ» – «ДЦЬ», «Þú» – «Юъ».
+// Слово, прочитанное в Windows-1251 строчными буквами, похоже на слово кириллицей: в нём
+// есть гласная и оно не кончается на «ъ». Западные слова из одних букв с диакритикой так
+// обычно не читаются: «ÄÖÜ» – «дць», «Þú» – «юъ».
 fn word_like(letters: &[char]) -> bool {
-    let lower = |ch: &char| ch.to_lowercase().next().unwrap_or(*ch);
-    let vowel = letters.iter().any(|ch| "аеёиоуыэюяіїє".contains(lower(ch)));
-    vowel && letters.last().map(lower) != Some('ъ')
+    letters.iter().any(|ch| "аеёиоуыэюяіїє".contains(*ch)) && letters.last() != Some(&'ъ')
 }
 
 // На одно повреждённое место должно приходиться не меньше стольких корректных
