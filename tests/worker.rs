@@ -103,17 +103,96 @@ fn worker_reports_deep_html_instead_of_crashing() {
     let error = run(&file).unwrap_err();
     assert_eq!(
         error.ru,
-        "Вложенность HTML больше 256 уровней. Упростите разметку и повторите попытку."
+        // причина: требование изменилось. Предел 256 отклонял страницы, которые читала
+        // версия 1.0.3 (до 525 уровней); теперь предел 1024.
+        "Вложенность HTML больше 1024 уровней. Упростите разметку и повторите попытку."
     );
     assert_eq!(
         error.en,
-        "The HTML is nested deeper than 256 levels. Simplify the markup and try again."
+        "The HTML is nested deeper than 1024 levels. Simplify the markup and try again."
     );
     assert_eq!(error.topic, Some(Topic::Limits));
     fs::write(&file, nested("<div>", "</div>", 250)).unwrap();
     assert_eq!(run(&file).unwrap().markdown, "дно\n");
     fs::write(&file, nested("<table><tr><td>", "</td></tr></table>", 60)).unwrap();
     assert_eq!(run(&file).unwrap().markdown, "дно\n");
+    fs::remove_file(file).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn worker_reads_html_nested_as_deep_as_version_1_0_3_did() {
+    // Самая глубокая вложенность каждого вида, которую читала версия 1.0.3 (дальше её
+    // процесс чтения падал), и её же результат. Отказ начинается глубже.
+    let dir = directory("прежняя глубина HTML");
+    let file = dir.join("страница.html");
+    let page = |open: &str, close: &str, depth: usize| {
+        format!("<html><body>{}</body></html>", nested(open, close, depth))
+    };
+    for (open, close, depth, expected) in [
+        ("<div>", "</div>", 523, "дно\n".to_owned()),
+        (
+            "<table><tr><td>",
+            "</td></tr></table>",
+            116,
+            "дно\n".to_owned(),
+        ),
+        (
+            "<ul><li>",
+            "</li></ul>",
+            229,
+            format!("{}дно\n", "*   ".repeat(229)),
+        ),
+        (
+            "<blockquote>",
+            "</blockquote>",
+            490,
+            format!("{}дно\n", "> ".repeat(490)),
+        ),
+        (
+            "<b><i>",
+            "</i></b>",
+            241,
+            format!("{0}дно{0}\n", "***".repeat(241)),
+        ),
+    ] {
+        fs::write(&file, page(open, close, depth)).unwrap();
+        let result = run(&file).unwrap_or_else(|error| panic!("{open} {depth}: {}", error.ru));
+        assert_eq!(result.markdown, expected, "{open} {depth}");
+    }
+    // У самого предела в 1024 уровня процессу чтения хватает стека для каждого вида
+    // вложенности: таблица занимает четыре уровня, пункт списка и пара выделений – два.
+    for (open, close, depth, expected) in [
+        ("<div>", "</div>", 1022, "дно\n".to_owned()),
+        (
+            "<table><tr><td>",
+            "</td></tr></table>",
+            255,
+            "дно\n".to_owned(),
+        ),
+        (
+            "<ul><li>",
+            "</li></ul>",
+            511,
+            format!("{}дно\n", "*   ".repeat(511)),
+        ),
+        (
+            "<blockquote>",
+            "</blockquote>",
+            1022,
+            format!("{}дно\n", "> ".repeat(1022)),
+        ),
+        (
+            "<b><i>",
+            "</i></b>",
+            511,
+            format!("{0}дно{0}\n", "***".repeat(511)),
+        ),
+    ] {
+        fs::write(&file, page(open, close, depth)).unwrap();
+        let result = run(&file).unwrap_or_else(|error| panic!("{open} {depth}: {}", error.ru));
+        assert_eq!(result.markdown, expected, "{open} {depth}");
+    }
     fs::remove_file(file).unwrap();
     fs::remove_dir(dir).unwrap();
 }

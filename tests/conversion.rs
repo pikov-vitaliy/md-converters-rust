@@ -3302,8 +3302,10 @@ fn mail_decoding_failure_is_named() {
     assert_eq!(md("eml", &mail(&fine)), "# S\n\nПривет\n");
 }
 
+// причина: требование изменилось. Предел 256 отклонял страницы, которые читала
+// версия 1.0.3 (до 525 уровней); теперь предел 1024.
 const TOO_DEEP: &str =
-    "Вложенность HTML больше 256 уровней. Упростите разметку и повторите попытку.";
+    "Вложенность HTML больше 1024 уровней. Упростите разметку и повторите попытку.";
 
 fn nested_divs(depth: usize) -> String {
     format!("{}дно{}", "<div>".repeat(depth), "</div>".repeat(depth))
@@ -3335,10 +3337,12 @@ fn deep_html_is_refused_inside_mail_and_feeds() {
     let chapter = format!("<html><body>{deep}</body></html>");
     let error = convert("epub", &book(&[("a.xhtml", &chapter)], &["a"])).unwrap_err();
     assert_eq!(error.ru, TOO_DEEP);
-    // В счёт входят <html> и <body>: 254 вложенных блока проходят, 255 – уже нет.
-    assert_eq!(md("html", nested_divs(254).as_bytes()), "дно\n");
+    // В счёт входят <html> и <body>: 1022 вложенных блока проходят, 1023 – уже нет.
+    assert_eq!(md("html", nested_divs(1022).as_bytes()), "дно\n");
     assert_eq!(
-        convert("html", nested_divs(255).as_bytes()).unwrap_err().ru,
+        convert("html", nested_divs(1023).as_bytes())
+            .unwrap_err()
+            .ru,
         TOO_DEEP
     );
     // Из равнозначных версий письма берётся текстовая, глубокая страница не читается.
