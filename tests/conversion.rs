@@ -4084,6 +4084,93 @@ fn encoding_is_taken_only_from_a_real_meta_declaration() {
 }
 
 #[test]
+fn encoding_declaration_is_found_the_way_the_page_is_parsed() {
+    let hello_1251: &[u8] = b"\xCF\xF0\xE8\xE2\xE5\xF2";
+    let read_as = |name: &str, ext: &str, page: &[u8], encoding: &str| {
+        let doc = convert(ext, page).expect(name);
+        assert!(doc.markdown.contains("Привет"), "{name}: {}", doc.markdown);
+        assert_eq!(
+            doc.notices[0].ru,
+            format!("Текст прочитан в кодировке {encoding}, указанной в файле."),
+            "{name}"
+        );
+    };
+    // Объявление – элемент meta, каким его видит разбор HTML. В SVG пустой элемент
+    // закрыт сам, содержимое template в страницу не входит, а noscript, iframe и xmp
+    // несут текст, а не теги.
+    for (name, head) in [
+        (
+            "пустой title внутри svg в template",
+            &b"<html><head><template><svg><title/></svg></template><meta charset=koi8-r></head><body>"[..],
+        ),
+        ("пустой title внутри svg", b"<svg><title/></svg><meta charset=koi8-r>"),
+        ("пустой script внутри svg", b"<svg><script/></svg><meta charset=koi8-r>"),
+        ("косая черта после значения без кавычек", b"<meta charset=koi8-r/>"),
+    ] {
+        let page = joined(&[head, b"<p>", KOI8_HELLO, b"</p>"]);
+        read_as(name, "html", &page, "KOI8-R");
+    }
+    for (name, head) in [
+        (
+            "объявление внутри template",
+            &b"<template><meta charset=windows-1252></template><meta charset=windows-1251>"[..],
+        ),
+        (
+            "объявление в тексте noscript",
+            b"<noscript><meta charset=windows-1252></noscript><meta charset=windows-1251>",
+        ),
+        (
+            "объявление в тексте iframe",
+            b"<iframe><meta charset=windows-1252></iframe><meta charset=windows-1251>",
+        ),
+        (
+            "объявление в тексте xmp",
+            b"<xmp><meta charset=windows-1252></xmp><meta charset=windows-1251>",
+        ),
+    ] {
+        let page = joined(&[head, b"<p>", hello_1251, b"</p>"]);
+        read_as(name, "html", &page, "windows-1251");
+    }
+    // В XHTML комментарий и секция CDATA остаются ими и внутри title или script.
+    for (name, head) in [
+        (
+            "закрывающий тег и объявление в комментарии внутри title",
+            &br#"<title><!-- </title><meta charset="windows-1252"/> --></title><meta charset="windows-1251"/>"#[..],
+        ),
+        (
+            "закрывающий тег и объявление в CDATA внутри title",
+            br#"<title><![CDATA[ </title><meta charset="windows-1252"/> ]]></title><meta charset="windows-1251"/>"#,
+        ),
+        (
+            "объявление в CDATA со знаком больше",
+            br#"<style><![CDATA[ a > b {} <meta charset="windows-1252"/> ]]></style><meta charset="windows-1251"/>"#,
+        ),
+        (
+            "комментарий внутри CDATA не открывается",
+            br#"<script><![CDATA[ <!-- ]]></script><meta charset="windows-1251"/><!-- -->"#,
+        ),
+    ] {
+        let page = joined(&[
+            br#"<html xmlns="http://www.w3.org/1999/xhtml"><head>"#,
+            head,
+            b"</head><body><p>",
+            hello_1251,
+            b"</p></body></html>",
+        ]);
+        read_as(name, "xhtml", &page, "windows-1251");
+    }
+    // Глубокая вложенность в просматриваемом начале файла поиску не мешает.
+    let deep = "<b>".repeat(200);
+    let page = joined(&[
+        deep.as_bytes(),
+        b"<meta charset=koi8-r><p>",
+        KOI8_HELLO,
+        b"</p>",
+    ]);
+    read_as("вложенные теги перед объявлением", "html", &page, "KOI8-R");
+}
+
+#[test]
 fn bare_pre_keeps_the_text_of_nested_markup_only() {
     assert_eq!(
         md("html", b"<pre><b>foo</b> <i>bar</i> &lt;x&gt;</pre>"),

@@ -54,142 +54,93 @@ fn xml_label(bytes: &[u8]) -> Option<&[u8]> {
 // Имена и значения атрибутов тега.
 type Attributes<'a> = Vec<(&'a [u8], &'a [u8])>;
 
-// Атрибуты тега от конца его имени до знака «>» вне кавычек и число прочитанных байтов.
-// None: тег в просмотренной части файла не закончился.
+// Атрибуты элемента в записи, которую даёт очистка разметки: от конца имени до знака «>»
+// вне кавычек, и число прочитанных байтов. Значение там всегда стоит в двойных кавычках,
+// а кавычка внутри него записана сущностью.
 fn tag_attributes(rest: &[u8]) -> Option<(Attributes<'_>, usize)> {
     let mut attributes = Vec::new();
     let mut at = 0;
     loop {
-        while rest
-            .get(at)
-            .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b'/')
-        {
+        while rest.get(at).is_some_and(u8::is_ascii_whitespace) {
             at += 1;
         }
         if *rest.get(at)? == b'>' {
             return Some((attributes, at + 1));
         }
-        let start = at;
-        // Знак равенства в начале относится к имени, иначе разбор стоял бы на месте.
-        at += 1;
-        while rest
-            .get(at)
-            .is_some_and(|byte| !byte.is_ascii_whitespace() && !matches!(byte, b'=' | b'/' | b'>'))
-        {
-            at += 1;
+        let name = at + rest[at..].iter().position(|byte| *byte == b'=')?;
+        if rest.get(name + 1) != Some(&b'"') {
+            return None;
         }
-        let name = &rest[start..at];
-        while rest.get(at).is_some_and(u8::is_ascii_whitespace) {
-            at += 1;
-        }
-        let mut value: &[u8] = b"";
-        if rest.get(at) == Some(&b'=') {
-            at += 1;
-            while rest.get(at).is_some_and(u8::is_ascii_whitespace) {
-                at += 1;
-            }
-            match *rest.get(at)? {
-                quote @ (b'"' | b'\'') => {
-                    let end = at + 1 + rest[at + 1..].iter().position(|byte| *byte == quote)?;
-                    value = &rest[at + 1..end];
-                    at = end + 1;
-                }
-                _ => {
-                    let start = at;
-                    while rest
-                        .get(at)
-                        .is_some_and(|byte| !byte.is_ascii_whitespace() && *byte != b'>')
-                    {
-                        at += 1;
-                    }
-                    value = &rest[start..at];
-                    // `<meta charset=koi8-r/>`: косая черта закрывает тег.
-                    if rest.get(at) == Some(&b'>') {
-                        value = value.strip_suffix(b"/").unwrap_or(value);
-                    }
-                }
-            }
-        }
-        attributes.push((name, value));
+        let value = name + 2;
+        let end = value + rest[value..].iter().position(|byte| *byte == b'"')?;
+        attributes.push((&rest[at..name], &rest[value..end]));
+        at = end + 1;
     }
 }
 
-// Объявление берётся только из настоящего тега meta: из атрибута charset либо из
-// content рядом с http-equiv="Content-Type". Комментарии, другие теги и значения
-// чужих атрибутов пропускаются, как при поиске кодировки в браузере.
-// Конец текстового содержимого элемента: закрывающий тег с этим именем. За именем
-// должен стоять пробел, косая черта или «>», иначе это другое слово (`</scripture>`).
-fn raw_text_end(rest: &[u8], name: &[u8]) -> Option<usize> {
-    let close = [&b"</"[..], name].concat();
-    let mut from = 0;
+// В записи XML комментарий и секция CDATA – не разметка, где бы они ни стояли.
+// Разбор HTML внутри title, script и style их не знает и принял бы содержимое за теги,
+// поэтому перед ним они убираются. Незакрытые убираются до конца текста.
+fn without_xml_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
     loop {
-        let found = from + find(&rest[from..], &close)?;
-        let after = found + close.len();
-        let next = *rest.get(after)?;
-        if next.is_ascii_whitespace() || matches!(next, b'/' | b'>') {
-            return Some(found);
-        }
-        from = after;
+        let next = [("<!--", "-->"), ("<![CDATA[", "]]>")]
+            .into_iter()
+            .filter_map(|(open, close)| Some((rest.find(open)?, open, close)))
+            .min_by_key(|(at, ..)| *at);
+        let Some((at, open, close)) = next else {
+            break;
+        };
+        out.push_str(&rest[..at]);
+        let body = &rest[at + open.len()..];
+        rest = body
+            .find(close)
+            .map_or("", |end| &body[end + close.len()..]);
     }
+    out.push_str(rest);
+    out
 }
 
-// Элементы, содержимое которых – текст, а не теги.
-const TEXT_ELEMENTS: [&[u8]; 4] = [b"script", b"style", b"title", b"textarea"];
-
-fn meta_label(bytes: &[u8], xhtml: bool) -> Option<&[u8]> {
+// Объявление берётся только из настоящего элемента meta: из атрибута charset либо из
+// content рядом с http-equiv="Content-Type". Что в начале файла элемент, а что текст
+// сценария, заголовка страницы, комментарий или значение чужого атрибута, решает тот же
+// разбор HTML, которым потом читается страница: после очистки в разметке остаются одни
+// элементы meta, весь прочий текст записан сущностями. Тег, который не кончился в
+// просмотренной части файла, разбор отбрасывает. XHTML приводится к записи HTML так же,
+// как перед преобразованием.
+fn meta_label(bytes: &[u8], xhtml: bool) -> Option<Vec<u8>> {
     let head = &bytes[..bytes.len().min(META_PRESCAN)];
-    let mut at = 0;
-    while at < head.len() {
-        let rest = &head[at..];
-        if rest.starts_with(b"<!--") {
-            at += 4 + find(&rest[4..], b"-->")? + 3;
-        } else if rest.starts_with(b"<!") || rest.starts_with(b"<?") {
-            at += find(rest, b">")? + 1;
-        } else if rest[0] == b'<'
-            && rest
-                .get(1 + usize::from(rest.get(1) == Some(&b'/')))
-                .is_some_and(u8::is_ascii_alphabetic)
-        {
-            let name = rest[1..]
+    // Имена тегов и метки кодировок – ASCII; остальные байты нужны только как текст.
+    let mut text: String = head.iter().map(|byte| char::from(*byte)).collect();
+    if xhtml {
+        text = close_empty_elements(&without_xml_comments(&text));
+    }
+    let mut only_meta = ammonia::Builder::empty();
+    only_meta
+        .add_tags(["meta"])
+        .add_tag_attributes("meta", ["charset", "http-equiv", "content"]);
+    let clean = only_meta.clean(&text).to_string();
+    let mut rest = clean.as_bytes();
+    while let Some(at) = find(rest, b"<meta") {
+        rest = &rest[at + b"<meta".len()..];
+        let (attributes, used) = tag_attributes(rest)?;
+        rest = &rest[used..];
+        let get = |wanted: &[u8]| {
+            attributes
                 .iter()
-                .position(|byte| byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>'))
-                .map_or(rest.len(), |end| end + 1);
-            // Тег не кончился в просматриваемой части файла: значение его атрибута
-            // тегами не считается, поиск на этом закончен.
-            let (attributes, used) = tag_attributes(&rest[name..])?;
-            at += name + used;
-            let tag = &rest[1..name];
-            // Содержимое сценария, стиля, заголовка страницы и поля ввода – текст,
-            // а не теги: разметка в нём объявлением не считается и разбор не сбивает.
-            // В XHTML пустой элемент (`<script src="a.js"/>`) закрыт сам.
-            let closed = xhtml && rest[..name + used].ends_with(b"/>");
-            if !closed
-                && let Some(raw) = TEXT_ELEMENTS
-                    .into_iter()
-                    .find(|raw| tag.eq_ignore_ascii_case(raw))
-            {
-                at += raw_text_end(&head[at..], raw)?;
-                continue;
-            }
-            if !tag.eq_ignore_ascii_case(b"meta") {
-                continue;
-            }
-            let get = |wanted: &[u8]| {
-                attributes
-                    .iter()
-                    .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
-                    .map(|(_, value)| *value)
-            };
-            if let Some(label) = get(b"charset") {
-                return Some(label.trim_ascii());
-            }
-            let typed = get(b"http-equiv")
-                .is_some_and(|kind| kind.trim_ascii().eq_ignore_ascii_case(b"content-type"));
-            if typed && let Some(label) = get(b"content").and_then(|c| label_after(c, b"charset")) {
-                return Some(label);
-            }
-        } else {
-            at += 1;
+                .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+                .map(|(_, value)| *value)
+        };
+        // `<meta charset=koi8-r/>`: косая черта закрывает тег, а не входит в метку.
+        if let Some(label) = get(b"charset") {
+            let label = label.trim_ascii();
+            return Some(label.strip_suffix(b"/").unwrap_or(label).to_vec());
+        }
+        let typed = get(b"http-equiv")
+            .is_some_and(|kind| kind.trim_ascii().eq_ignore_ascii_case(b"content-type"));
+        if typed && let Some(label) = get(b"content").and_then(|c| label_after(c, b"charset")) {
+            return Some(label.to_vec());
         }
     }
     None
@@ -198,13 +149,14 @@ fn meta_label(bytes: &[u8], xhtml: bool) -> Option<&[u8]> {
 // Кодировка, которую файл называет сам. UTF-16 без BOM здесь быть не может:
 // объявление такого файла не читалось бы как однобайтовый текст.
 fn declared_encoding(bytes: &[u8], declared: Declared) -> Option<&'static Encoding> {
+    let from_xml = || xml_label(bytes).map(<[u8]>::to_vec);
     let label = match declared {
         Declared::None => None,
         Declared::Html => meta_label(bytes, false),
-        Declared::Xml => xml_label(bytes),
-        Declared::Xhtml => xml_label(bytes).or_else(|| meta_label(bytes, true)),
+        Declared::Xml => from_xml(),
+        Declared::Xhtml => from_xml().or_else(|| meta_label(bytes, true)),
     }?;
-    let encoding = Encoding::for_label(label)?;
+    let encoding = Encoding::for_label(&label)?;
     let unusable = [
         encoding_rs::UTF_16LE,
         encoding_rs::UTF_16BE,
