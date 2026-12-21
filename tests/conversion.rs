@@ -4142,6 +4142,15 @@ fn feed_entries_give_full_text_or_else_summary() {
         "<item><title>T</title><description>Описание</description><content:encoded>&lt;p&gt;&amp;#xFEFF;&lt;/p&gt;</content:encoded></item>",
     );
     assert_eq!(md("rss", feed.as_bytes()), "## T\n\nОписание\n");
+    // Знаки направления текста (изоляторы, встраивания, знак арабской буквы) – тоже не
+    // текст. Невидимый знак перед видимыми буквами полный текст не отменяет.
+    let feed = atom(
+        r#"<entry><title>T</title><summary>S</summary><content>&#x2066;&#x2069;</content></entry><entry><title>T2</title><summary>S2</summary><content type="html">&lt;p&gt;&amp;#x202A;&amp;#x202C;&amp;#x61C;&lt;/p&gt;</content></entry><entry><title>T3</title><summary>S3</summary><content type="text">&#8203;Body</content></entry><entry><title>T4</title><summary>S4</summary><content type="html">&lt;p&gt;&amp;#8203;Body&lt;/p&gt;</content></entry><entry><title>T5</title><summary>S5</summary><content type="application/xml"><a xmlns="urn:a">&#8203;Body</a></content></entry>"#,
+    );
+    assert_eq!(
+        md("atom", feed.as_bytes()),
+        "## T\n\nS\n\n## T2\n\nS2\n\n## T3\n\n\u{200b}Body\n\n## T4\n\n\u{200b}Body\n\n## T5\n\n\u{200b}Body\n"
+    );
     // То же для содержимого XHTML и XML: элементы без текста – не полный текст. Здесь
     // ожидания – по решению о полном тексте, а не по 1.0.3: та брала первое поле и
     // вложенных элементов не читала.
@@ -5065,18 +5074,70 @@ fn russian_punctuation_under_a_latin_declaration() {
             "{text}"
         );
     }
-    // Решает Windows-1251: в iso-8859-2 байты «№» и «»» (B9, BB) – буквы «š» и «ť», в
-    // macintosh «№» и «—» (B9, 97) – «π» и «ó», в Windows-1251 это знаки.
-    for label in ["iso-8859-2", "macintosh"] {
-        let text = "Отчёт № 5 — «Итоги года»";
+    // Байт, который буква в объявленной кодировке, идёт в долю против Windows-1251, даже
+    // если в Windows-1251 это знак: польское «ą» (B9 в windows-1250, B1 в iso-8859-2) –
+    // «№» и «±».
+    // Так «Książę» не становится «Ksi№їк», как у 1.0.3.
+    for (label, name, body) in [
+        (
+            "windows-1250",
+            "windows-1250",
+            &b"Ksi\xB9\xBF\xEA Harry i ksi\xB9\xBF\xEA William"[..],
+        ),
+        (
+            "iso-8859-2",
+            "ISO-8859-2",
+            b"Ksi\xB1\xBF\xEA Harry i ksi\xB1\xBF\xEA William",
+        ),
+    ] {
+        let page = joined(&[format!("<meta charset={label}><p>").as_bytes(), body]);
+        let doc = convert("html", &page).unwrap();
+        assert_eq!(doc.markdown, "Książę Harry i książę William\n", "{label}");
+        assert_eq!(doc.notices[0].ru, declared_as(name), "{label}");
+    }
+    // Поэтому в iso-8859-2 и macintosh, где «», № или тире – буквы («Ť», «š», «π», «ó»),
+    // русский текст с ними остаётся в объявленной кодировке (известное ограничение).
+    // Причина замены прежней проверки, где этот текст читался как Windows-1251: так
+    // читалось и «Książę» выше.
+    for (label, name) in [("iso-8859-2", "ISO-8859-2"), ("macintosh", "macintosh")] {
         let page = joined(&[
             format!("<meta charset={label}><p>").as_bytes(),
-            &WINDOWS_1251.encode(text).0,
+            &WINDOWS_1251.encode("Отчёт № 5 — «Итоги года»").0,
             b"</p>",
         ]);
         let doc = convert("html", &page).unwrap();
-        assert_eq!(doc.markdown, format!("{text}\n"), "{label}");
+        assert_eq!(doc.notices[0].ru, declared_as(name), "{label}");
     }
+    // Знаки, которые не буквы в объявленной кодировке и не русские буквы в Windows-1251,
+    // за Windows-1251 не говорят: «€» в windows-1252 – сербская «Ђ». Без тире так было и
+    // у 1.0.3 и 8e4bb8d («Prix : €€ €€€» – известное ограничение), с тире текст остаётся.
+    let doc = convert(
+        "html",
+        b"<meta charset=windows-1252><p>Prix : \x80\x80 \x96 \x80\x80\x80</p>",
+    )
+    .unwrap();
+    assert_eq!(doc.markdown, "Prix : €€ – €€€\n");
+    assert_eq!(doc.notices[0].ru, declared_as("windows-1252"));
+    // Первой доли хватает и без похожих слов: «ЦБ РФ» – одни русские буквы.
+    let page = joined(&[
+        b"<meta charset=windows-1252><p>",
+        &WINDOWS_1251.encode("ЦБ РФ").0,
+        b"</p>",
+    ]);
+    assert_eq!(convert("html", &page).unwrap().markdown, "ЦБ РФ\n");
+    // Почти UTF-8 с двумя повреждёнными местами (20 верных букв на 2) – не Windows-1251.
+    let mut page = b"<meta charset=windows-1252><p>".to_vec();
+    for _ in 0..2 {
+        page.extend_from_slice(&b"\xD0\xB8".repeat(10));
+        page.extend_from_slice(b"\xFF ");
+    }
+    page.extend_from_slice(b"</p>");
+    let doc = convert("html", &page).unwrap();
+    assert_eq!(
+        doc.markdown,
+        "Ð¸Ð¸Ð¸Ð¸Ð¸Ð¸Ð¸Ð¸Ð¸Ð¸ÿ Ð¸Ð¸Ð¸Ð¸Ð¸Ð¸Ð¸Ð¸Ð¸Ð¸ÿ\n"
+    );
+    assert_eq!(doc.notices[0].ru, declared_as("windows-1252"));
 }
 
 #[test]

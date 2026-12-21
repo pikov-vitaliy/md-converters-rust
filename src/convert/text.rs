@@ -438,11 +438,15 @@ fn document_text(text: &str, declared: Declared) -> String {
 // 2. «Кракозябры»: не меньше 3/4 букв 1251 стоят в словах от двух букв без латиницы, как
 //    «Ïðèâåò». В западных словах такие буквы стоят рядом с латинскими («Café», «Größe»)
 //    или по одной («à»).
-// 3. Не меньше 90% букв вне ASCII во всём файле, прочитанном как Windows-1251, –
-//    кириллица. Одного этого мало: любой байт 0xC0–0xFF в Windows-1251 – русская буква.
-//    Знаки, которые в Windows-1251 не буквы (кавычки «», тире, №, неразрывный пробел),
-//    в долю не входят, даже если в объявленной кодировке это буквы: 1.0.3 читала
-//    «Он сказал: «Да» — и ушёл.» верно. Против Windows-1251 говорят условия 1 и 2.
+// 3. Доля 90%: не меньше 90% байтов выше 0x7F во всём файле – кириллица в Windows-1251
+//    (одного этого мало: любой байт 0xC0–0xFF в Windows-1251 – русская буква). Или, если
+//    в похожих словах набралось не меньше `WORD_LIKE_EVIDENCE` букв, та же доля без
+//    знаков, которые не буквы ни в объявленной кодировке, ни в Windows-1251 (кавычки «»,
+//    тире, №, неразрывный пробел): 1.0.3 читала «Он сказал: «Да» — и ушёл.» верно.
+//    Байт, который буква в объявленной кодировке, идёт против, даже если в Windows-1251
+//    это знак («ą» – «№» в windows-1250). Вторая доля только добавляет страницы к первой;
+//    похожие слова в ней нужны, чтобы знаки вроде «€» («Ђ») с тире не переключали
+//    страницу без единой русской буквы.
 fn looks_like_windows_1251(
     bytes: &[u8],
     encoding: &'static Encoding,
@@ -450,23 +454,45 @@ fn looks_like_windows_1251(
     declared: Declared,
 ) -> bool {
     // Почти UTF-8 (`damaged_utf8`) – не Windows-1251: русский текст в Windows-1251 не
-    // складывается в длинные верные последовательности UTF-8. Так объявленная кодировка
-    // остаётся главнее для UTF-8 с повреждённым местом: доля 90% его не отсекает, потому
-    // что продолжающие байты 0x80–0xBF в Windows-1251 большей частью знаки.
+    // складывается в длинные верные последовательности UTF-8.
     if !LATIN.contains(&encoding) || damaged_utf8(bytes).is_some() {
         return false;
     }
     let is_cyrillic = |ch: char| matches!(ch, '\u{400}'..='\u{4FF}');
-    // Буквы вне ASCII, если читать файл как Windows-1251. Знаки (кавычки «», тире, №,
-    // неразрывный пробел) в долю не входят: они бывают и в русском тексте.
-    let (mut letters, mut cyrillic_bytes) = (0usize, 0usize);
-    for ch in WINDOWS_1251.decode_without_bom_handling(bytes).0.chars() {
-        if !ch.is_ascii() && ch.is_alphabetic() {
-            letters += 1;
-            cyrillic_bytes += usize::from(is_cyrillic(ch));
-        }
+    let is_letter = |encoding: &'static Encoding, byte: u8| {
+        encoding
+            .decode_without_bom_handling(&[byte])
+            .0
+            .chars()
+            .all(char::is_alphabetic)
+    };
+    // Для каждого байта выше 0x7F: кириллица ли он в Windows-1251 и буква ли он хотя бы
+    // в одной из двух кодировок.
+    let mut kinds = [(false, false); 0x80];
+    for (byte, kind) in (0x80..=0xFFu8).zip(kinds.iter_mut()) {
+        let one = [byte];
+        let cyrillic = WINDOWS_1251
+            .decode_without_bom_handling(&one)
+            .0
+            .chars()
+            .all(is_cyrillic);
+        *kind = (
+            cyrillic,
+            is_letter(encoding, byte) || is_letter(WINDOWS_1251, byte),
+        );
     }
-    if cyrillic_bytes == 0 || cyrillic_bytes.saturating_mul(10) < letters.saturating_mul(9) {
+    let (mut high, mut cyrillic_bytes, mut letters) = (0usize, 0usize, 0usize);
+    for byte in bytes.iter().filter(|byte| **byte > 0x7F) {
+        let (cyrillic, letter) = kinds[usize::from(byte - 0x80)];
+        high += 1;
+        cyrillic_bytes += usize::from(cyrillic);
+        letters += usize::from(letter);
+    }
+    let share = |whole: usize| {
+        cyrillic_bytes > 0 && cyrillic_bytes.saturating_mul(10) >= whole.saturating_mul(9)
+    };
+    let (by_bytes, by_letters) = (share(high), share(letters));
+    if !by_bytes && !by_letters {
         return false;
     }
     // Знак объявленной кодировки и кириллическая буква того же байта в Windows-1251.
@@ -511,6 +537,7 @@ fn looks_like_windows_1251(
     cyrillic_letters > 0
         && (cyrillic_letters >= latin_letters || in_word_like >= WORD_LIKE_EVIDENCE)
         && in_pure_words.saturating_mul(4) >= cyrillic_letters.saturating_mul(3)
+        && (by_bytes || (by_letters && in_word_like >= WORD_LIKE_EVIDENCE))
 }
 
 // Сколько букв в словах, похожих на кириллические (`word_like`), снимает условие 1
@@ -523,11 +550,15 @@ const WORD_LIKE_EVIDENCE: usize = 4;
 // «ъ». Западные слова из одних букв с диакритикой так обычно не читаются: «ÄÖÜ» – «дць»,
 // «Þú» – «юъ», а «šó» в windows-1250 – «љу» с сербской буквой.
 fn word_like(letters: &[char]) -> bool {
-    letters
-        .iter()
-        .all(|ch| matches!(ch, 'а'..='я' | 'ё' | 'і' | 'ї' | 'є' | 'ґ' | 'ў'))
+    letters.iter().all(|ch| own_letter(*ch))
         && letters.iter().any(|ch| "аеёиоуыэюяіїє".contains(*ch))
         && letters.last() != Some(&'ъ')
+}
+
+// Буква русского, украинского или белорусского алфавита, любого регистра.
+fn own_letter(ch: char) -> bool {
+    ch.to_lowercase()
+        .all(|ch| matches!(ch, 'а'..='я' | 'ё' | 'і' | 'ї' | 'є' | 'ґ' | 'ў'))
 }
 
 // На одно повреждённое место должно приходиться не меньше стольких корректных
@@ -1540,13 +1571,19 @@ fn direct_text(node: roxmltree::Node<'_, '_>) -> String {
 }
 
 // Видимый знак: не пробел и не невидимый знак форматирования (мягкий перенос, пробел
-// нулевой ширины, знаки направления, соединитель слов, BOM). Поле из одних невидимых
+// нулевой ширины, знаки и изоляторы направления, соединитель слов, BOM). Поле из одних невидимых
 // знаков текстом не считается.
 fn visible(c: char) -> bool {
     !c.is_whitespace()
         && !matches!(
             c,
-            '\u{AD}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}'
+            '\u{AD}'
+                | '\u{61C}'
+                | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2069}'
+                | '\u{FEFF}'
         )
 }
 

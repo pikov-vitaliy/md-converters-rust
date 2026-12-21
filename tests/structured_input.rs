@@ -357,6 +357,11 @@ fn csv_commas_followed_by_spaces_do_not_make_the_separator_doubtful() {
     input.push_str(&"x, y;z\n".repeat(64));
     input.push_str("x, y\n");
     assert!(guessed(&input));
+    let table = markdown("csv", &input);
+    let lines: Vec<&str> = table.lines().collect();
+    assert_eq!(lines.len(), 67);
+    assert_eq!(lines[0], "| a, b | c |");
+    assert_eq!(lines[66], "| x, y |  |");
 }
 
 #[test]
