@@ -3889,8 +3889,10 @@ fn rss(items: &str) -> String {
 }
 
 #[test]
-fn feed_entries_keep_summary_and_full_text() {
+fn feed_entries_give_full_text_or_else_summary() {
     let links = r#"<link rel="self" href="https://example.org/api/1"/><link rel="alternate" href="https://example.org/post/1"/>"#;
+    // причина: требование изменилось (решение 3 плана). Прежде выводились и аннотация,
+    // и полный текст; теперь полный текст, а аннотация – только когда его нет.
     // Порядок аннотации и полного текста в записи не важен.
     for fields in [
         format!("<summary>Short</summary>{FULL_HTML}"),
@@ -3899,7 +3901,7 @@ fn feed_entries_keep_summary_and_full_text() {
         let feed = atom(&format!("<entry><title>T</title>{fields}{links}</entry>"));
         assert_eq!(
             md("atom", feed.as_bytes()),
-            "## T\n\nShort\n\nFull **text**\n\nhttps://example.org/post/1\n",
+            "## T\n\nFull **text**\n\nhttps://example.org/post/1\n",
             "{fields}"
         );
     }
@@ -3946,7 +3948,8 @@ fn feed_entries_keep_summary_and_full_text() {
         md("rss", feed.as_bytes()),
         "## T\n\nD\n\nhttps://example.org/api\n"
     );
-    // Анонс и полный текст, как в лентах WordPress.
+    // Анонс и полный текст, как в лентах WordPress: выводится полный текст
+    // (причина изменения ожидания – решение 3 плана).
     let full = "<content:encoded><![CDATA[<p>FULL TEXT</p>]]></content:encoded>";
     let link = "<link>https://example.org/1</link>";
     for fields in [
@@ -3957,7 +3960,7 @@ fn feed_entries_keep_summary_and_full_text() {
         let feed = rss(&format!("<item><title>T</title>{fields}{link}</item>"));
         assert_eq!(
             md("rss", feed.as_bytes()),
-            "## T\n\nTeaser.\n\nFULL TEXT\n\nhttps://example.org/1\n",
+            "## T\n\nFULL TEXT\n\nhttps://example.org/1\n",
             "{fields}"
         );
     }
@@ -4008,12 +4011,14 @@ fn atom_content_types_are_respected() {
         "## Post\n\nXHTML BODY\n\n## T2\n\nUse \\<div> for layout\n"
     );
     // Без типа поле Atom – обычный текст; аннотация с типом html разбирается как HTML.
+    // причина изменения входа: при полном тексте аннотация не выводится (решение 3
+    // плана), поэтому аннотация и содержимое без типа проверяются в разных записях.
     let feed = atom(
-        r#"<entry><title>T</title><summary>a &lt;b&gt; c &amp;amp; d</summary><content>x &lt; y</content></entry><entry><title>T2</title><summary type="html">&lt;b&gt;x&lt;/b&gt;</summary></entry>"#,
+        r#"<entry><title>T</title><summary>a &lt;b&gt; c &amp;amp; d</summary></entry><entry><title>T1</title><content>x &lt; y</content></entry><entry><title>T2</title><summary type="html">&lt;b&gt;x&lt;/b&gt;</summary></entry>"#,
     );
     assert_eq!(
         md("atom", feed.as_bytes()),
-        "## T\n\na \\<b> c \\&amp; d\n\nx < y\n\n## T2\n\n**x**\n"
+        "## T\n\na \\<b> c \\&amp; d\n\n## T1\n\nx < y\n\n## T2\n\n**x**\n"
     );
     // Разметка XHTML сохраняет структуру; пустой script не стирает текст.
     let feed = atom(&format!(

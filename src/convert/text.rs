@@ -1207,8 +1207,8 @@ pub(super) fn xml(input: &str, language: Language) -> Result<String> {
             .and_then(|n| n.attribute("href").or_else(|| n.text()))
             .unwrap_or("")
             .trim();
-        // Аннотация, затем полный текст. У Atom главнее своё поле content,
-        // у остальных лент – content:encoded.
+        // Полный текст записи, а если его нет – аннотация. У Atom главнее своё поле
+        // content, у остальных лент – content:encoded.
         let summary = match field(&["description", "summary"]) {
             Some(node) => feed_text(node)?,
             None => String::new(),
@@ -1233,11 +1233,7 @@ pub(super) fn xml(input: &str, language: Language) -> Result<String> {
                 }
             }
         }
-        let body = if summary.is_empty() || full.is_empty() || summary == full {
-            if full.is_empty() { summary } else { full }
-        } else {
-            format!("{summary}\n\n{full}")
-        };
+        let body = if full.is_empty() { summary } else { full };
         parts.push(
             format!("## {title}\n\n{body}\n\n{address}")
                 .trim_end()
