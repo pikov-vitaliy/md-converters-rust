@@ -4526,6 +4526,21 @@ fn encoding_prescan_follows_the_html_standard() {
             "<meta charset=koi8-r/><meta charset=windows-1251>".into(),
             &cp1251,
         ),
+        (
+            "пробелы вокруг знака равенства",
+            "<meta charset =\t\"koi8-r\">".into(),
+            &koi8,
+        ),
+        (
+            "пробелы по краям метки в кавычках отбрасываются",
+            "<meta charset=\" koi8-r\n\">".into(),
+            &koi8,
+        ),
+        (
+            "атрибуты закрывающего тега не читаются",
+            "</meta charset=koi8-r><meta charset=windows-1251>".into(),
+            &cp1251,
+        ),
     ];
     for (name, head, expected) in &cases {
         assert_eq!(found_declaration("html", head), **expected, "{name}");
@@ -4569,6 +4584,23 @@ fn html_page_falls_back_to_its_xml_declaration() {
         (
             "слово encoding после конца объявления",
             r#"<?xml version="1.0"?><p title='encoding="koi8-r"'>"#,
+            FALLBACK_1251,
+        ),
+        // «Get an XML encoding»: вокруг знака равенства пропускается любой байт до 0x20,
+        // а метка с таким байтом внутри кавычек не принимается, даже по краям.
+        (
+            "управляющие байты вокруг знака равенства",
+            "<?xml version=\"1.0\" encoding\x0B=\x01\"koi8-r\"?>",
+            &koi8,
+        ),
+        (
+            "пробел перед меткой в кавычках",
+            r#"<?xml version="1.0" encoding=" koi8-r"?>"#,
+            FALLBACK_1251,
+        ),
+        (
+            "перевод строки после метки в кавычках",
+            "<?xml version=\"1.0\" encoding='koi8-r\n'?>",
             FALLBACK_1251,
         ),
     ];

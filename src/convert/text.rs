@@ -174,7 +174,8 @@ fn utf16_xml_declaration(bytes: &[u8]) -> Option<&'static Encoding> {
 
 // «Get an XML encoding» стандарта HTML: метка после слова encoding в объявлении XML,
 // с которого начинается страница. Пробелом здесь считается любой байт до 0x20.
-// Слово и значение ищутся до конца объявления.
+// Слово и значение ищутся до конца объявления: стандарт ищет закрывающую кавычку и
+// дальше «>», но метки со знаком «>» не бывает, так что итог тот же.
 fn xml_encoding(bytes: &[u8]) -> Option<&'static Encoding> {
     let rest = bytes.strip_prefix(b"<?xml")?;
     let declaration = &rest[..rest.iter().position(|byte| *byte == b'>')?];
@@ -195,7 +196,13 @@ fn xml_encoding(bytes: &[u8]) -> Option<&'static Encoding> {
     skip(&mut at);
     let quote = *declaration.get(at).filter(|q| matches!(q, b'"' | b'\''))?;
     let value = &declaration[at + 1..];
-    let encoding = Encoding::for_label(&value[..value.iter().position(|byte| *byte == quote)?])?;
+    let label = &value[..value.iter().position(|byte| *byte == quote)?];
+    // Метку с байтом до 0x20 стандарт не принимает, хотя `for_label` отбросил бы пробелы
+    // по краям.
+    if label.iter().any(|byte| *byte <= 0x20) {
+        return None;
+    }
+    let encoding = Encoding::for_label(label)?;
     Some(
         if encoding == encoding_rs::UTF_16LE || encoding == encoding_rs::UTF_16BE {
             encoding_rs::UTF_8
