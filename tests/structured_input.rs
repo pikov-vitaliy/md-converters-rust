@@ -636,3 +636,26 @@ fn table_cell_limit_is_exact() {
     );
     assert_eq!(error.topic, Some(Topic::Limits));
 }
+
+#[test]
+fn json_with_nul_in_a_later_object_is_not_flattened_into_a_table() {
+    assert_eq!(
+        markdown("json", r#"[{"s":"ab"},{"s":"a\u0000b"}]"#),
+        "```json\n[\n  {\n    \"s\": \"ab\"\n  },\n  {\n    \"s\": \"a\\u0000b\"\n  }\n]\n```\n"
+    );
+    assert_eq!(
+        markdown("json", r#"[{"s":"ab"},{"s":"cd"},{"a\u0000b":"x"}]"#),
+        "```json\n[\n  {\n    \"s\": \"ab\"\n  },\n  {\n    \"s\": \"cd\"\n  },\n  {\n    \"a\\u0000b\": \"x\"\n  }\n]\n```\n"
+    );
+}
+
+#[test]
+fn csv_signed_decimal_commas_keep_semicolon_columns() {
+    // Запятых в заголовке больше, чем точек с запятой: выбор по числу знаков дал бы запятую.
+    let input = "Цена, руб., нетто;Сумма, руб.\n-15,5;+20,3%\n-7,0;+8,25%\n";
+    assert_eq!(
+        markdown("csv", input),
+        "| Цена, руб., нетто | Сумма, руб. |\n| --- | --- |\n| -15,5 | +20,3% |\n| -7,0 | +8,25% |\n"
+    );
+    assert!(!guessed(input));
+}

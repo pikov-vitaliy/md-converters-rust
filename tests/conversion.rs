@@ -3704,3 +3704,64 @@ fn msg_uses_the_message_code_page() {
     assert_eq!(doc.markdown, "Plain body\n");
     assert!(doc.notices.is_empty(), "{:?}", doc.notices);
 }
+#[test]
+fn mail_keeps_equal_parts_and_leaves_out_html_attachments() {
+    let report = mime(
+        "Content-Type: text/html; charset=utf-8\r\nContent-Disposition: attachment; filename=\"report.html\"",
+        "<p>REPORT</p>",
+    );
+    let letter = multipart("mixed", "MIX", &[plain("A"), report.clone(), plain("B")]);
+    assert_eq!(md("eml", &mail(&letter)), "# S\n\nA\n\nB\n");
+    // Составное вложение с читаемыми частями тоже не раскрывается.
+    let bundle = multipart("mixed", "IN", &[plain("INNER"), web("<p>INNER HTML</p>")]).replacen(
+        "Content-Type: multipart/mixed",
+        "Content-Disposition: attachment\r\nContent-Type: multipart/mixed",
+        1,
+    );
+    let letter = multipart("mixed", "MIX", &[plain("A"), bundle, plain("B")]);
+    assert_eq!(md("eml", &mail(&letter)), "# S\n\nA\n\nB\n");
+    // Две самостоятельные части с одним текстом – это две части.
+    let letter = multipart("mixed", "MIX", &[plain("First"), plain("First")]);
+    assert_eq!(md("eml", &mail(&letter)), "# S\n\nFirst\n\nFirst\n");
+}
+
+#[test]
+fn msg_subject_and_sender_use_the_message_code_page() {
+    let mut store = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+    let mut properties = vec![0; 32];
+    properties.extend_from_slice(&msg_number(0x3FFD, 1252));
+    store
+        .create_stream("/__properties_version1.0")
+        .unwrap()
+        .write_all(&properties)
+        .unwrap();
+    for (id, text) in [
+        ("0037", &b"Caf\xE9 subject"[..]),
+        ("0C1A", &b"Ren\xE9e"[..]),
+        ("1000", &b"Caf\xE9 body"[..]),
+    ] {
+        store
+            .create_stream(format!("/__substg1.0_{id}001E"))
+            .unwrap()
+            .write_all(text)
+            .unwrap();
+    }
+    let doc = convert("msg", &store.into_inner().into_inner()).unwrap();
+    assert_eq!(
+        doc.markdown,
+        "# Café subject\n\n**From:** Renée\n\nCafé body\n"
+    );
+    assert!(doc.notices.is_empty(), "{:?}", doc.notices);
+}
+
+#[test]
+fn epub_names_the_first_of_several_missing_chapters() {
+    let a = xhtml_page("<title>A</title>", "<p>Ch1</p>");
+    let doc = convert("epub", &book(&[("a.xhtml", a.as_str())], &["a", "b", "c"])).unwrap();
+    assert_eq!(doc.markdown, "Ch1\n\n");
+    assert_eq!(doc.notices.len(), 1, "{:?}", doc.notices);
+    assert_eq!(
+        doc.notices[0].ru,
+        "В порядке чтения есть главы, которых нет в списке файлов книги: 2. Первая: b."
+    );
+}
