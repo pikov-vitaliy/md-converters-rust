@@ -659,3 +659,32 @@ fn csv_signed_decimal_commas_keep_semicolon_columns() {
     );
     assert!(!guessed(input));
 }
+
+#[test]
+fn csv_entity_like_text_stays_literal_and_is_checked_once() {
+    let shown = |input: &str| preview::render(&markdown("csv", input));
+    assert_eq!(
+        markdown("csv", "a,b\n1,&#X41;\n"),
+        "| a | b |\n| --- | --- |\n| 1 | \\&#X41; |\n"
+    );
+    assert!(shown("a,b\n1,&#X41;\n").contains("<td>&amp;#X41;</td>"));
+    assert!(shown("a,b\n1,&#x41;\n").contains("<td>&amp;#x41;</td>"));
+    assert!(shown("a,b\n1,&#65;\n").contains("<td>&amp;#65;</td>"));
+    assert!(shown("a,b\n1,&amp;\n").contains("<td>&amp;amp;</td>"));
+    // Знак & без записи сущности не меняется, сколько бы их ни было в ячейке.
+    let query = "a=123&".repeat(80_000);
+    let table = markdown("csv", &format!("id,query\n1,{query}end\n"));
+    assert_eq!(
+        table,
+        format!("| id | query |\n| --- | --- |\n| 1 | {query}end |\n")
+    );
+    // Точка с запятой далеко от знака & сущность не образует.
+    let far = format!("&{};", "a".repeat(64));
+    assert_eq!(
+        markdown("csv", &format!("a,b\n1,{far}\n")),
+        format!("| a | b |\n| --- | --- |\n| 1 | {far} |\n")
+    );
+    assert!(
+        shown(&format!("a,b\n1,{far}\n")).contains(&format!("<td>&amp;{};</td>", "a".repeat(64)))
+    );
+}

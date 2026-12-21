@@ -185,11 +185,17 @@ enum Cells {
     Literal,
 }
 
-// `&` начинает сущность, только если дальше идёт её полная запись.
+// Самое длинное имя сущности HTML – 31 знак, числовая запись короче.
+const ENTITY_NAME: usize = 40;
+
+// `&` начинает сущность, только если дальше идёт её полная запись. Точку с запятой
+// ищем рядом: поиск по всей ячейке повторялся бы для каждого знака `&`.
 fn starts_entity(rest: &str) -> bool {
-    let Some((name, _)) = rest.split_once(';') else {
+    let head = &rest.as_bytes()[..rest.len().min(ENTITY_NAME)];
+    let Some(end) = head.iter().position(|byte| *byte == b';') else {
         return false;
     };
+    let name = &rest[..end];
     let all = |text: &str, allowed: fn(&char) -> bool| {
         !text.is_empty() && text.chars().all(|c| allowed(&c))
     };
