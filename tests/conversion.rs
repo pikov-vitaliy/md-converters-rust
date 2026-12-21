@@ -5118,6 +5118,31 @@ fn russian_punctuation_under_a_latin_declaration() {
     .unwrap();
     assert_eq!(doc.markdown, "Prix : €€ – €€€\n");
     assert_eq!(doc.notices[0].ru, declared_as("windows-1252"));
+    // Вторая доля – только для текста, где русских букв не меньше латинских: польское
+    // предложение с одним словом «żółć» и тире остаётся польским, как у 8e4bb8d.
+    let page = joined(&[
+        b"<meta charset=windows-1250><p>",
+        &encoding_rs::WINDOWS_1250
+            .encode("Żółć – co to jest i jak powstaje w organizmie człowieka?")
+            .0,
+        b"</p>",
+    ]);
+    let doc = convert("html", &page).unwrap();
+    assert_eq!(
+        doc.markdown,
+        "Żółć – co to jest i jak powstaje w organizmie człowieka?\n"
+    );
+    assert_eq!(doc.notices[0].ru, declared_as("windows-1250"));
+    // Граница: русских букв столько же, сколько латинских (6 и 6), – вторая доля действует.
+    let page = joined(&[
+        b"<meta charset=windows-1252><p>",
+        &WINDOWS_1251.encode("«Привет» Python").0,
+        b"</p>",
+    ]);
+    assert_eq!(
+        convert("html", &page).unwrap().markdown,
+        "«Привет» Python\n"
+    );
     // Первой доли хватает и без похожих слов: «ЦБ РФ» – одни русские буквы.
     let page = joined(&[
         b"<meta charset=windows-1252><p>",
