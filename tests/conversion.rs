@@ -2048,6 +2048,45 @@ fn odt_note_text_counts_towards_the_size_limit() {
 }
 
 #[test]
+fn word_table_rows_deleted_with_tracked_changes_are_left_out() {
+    let deleted = r#"<w:trPr><w:del w:id="1" w:author="A"/></w:trPr>"#;
+    let inserted = r#"<w:trPr><w:ins w:id="2" w:author="A"/></w:trPr>"#;
+    expect_all(
+        "docx",
+        &[
+            (
+                "удалённая строка в элементе управления содержимым",
+                docx(&format!(
+                    "<w:tbl><w:sdt><w:sdtContent>{}</w:sdtContent></w:sdt>{}</w:tbl>",
+                    row(deleted, &[cell("Old")]),
+                    row("", &[cell("New")]),
+                )),
+                "| New |\n| --- |\n",
+            ),
+            (
+                "удалённая строка без элемента управления",
+                docx(&format!(
+                    "<w:tbl>{}{}{}</w:tbl>",
+                    row("", &[cell("Head")]),
+                    row(deleted, &[cell("Old")]),
+                    row("", &[cell("New")]),
+                )),
+                "| Head |\n| --- |\n| New |\n",
+            ),
+            (
+                "вставленная строка остаётся",
+                docx(&format!(
+                    "<w:tbl>{}{}</w:tbl>",
+                    row("", &[cell("Head")]),
+                    row(inserted, &[cell("Added")]),
+                )),
+                "| Head |\n| --- |\n| Added |\n",
+            ),
+        ],
+    );
+}
+
+#[test]
 fn alternate_content_prefers_the_branch_with_visible_text() {
     let two = |choice: &str, old: &str| {
         format!(

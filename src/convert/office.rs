@@ -191,6 +191,14 @@ fn grid(node: Node<'_, '_>, properties: &str, name: &str) -> Option<usize> {
         .ok()
 }
 
+/// Строка таблицы Word, удалённая в режиме правок: отметка `w:del` в её свойствах.
+fn row_deleted(row: Node<'_, '_>) -> bool {
+    row.children()
+        .filter(|n| tag(*n) == "trPr")
+        .flat_map(|n| n.children())
+        .any(|n| tag(n) == "del")
+}
+
 /// Поместится ли ещё одна строка шириной `width` в предел ячеек таблицы.
 /// Проверяется до создания пустых ячеек объединения.
 fn row_fits(max_width: usize, rows: usize, width: usize) -> bool {
@@ -206,10 +214,12 @@ fn doc_table(
     let mut max_width = 0usize;
     // Строка и ячейка могут лежать в элементе управления содержимым (w:sdt),
     // поэтому берём потомков, а вложенные таблицы отсекаем по ближайшему предку.
-    for row in node
-        .descendants()
-        .filter(|n| tag(*n) == "tr" && nearest(*n, &["tbl"]) == Some(node) && !skipped.skips(*n))
-    {
+    for row in node.descendants().filter(|n| {
+        tag(*n) == "tr"
+            && nearest(*n, &["tbl"]) == Some(node)
+            && !skipped.skips(*n)
+            && !row_deleted(*n)
+    }) {
         let before = grid(row, "trPr", "gridBefore").unwrap_or(0);
         let after = grid(row, "trPr", "gridAfter").unwrap_or(0);
         let cells: Vec<_> = row
