@@ -105,7 +105,7 @@ pub fn convert_with_language(ext: &str, data: &[u8], language: Language) -> Resu
     let mut notices = Vec::new();
     let output = match ext {
         "docx" => office::word(data)?,
-        "pptx" => office::slides(data, language)?,
+        "pptx" => office::slides(data, language, &mut notices)?,
         "odt" => office::open_document(data)?,
         "xls" | "xlsb" | "xlsx" | "xlsm" | "ods" => office::workbook(data)?,
         "epub" => office::book(data, &mut notices)?,

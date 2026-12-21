@@ -1017,9 +1017,15 @@ fn slide_notes(zip: &mut Package<'_>, path: &str) -> Result<Vec<String>> {
     Ok(notes)
 }
 
-pub(super) fn slides(data: &[u8], language: Language) -> Result<String> {
+pub(super) fn slides(
+    data: &[u8],
+    language: Language,
+    notices: &mut Vec<Message>,
+) -> Result<String> {
     let mut zip = package(data)?;
     let mut result = String::new();
+    // Слайды, чья часть заметок названа в связи, но в файле её нет.
+    let mut without_notes = Vec::new();
     for (number, path) in slide_paths(&mut zip)?.iter().enumerate() {
         let src = part(&mut zip, path)?;
         let doc = parse(&src)?;
@@ -1042,10 +1048,15 @@ pub(super) fn slides(data: &[u8], language: Language) -> Result<String> {
             }
         }
         if let Some(notes) = notes_path(&mut zip, path)? {
-            let notes = slide_notes(&mut zip, &notes)?;
-            if !notes.is_empty() {
-                blocks.push(format!("### {}", language.pick("Notes", "Заметки")));
-                blocks.extend(notes);
+            // Без заметок слайд читается: его текст важнее отказа из-за вспомогательной части.
+            if zip.index_for_name(&notes).is_none() {
+                without_notes.push(number + 1);
+            } else {
+                let notes = slide_notes(&mut zip, &notes)?;
+                if !notes.is_empty() {
+                    blocks.push(format!("### {}", language.pick("Notes", "Заметки")));
+                    blocks.extend(notes);
+                }
             }
         }
         if !blocks.is_empty() {
@@ -1066,6 +1077,17 @@ pub(super) fn slides(data: &[u8], language: Language) -> Result<String> {
             )
             .help(Topic::Limits));
         }
+    }
+    if let Some(first) = without_notes.first() {
+        let count = without_notes.len();
+        notices.push(Message::new(
+            format!(
+                "Speaker notes are missing from the file and were skipped. Slides without their notes: {count}. First: {first}."
+            ),
+            format!(
+                "Заметки докладчика не найдены в файле и пропущены. Слайдов без заметок: {count}. Первый: {first}."
+            ),
+        ));
     }
     Ok(result)
 }

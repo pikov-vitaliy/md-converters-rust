@@ -1918,10 +1918,14 @@ fn slide_notes_paths_and_empty_notes() {
                 ),
                 "ERROR: Внутренняя разметка документа повреждена.",
             ),
+            // причина: изменилось требование. Раньше здесь ожидался отказ всей
+            // презентации; до заметок такой файл читался, и текст слайдов важнее
+            // вспомогательной части. Уведомление о пропуске проверяет
+            // slide_with_a_missing_notes_part_keeps_its_text.
             (
                 "части заметок нет в пакете",
                 one("../notesSlides/notesSlide5.xml", &[]),
-                "ERROR: Не удалось открыть часть документа ppt/notesSlides/notesSlide5.xml.",
+                "## Slide 1\n\nТекст\n",
             ),
         ],
     );
@@ -2282,6 +2286,61 @@ fn word_list_level_without_a_format_restarts_its_sub_items() {
         ("word/numbering.xml", numbering),
     ]);
     assert_eq!(md("docx", &file), "- A\n\n  1. B\n\n- C\n\n  1. D\n");
+}
+
+#[test]
+fn slide_with_a_missing_notes_part_keeps_its_text() {
+    let deck = deck_with(
+        &[shape(&slide_para("Текст")), shape(&slide_para("Второй"))],
+        &[
+            (
+                "ppt/slides/_rels/slide1.xml.rels",
+                relationships(&[("notesSlide", "../notesSlides/notesSlide5.xml")]),
+            ),
+            (
+                "ppt/slides/_rels/slide2.xml.rels",
+                relationships(&[("notesSlide", "../notesSlides/notesSlide2.xml")]),
+            ),
+            (
+                "ppt/notesSlides/notesSlide2.xml",
+                notes_part(&placeholder("body", &slide_para("Заметка второго"))),
+            ),
+        ],
+    );
+    let doc = convert("pptx", &deck).unwrap();
+    assert_eq!(
+        doc.markdown,
+        "## Slide 1\n\nТекст\n\n## Slide 2\n\nВторой\n\n### Notes\n\nЗаметка второго\n"
+    );
+    assert_eq!(doc.notices.len(), 1, "{:?}", doc.notices);
+    assert_eq!(
+        doc.notices[0].ru,
+        "Заметки докладчика не найдены в файле и пропущены. Слайдов без заметок: 1. Первый: 1."
+    );
+    assert_eq!(
+        doc.notices[0].en,
+        "Speaker notes are missing from the file and were skipped. Slides without their notes: 1. First: 1."
+    );
+    // Презентация, где все заметки на месте, уведомления не даёт.
+    let whole = deck_with(
+        &[shape(&slide_para("Текст"))],
+        &[
+            (
+                "ppt/slides/_rels/slide1.xml.rels",
+                relationships(&[("notesSlide", "../notesSlides/notesSlide1.xml")]),
+            ),
+            (
+                "ppt/notesSlides/notesSlide1.xml",
+                notes_part(&placeholder("body", &slide_para("Заметка"))),
+            ),
+        ],
+    );
+    let doc = convert("pptx", &whole).unwrap();
+    assert_eq!(
+        doc.markdown,
+        "## Slide 1\n\nТекст\n\n### Notes\n\nЗаметка\n"
+    );
+    assert!(doc.notices.is_empty(), "{:?}", doc.notices);
 }
 
 #[test]
