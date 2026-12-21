@@ -5434,9 +5434,8 @@ fn html_ordinary_tables_are_written_as_before() {
 
 #[test]
 fn html_large_ordinary_table_keeps_its_alignment() {
-    // 1000 строк по 30 ячеек с абзацем внутри: оценка ширины сверху выходит за предел
-    // выравнивания, а сама таблица укладывается в него. Её пишет сетка, и выглядит она так
-    // же, как у библиотеки: столбцы выровнены пробелами.
+    // 1000 строк по 30 ячеек с абзацем внутри: таблица укладывается в предел выравнивания
+    // и записана, как у библиотеки: столбцы выровнены пробелами.
     let header: String = (0..30).map(|c| format!("<th>C{c:02}</th>")).collect();
     let row: String = (0..30).map(|_| "<td><p>v</p></td>").collect();
     let page = format!(
@@ -5510,6 +5509,70 @@ fn html_table_the_library_would_overfill_is_written_by_the_grid() {
     // Строка заголовка, разделитель и 499 строк данных.
     assert_eq!(lines.len(), 501);
     assert_eq!(lines[1], format!("|{}", " - |".repeat(500)));
+}
+
+#[test]
+fn html_table_with_nested_code_spans_is_not_padded() {
+    // Каждый вложенный <code> добавляет ограждение длиннее прежнего: 1000 обратных кавычек
+    // в 40 уровнях дают ячейку больше 80 000 знаков. Выравнивание по ней каждой из 100
+    // строк превысило бы предел результата.
+    let mut code = "`".repeat(1000);
+    for _ in 0..40 {
+        code = format!("<code>{code}</code>");
+    }
+    let page = format!(
+        "<table><tr><th>{code}</th></tr>{}</table>",
+        "<tr><td>x</td></tr>".repeat(100)
+    );
+    let markdown = md("html", page.as_bytes());
+    let lines: Vec<&str> = markdown.lines().collect();
+    assert_eq!(lines.len(), 102);
+    assert!(lines[0].len() > 80_000, "{}", lines[0].len());
+    assert_eq!(lines[1], "| --- |");
+    assert!(lines[2..].iter().all(|line| *line == "| x |"));
+}
+
+#[test]
+fn html_table_with_an_empty_head_row_keeps_it_empty() {
+    // Пустая строка <thead>: библиотека пишет пустую строку заголовка, а все строки
+    // данных остаются данными.
+    let mut body = format!("<tr><td>{}</td></tr>", "x".repeat(200));
+    body.push_str(&"<tr><td>y</td></tr>".repeat(999));
+    let page = format!("<table><thead><tr></tr></thead><tbody>{body}</tbody></table>");
+    let pad = |cell: &str| format!("| {cell}{} |\n", " ".repeat(200 - cell.len()));
+    let expected = format!(
+        "{}| {} |\n{}{}",
+        pad(""),
+        "-".repeat(200),
+        pad(&"x".repeat(200)),
+        pad("y").repeat(999)
+    );
+    assert_eq!(md("html", page.as_bytes()), expected);
+    // Строка <thead> только из <td> после строк тела: библиотека ставит её заголовком.
+    let page =
+        "<table><tbody><tr><td>1</td></tr></tbody><thead><tr><td>H</td></tr></thead></table>";
+    assert_eq!(md("html", page.as_bytes()), "| H |\n| - |\n| 1 |\n");
+}
+
+#[test]
+fn html_table_with_many_empty_rows_is_read_quickly() {
+    // Широкая строка из 250 ячеек по 1000 столбцов и 200 000 пустых строк под ней. Если
+    // каждая пустая строка обходит все 250 000 столбцов, работа – 5·10^10 шагов.
+    for cell in [
+        r#"<th colspan="1000">x</th>"#,
+        r#"<th colspan="1000" rowspan="0">x</th>"#,
+    ] {
+        let page = format!(
+            "<table><tbody><tr>{}</tr>{}</tbody></table>",
+            cell.repeat(250),
+            "<tr></tr>".repeat(200_000)
+        );
+        let markdown = md_within("html", page.into_bytes(), 30);
+        let lines: Vec<&str> = markdown.lines().collect();
+        assert_eq!(lines.len(), 2, "{cell}");
+        assert!(lines[0].starts_with("| x |  |"), "{cell}");
+        assert_eq!(lines[0].matches('x').count(), 250, "{cell}");
+    }
 }
 
 #[test]
