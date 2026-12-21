@@ -3777,6 +3777,34 @@ fn encoding_is_taken_only_from_a_real_meta_declaration() {
 }
 
 #[test]
+fn bare_pre_keeps_the_text_of_nested_markup_only() {
+    assert_eq!(
+        md("html", b"<pre><b>foo</b> <i>bar</i> &lt;x&gt;</pre>"),
+        "```\nfoo bar <x>\n```\n"
+    );
+    assert_eq!(
+        md(
+            "html",
+            b"<p>Code:</p><pre><b>int</b> main() {\n    <i>return</i> 0; // <a href=\"https://example.org\">see</a>\n}</pre>"
+        ),
+        "Code:\n\n```\nint main() {\n    return 0; // see\n}\n```\n"
+    );
+    // Подсветка синтаксиса, перенос строки тегом и выделение со звёздочками в тексте.
+    assert_eq!(
+        md(
+            "html",
+            b"<pre><span class=\"k\">let</span> a = 2 * 3;<br><strong>*bold*</strong> `tick`</pre>"
+        ),
+        "```\nlet a = 2 * 3;\n*bold* `tick`\n```\n"
+    );
+    // Текст из тегов, которые очистка убирает вместе с содержимым, в листинг не попадает.
+    assert_eq!(
+        md("html", b"<pre>a<script>alert(1)</script>b</pre>"),
+        "```\nab\n```\n"
+    );
+}
+
+#[test]
 fn mail_keeps_equal_parts_and_leaves_out_html_attachments() {
     let report = mime(
         "Content-Type: text/html; charset=utf-8\r\nContent-Disposition: attachment; filename=\"report.html\"",

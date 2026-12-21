@@ -354,6 +354,55 @@ fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<Handle
     Some(out.into())
 }
 
+// Текст узла и его потомков как есть; <br> даёт перевод строки.
+fn listing_text(node: &Node<'_>, out: &mut String) {
+    for child in node.children().iter() {
+        if let Some(text) = child.text() {
+            out.push_str(&text);
+        } else if named(&child, &["br"]) {
+            out.push('\n');
+        } else {
+            listing_text(&child, out);
+        }
+    }
+}
+
+// Листинг в <pre> без <code>. В ограждение идёт только текст: библиотека превратила бы
+// вложенные теги (<b>, <i>, <a>) в знаки Markdown, и они попали бы в код.
+// Остальные <pre> – с <code>, в ячейке таблицы, внутри другого <pre> – выводит библиотека.
+fn bare_pre(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
+    let mut inside = element.node.parent();
+    while let Some(node) = inside {
+        if named(&node, &["pre"]) {
+            return handlers.fallback(element);
+        }
+        inside = node.parent();
+    }
+    let code_block = |node: &Node<'_>| {
+        named(node, &["code"]) && node.parent().is_some_and(|parent| named(&parent, &["pre"]))
+    };
+    if !element.context.is_block()
+        || element.context.literal
+        || element.node.find(code_block).is_some()
+    {
+        return handlers.fallback(element);
+    }
+    let mut text = String::new();
+    listing_text(element.node, &mut text);
+    let class = element.node.attr("class");
+    let language = class
+        .as_deref()
+        .into_iter()
+        .flat_map(str::split_ascii_whitespace)
+        .find_map(|name| name.strip_prefix("language-"))
+        .filter(|name| {
+            name.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '#'))
+        })
+        .unwrap_or("");
+    Some(format!("\n\n{}\n\n", code(&text, language)).into())
+}
+
 // Элементы, содержимое которых разбор HTML читает как сырой текст или отдельное дерево.
 // Пустой элемент такого вида в записи XML (`<title/>`) HTML принимает за открывающий тег
 // и забирает в него остаток страницы.
@@ -456,6 +505,7 @@ fn markdown_from_html(input: &str) -> Result<String> {
     htmd::HtmlToMarkdown::builder()
         .options(options)
         .add_handler(vec!["table"], row_header_table)
+        .add_handler(vec!["pre"], bare_pre)
         .build()
         .convert(&safe)
         .map_err(|error| {
