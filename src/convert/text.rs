@@ -116,7 +116,26 @@ fn tag_attributes(rest: &[u8]) -> Option<(Attributes<'_>, usize)> {
 // Объявление берётся только из настоящего тега meta: из атрибута charset либо из
 // content рядом с http-equiv="Content-Type". Комментарии, другие теги и значения
 // чужих атрибутов пропускаются, как при поиске кодировки в браузере.
-fn meta_label(bytes: &[u8]) -> Option<&[u8]> {
+// Конец текстового содержимого элемента: закрывающий тег с этим именем. За именем
+// должен стоять пробел, косая черта или «>», иначе это другое слово (`</scripture>`).
+fn raw_text_end(rest: &[u8], name: &[u8]) -> Option<usize> {
+    let close = [&b"</"[..], name].concat();
+    let mut from = 0;
+    loop {
+        let found = from + find(&rest[from..], &close)?;
+        let after = found + close.len();
+        let next = *rest.get(after)?;
+        if next.is_ascii_whitespace() || matches!(next, b'/' | b'>') {
+            return Some(found);
+        }
+        from = after;
+    }
+}
+
+// Элементы, содержимое которых – текст, а не теги.
+const TEXT_ELEMENTS: [&[u8]; 4] = [b"script", b"style", b"title", b"textarea"];
+
+fn meta_label(bytes: &[u8], xhtml: bool) -> Option<&[u8]> {
     let head = &bytes[..bytes.len().min(META_PRESCAN)];
     let mut at = 0;
     while at < head.len() {
@@ -134,22 +153,21 @@ fn meta_label(bytes: &[u8]) -> Option<&[u8]> {
                 .iter()
                 .position(|byte| byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>'))
                 .map_or(rest.len(), |end| end + 1);
-            // Тег, который не удалось разобрать (например, с незакрытой кавычкой),
-            // поиск не прекращает: разбор идёт дальше со следующего байта.
-            let Some((attributes, used)) = tag_attributes(&rest[name..]) else {
-                at += 1;
-                continue;
-            };
+            // Тег не кончился в просматриваемой части файла: значение его атрибута
+            // тегами не считается, поиск на этом закончен.
+            let (attributes, used) = tag_attributes(&rest[name..])?;
             at += name + used;
             let tag = &rest[1..name];
-            // Содержимое сценария и стиля – текст, а не теги: разметка в строке
-            // сценария объявлением не считается и разбор не сбивает.
-            if let Some(raw) = [&b"script"[..], b"style"]
-                .into_iter()
-                .find(|raw| tag.eq_ignore_ascii_case(raw))
+            // Содержимое сценария, стиля, заголовка страницы и поля ввода – текст,
+            // а не теги: разметка в нём объявлением не считается и разбор не сбивает.
+            // В XHTML пустой элемент (`<script src="a.js"/>`) закрыт сам.
+            let closed = xhtml && rest[..name + used].ends_with(b"/>");
+            if !closed
+                && let Some(raw) = TEXT_ELEMENTS
+                    .into_iter()
+                    .find(|raw| tag.eq_ignore_ascii_case(raw))
             {
-                let close = [&b"</"[..], raw].concat();
-                at += find(&head[at..], &close)?;
+                at += raw_text_end(&head[at..], raw)?;
                 continue;
             }
             if !tag.eq_ignore_ascii_case(b"meta") {
@@ -181,9 +199,9 @@ fn meta_label(bytes: &[u8]) -> Option<&[u8]> {
 fn declared_encoding(bytes: &[u8], declared: Declared) -> Option<&'static Encoding> {
     let label = match declared {
         Declared::None => None,
-        Declared::Html => meta_label(bytes),
+        Declared::Html => meta_label(bytes, false),
         Declared::Xml => xml_label(bytes),
-        Declared::Xhtml => xml_label(bytes).or_else(|| meta_label(bytes)),
+        Declared::Xhtml => xml_label(bytes).or_else(|| meta_label(bytes, true)),
     }?;
     let encoding = Encoding::for_label(label)?;
     let unusable = [

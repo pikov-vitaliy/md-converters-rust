@@ -3907,6 +3907,63 @@ fn encoding_is_taken_only_from_a_real_meta_declaration() {
             "{name}"
         );
     }
+    for (name, head) in [
+        (
+            "слово, которое начинается как закрывающий тег сценария",
+            &br#"<script>const s = "</scripture><meta charset=windows-1252>";</script><meta charset=windows-1251>"#[..],
+        ),
+        (
+            "слово, которое начинается как закрывающий тег стиля",
+            &br#"<style>/* </stylesheet><meta charset=windows-1252> */</style><meta charset=windows-1251>"#[..],
+        ),
+        (
+            "тег сценария в тексте заголовка страницы",
+            &br#"<title>Use <script> in HTML</title><meta charset=windows-1251>"#[..],
+        ),
+        (
+            "объявление в тексте поля ввода",
+            &br#"<textarea><meta charset=windows-1252></textarea><meta charset=windows-1251>"#[..],
+        ),
+    ] {
+        let page = joined(&[head, b"<p>", hello_1251, b"</p>"]);
+        let doc = convert("html", &page).unwrap();
+        assert_eq!(
+            doc.notices[0].ru,
+            "Текст прочитан в кодировке windows-1251, указанной в файле.",
+            "{name}"
+        );
+    }
+    // Значение атрибута не кончилось в просматриваемом начале файла: его текст
+    // тегами не считается, остаётся прежний запасной путь.
+    let page = joined(&[
+        br#"<div data-example="<meta charset=windows-1252>"#,
+        filler.as_bytes(),
+        br#""></div><p>"#,
+        hello_1251,
+        b"</p>",
+    ]);
+    let doc = convert("html", &page).unwrap();
+    assert_eq!(doc.markdown, "Привет\n");
+    assert_eq!(doc.notices[0].ru, old);
+    // В XHTML пустой элемент сценария или стиля закрыт сам и объявление не прячет.
+    for empty in [
+        &br#"<script src="run.js"/>"#[..],
+        br#"<style media="print" />"#,
+    ] {
+        let page = joined(&[
+            br#"<html xmlns="http://www.w3.org/1999/xhtml"><head>"#,
+            empty,
+            br#"<meta charset="koi8-r"/></head><body><p>"#,
+            KOI8_HELLO,
+            b"</p></body></html>",
+        ]);
+        let doc = convert("xhtml", &page).unwrap();
+        assert_eq!(doc.markdown, "Привет\n");
+        assert_eq!(
+            doc.notices[0].ru,
+            "Текст прочитан в кодировке KOI8-R, указанной в файле."
+        );
+    }
     // Обычный служебный meta перед объявлением поиск не останавливает.
     let page = joined(&[
         br#"<meta name="viewport" content="width=device-width"><meta charset=koi8-r><p>"#,
