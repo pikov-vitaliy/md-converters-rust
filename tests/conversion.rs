@@ -4151,6 +4151,20 @@ fn feed_entries_give_full_text_or_else_summary() {
         md("atom", feed.as_bytes()),
         "## T\n\nS\n\n## T2\n\nS2\n\n## T3\n\n\u{200b}Body\n\n## T4\n\n\u{200b}Body\n\n## T5\n\n\u{200b}Body\n"
     );
+    // Все невидимые по умолчанию знаки Юникода (Default_Ignorable_Code_Point): селекторы
+    // вариантов, соединитель графем, заполнители хангыля, монгольские селекторы, теги,
+    // пустые изоляторы. Аннотация остаётся, как у 1.0.3; знак с селектором – текст.
+    let feed = atom(
+        r#"<entry><title>T</title><summary>S</summary><content>&#xFE0F;</content></entry><entry><title>T2</title><summary>S2</summary><content>&#x34F;&#x115F;&#x3164;&#xFFA0;&#x180B;&#x180F;&#x17B4;</content></entry><entry><title>T3</title><summary>S3</summary><content>&#xE0041;&#xE0100;&#x1BCA0;&#x1D173;&#xFFF0;</content></entry><entry><title>T4</title><summary>S4</summary><content>&#x2067;&#x2069;&#x2068;&#x2069;&#x206A;&#x206F;</content></entry><entry><title>T5</title><summary>S5</summary><content>&#x2764;&#xFE0F;</content></entry>"#,
+    );
+    assert_eq!(
+        md("atom", feed.as_bytes()),
+        "## T\n\nS\n\n## T2\n\nS2\n\n## T3\n\nS3\n\n## T4\n\nS4\n\n## T5\n\n\u{2764}\u{fe0f}\n"
+    );
+    let feed = rss(
+        "<item><title>T</title><description>Описание</description><content:encoded>&#xFE0F;</content:encoded></item>",
+    );
+    assert_eq!(md("rss", feed.as_bytes()), "## T\n\nОписание\n");
     // Арабское слово после знака арабской буквы и внутри изолятора – видимый текст.
     let feed = atom(
         r#"<entry><title>T</title><summary>S</summary><content>&#x61C;&#x633;&#x644;&#x627;&#x645;</content></entry><entry><title>T2</title><summary>S2</summary><content>&#x2067;&#x633;&#x644;&#x627;&#x645;&#x2069;</content></entry>"#,
@@ -5096,6 +5110,18 @@ fn russian_punctuation_under_a_latin_declaration() {
         doc.notices[0].ru,
         "Объявлена кодировка windows-1252, но текст похож на Windows-1251; прочитан как Windows-1251."
     );
+    // Граница 90% с байтом FF («я»): «Курс — Связь» – 9 русских букв из 10 байтов выше
+    // 0x7F, читается как Windows-1251.
+    let doc = convert(
+        "html",
+        b"<meta charset=windows-1252><p>\xCA\xF3\xF0\xF1 \x97 \xD1\xE2\xFF\xE7\xFC</p>",
+    )
+    .unwrap();
+    assert_eq!(doc.markdown, "Курс — Связь\n");
+    assert_eq!(
+        doc.notices[0].ru,
+        "Объявлена кодировка windows-1252, но текст похож на Windows-1251; прочитан как Windows-1251."
+    );
     // Байт, который буква в объявленной кодировке, идёт в долю против Windows-1251, даже
     // если в Windows-1251 это знак: польское «ą» (B9 в windows-1250, B1 в iso-8859-2) –
     // «№» и «±».
@@ -5267,9 +5293,9 @@ fn latin_declaration_over_windows_1251_text_is_read_as_windows_1251() {
     // Порог 90%: из десяти байтов выше 0x7F девять – кириллица, десятый – знак микро
     // (B5), буква и в windows-1252, и в Windows-1251. «Привет мир» переключается,
     // «Молоко да» с долей 8 из 9 – нет.
-    // Причина замены неразрывного пробела (A0) на B5: 1.0.3 читала «Молоко да» с
-    // неразрывным пробелом верно, а знак, который не буква ни в одной из двух
-    // кодировок, теперь в долю не входит (см. russian_punctuation_under_a_latin_declaration).
+    // Причина замены неразрывного пробела (A0) на B5: с A0 «Молоко да» – это ещё и
+    // проверка русской типографики, она отдельно в russian_punctuation_under_a_latin_declaration;
+    // здесь проверяется только граница доли.
     let switched = convert(
         "html",
         b"<meta charset=windows-1252><p>\xCF\xF0\xE8\xE2\xE5\xF2\xB5\xEC\xE8\xF0</p>",
