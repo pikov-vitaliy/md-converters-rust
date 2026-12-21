@@ -219,6 +219,9 @@ fn doc_table(
 ) -> Result<String> {
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut max_width = 0usize;
+    // Таблица в надписи – обычно вёрстка титульного листа: пустые строки там задают
+    // отступы и в Markdown остались бы рядами пустых ячеек. В обычной таблице они остаются.
+    let in_text_box = node.ancestors().any(|a| tag(a) == "txbxContent");
     // Строка и ячейка могут лежать в элементе управления содержимым (w:sdt),
     // поэтому берём потомков, а вложенные таблицы отсекаем по ближайшему предку.
     for row in node.descendants().filter(|n| {
@@ -265,6 +268,9 @@ fn doc_table(
             line.extend(std::iter::repeat_n(String::new(), span - 1));
         }
         line.extend(std::iter::repeat_n(String::new(), after));
+        if in_text_box && line.iter().all(|cell| cell.trim().is_empty()) {
+            continue;
+        }
         rows.push(line);
     }
     table(&rows, Cells::Markdown)
