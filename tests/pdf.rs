@@ -732,6 +732,116 @@ fn unusual_but_whole_compressed_content_is_read() {
         assert_eq!(convert("pdf", &bytes).unwrap().markdown, blank);
     }
 }
+
+const PAGE_2_RU: &str = "Не удалось прочитать страницу 2 PDF. Проверьте целостность файла.";
+
+#[test]
+fn wrong_checksum_of_a_long_stream_is_not_reported_as_readable() {
+    // Only the checksum at the end is wrong. lopdf retries the data as raw
+    // deflate only if the first attempt gave it nothing; of a longer stream it
+    // keeps the part read before the error, without the last line.
+    let content = [&b"q Q ".repeat(1024)[..], LINE_TWO].concat();
+    let mut checksum = zlib(&content);
+    let end = checksum.len() - 1;
+    checksum[end] ^= 0xff;
+    assert!(!inflates(ZlibDecoder::new(&checksum[..])));
+    assert!(inflates(DeflateDecoder::new(&checksum[2..])));
+    for filter in [Filter::Name, Filter::Ascii85, Filter::AsciiHex] {
+        for neighbours in [true, false] {
+            let bytes = compressed_middle_page(filter, neighbours, checksum.clone());
+            let doc = Document::load_mem(&bytes).unwrap();
+            let kept = doc.get_page_content(doc.get_pages()[&2]);
+            assert!(kept.len() < content.len(), "{filter:?}");
+            assert!(!String::from_utf8(kept).unwrap().contains("Line two"));
+            let error = convert("pdf", &bytes).unwrap_err();
+            assert_eq!(error.ru, PAGE_2_RU, "{filter:?}, neighbours: {neighbours}");
+        }
+    }
+    // The same stream with its checksum in place is read.
+    let bytes = compressed_middle_page(Filter::Name, false, zlib(&content));
+    assert_eq!(
+        convert("pdf", &bytes).unwrap().markdown,
+        "## Page 1\n\nFirst\n\n## Page 2\n\nLine two\n\n## Page 3\n\nLast\n"
+    );
+}
+
+// A PDF written by hand: object N is `bodies[N - 1]`.
+fn raw_pdf(bodies: &[String]) -> Vec<u8> {
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in bodies.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", index + 1).as_bytes());
+    }
+    let start = out.len();
+    out.extend_from_slice(
+        format!("xref\n0 {}\n0000000000 65535 f \n", bodies.len() + 1).as_bytes(),
+    );
+    for offset in offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n",
+            bodies.len() + 1
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+// Two pages; the stream of the second one has the given dictionary, where `{len}`
+// stands for the length of its content.
+fn two_pages(second: &str) -> Vec<u8> {
+    let text = |label: &str| format!("BT /F1 12 Tf 32 720 Td ({label}) Tj ET");
+    let first = text("First");
+    let middle = text("Second");
+    raw_pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 /MediaBox [0 0 595 842] /Resources << /Font << /F1 7 0 R >> >> >>".into(),
+        "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>".into(),
+        format!("<< /Length {} >>\nstream\n{first}\nendstream", first.len()),
+        "<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>".into(),
+        format!(
+            "<< {} >>\nstream\n{middle}\nendstream",
+            second.replace("{len}", &middle.len().to_string())
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+        // The length of the second stream, for a dictionary that refers to it.
+        format!("{}", middle.len()),
+    ])
+}
+
+#[test]
+fn stream_without_a_usable_length_is_not_a_blank_page() {
+    let whole = "## Page 1\n\nFirst\n\n## Page 2\n\nSecond\n";
+    // A length written in the dictionary or kept in another object is usual.
+    for length in ["/Length {len}", "/Length 8 0 R"] {
+        let bytes = two_pages(length);
+        let doc = Document::load_mem(&bytes).unwrap();
+        let stream = doc.get_object((6, 0)).unwrap().as_stream().unwrap();
+        assert!(stream.start_position.is_none(), "{length}");
+        assert_eq!(convert("pdf", &bytes).unwrap().markdown, whole, "{length}");
+    }
+    // A length written as a real number is read by lopdf only after the rest of the
+    // file: the stream is filled in later and keeps the place it started at.
+    let late = two_pages("/Length {len}.0");
+    let doc = Document::load_mem(&late).unwrap();
+    let stream = doc.get_object((6, 0)).unwrap().as_stream().unwrap();
+    assert!(stream.start_position.is_some());
+    assert_eq!(stream.content, b"BT /F1 12 Tf 32 720 Td (Second) Tj ET");
+    assert_eq!(convert("pdf", &late).unwrap().markdown, whole);
+    // No length, or a reference to an object the file does not have: lopdf
+    // leaves the content empty, and the page used to be counted as a scan.
+    for length in ["", "/Length 9 0 R"] {
+        let error = convert("pdf", &two_pages(length)).unwrap_err();
+        assert_eq!(error.ru, PAGE_2_RU, "{length}");
+    }
+    // A stream that really is empty is a blank page, as before.
+    let doc = convert("pdf", &middle_page(&[b""])).unwrap();
+    assert_eq!(doc.markdown, "## Page 1\n\nFirst\n\n## Page 3\n\nLast\n");
+}
+
 #[test]
 fn width_ranges_keep_single_codes_and_leave_impossible_codes_alone() {
     // A range of one code is a range like any other.

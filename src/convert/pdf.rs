@@ -437,11 +437,19 @@ fn inflates(mut data: impl Read) -> bool {
     io::copy(&mut data, &mut io::sink()).is_ok()
 }
 
+// A stream whose length could not be taken from the file where it stands is
+// filled in after loading, and gets a direct `Length` then. Without one its
+// content was never read: lopdf leaves it empty, and the page would look blank.
+fn content_was_read(stream: &Stream) -> bool {
+    stream.start_position.is_none() || matches!(stream.dict.get(b"Length"), Ok(Object::Integer(_)))
+}
+
 // lopdf keeps whatever a damaged Flate stream yields before the error, even
 // nothing at all, and reports success. The page then looks blank or ends
-// early. Decode the compressed data the two ways lopdf does, as zlib and as
-// raw deflate behind the two-byte header: the stream is damaged when both
-// fail. In front of the Flate stage only the two text encodings are followed;
+// early. Decode the compressed data the way lopdf does: as zlib, and as raw
+// deflate behind the two-byte header only if the zlib attempt gave it no byte
+// at all. The stream is damaged when what lopdf keeps is not the whole of it.
+// In front of the Flate stage only the two text encodings are followed;
 // lopdf itself decodes them here, so the bytes are the ones it will inflate.
 fn flate_data_is_whole(stream: &Stream) -> bool {
     let Ok(filters) = stream.filters() else {
@@ -472,9 +480,14 @@ fn flate_data_is_whole(stream: &Stream) -> bool {
         }
         &decoded
     };
-    data.is_empty()
-        || inflates(ZlibDecoder::new(&data[..]))
-        || data.len() > 2 && inflates(DeflateDecoder::new(&data[2..]))
+    if data.is_empty() || inflates(ZlibDecoder::new(&data[..])) {
+        return true;
+    }
+    // Read the way lopdf reads, into a buffer of the size it reserves: a failed
+    // read hands over nothing, so how much is kept depends on the reads made.
+    let mut kept = Vec::with_capacity(data.len().saturating_mul(2));
+    let _ = ZlibDecoder::new(&data[..]).read_to_end(&mut kept);
+    kept.is_empty() && data.len() > 2 && inflates(DeflateDecoder::new(&data[2..]))
 }
 
 fn page_text(doc: &Document, id: ObjectId, number: u32) -> Option<String> {
@@ -483,7 +496,9 @@ fn page_text(doc: &Document, id: ObjectId, number: u32) -> Option<String> {
     let page = doc.get_dictionary(id).ok()?;
     if page.has(b"Contents") {
         match page.get_deref(b"Contents", doc).ok()? {
-            Object::Stream(stream) if !flate_data_is_whole(stream) => return None,
+            Object::Stream(stream) if !content_was_read(stream) || !flate_data_is_whole(stream) => {
+                return None;
+            }
             Object::Stream(_) | Object::Null => {}
             Object::Array(streams) => {
                 for stream in streams {
@@ -492,7 +507,7 @@ fn page_text(doc: &Document, id: ObjectId, number: u32) -> Option<String> {
                         .ok()?
                         .as_stream()
                         .ok()?;
-                    if !flate_data_is_whole(stream) {
+                    if !content_was_read(stream) || !flate_data_is_whole(stream) {
                         return None;
                     }
                 }
