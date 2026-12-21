@@ -295,6 +295,14 @@ fn csv_commas_followed_by_spaces_do_not_make_the_separator_doubtful() {
     ] {
         assert!(guessed(input), "{input:?}");
     }
+    // Запятых в записи больше, чем точек с запятой: правило о пробелах не спорит со
+    // счётом. Столбцы те же, что в 1.0.3, а выбор назван неуверенным.
+    let input = "id, name, tags;codes\n1, Alice, red;blue\n2, Bob, green;yellow\n";
+    assert_eq!(
+        markdown("csv", input),
+        "| id |  name |  tags;codes |\n| --- | --- | --- |\n| 1 |  Alice |  red;blue |\n| 2 |  Bob |  green;yellow |\n"
+    );
+    assert!(guessed(input));
     // Кавычки вокруг числа с десятичной запятой выбора не меняют.
     let mut input = String::from("Цена, руб.;Сумма, руб.\n");
     input.push_str(&"15,5;20,3\n".repeat(64));

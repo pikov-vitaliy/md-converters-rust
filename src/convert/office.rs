@@ -227,12 +227,15 @@ fn doc_table(
     let in_text_box = node.ancestors().any(|a| tag(a) == "txbxContent");
     // Строка и ячейка могут лежать в элементе управления содержимым (w:sdt),
     // поэтому берём потомков, а вложенные таблицы отсекаем по ближайшему предку.
-    for row in node.descendants().filter(|n| {
+    // Предел считает все прочитанные строки (`read_rows`), и пустые строки надписи,
+    // которые не выводятся: их ячейки тоже создаются.
+    let table_rows = node.descendants().filter(|n| {
         tag(*n) == "tr"
             && nearest(*n, &["tbl"]) == Some(node)
             && !skipped.skips(*n)
             && !row_deleted(*n)
-    }) {
+    });
+    for (read_rows, row) in table_rows.enumerate() {
         let before = grid(row, "trPr", "gridBefore").unwrap_or(0);
         let after = grid(row, "trPr", "gridAfter").unwrap_or(0);
         let cells: Vec<_> = row
@@ -248,7 +251,7 @@ fn doc_table(
             .fold(before.saturating_add(after), |sum, (_, span)| {
                 sum.saturating_add(*span)
             });
-        if !row_fits(max_width, rows.len(), width) {
+        if !row_fits(max_width, read_rows, width) {
             return Err(table_too_large());
         }
         max_width = max_width.max(width);

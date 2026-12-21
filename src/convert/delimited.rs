@@ -226,10 +226,14 @@ fn detect_separator(input: &str) -> (u8, bool) {
                 })
             });
             // После каждой запятой пробел, после точки с запятой – нет: запятая здесь –
-            // знак препинания в тексте («Иванов, Иван;инженер»).
+            // знак препинания в тексте («Иванов, Иван;инженер»). Правило только снимает
+            // сомнение, когда точек с запятой в первой записи не меньше запятых: при
+            // большем числе запятых («id, name, tags;codes») оно спорило бы со счётом.
             let prose_record =
                 |record: &Record| record.spaced[0] == record.counts[0] && record.spaced[1] == 0;
-            let prose = prose_record(&first) && data().all(|record| prose_record(&record));
+            let prose = by_count == b';'
+                && prose_record(&first)
+                && data().all(|record| prose_record(&record));
             (even && (decimal || prose)).then_some(b';')
         }
         _ => None,

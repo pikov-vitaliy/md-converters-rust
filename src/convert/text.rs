@@ -37,8 +37,9 @@ enum Attribute {
 }
 
 // Шаг «get an attribute» алгоритма «prescan a byte stream to determine its encoding»
-// (стандарт HTML, раздел 13.2.3.2). Стандарт не говорит, что делать, если байты кончились
-// внутри тега; такой тег не принимается, как и объявление дальше первых 1024 байт.
+// (стандарт HTML, раздел 13.2.3.2). Если байты кончились внутри тега, стандарт прерывает
+// поиск meta и берёт кодировку из объявления XML («get an XML encoding»): `End` ведёт туда
+// через `prescan`.
 fn get_attribute(bytes: &[u8], at: &mut usize) -> Attribute {
     let byte = |i: usize| bytes.get(i).copied();
     while let Some(b) = byte(*at) {
@@ -1633,17 +1634,31 @@ pub(super) fn xml(input: &str, language: Language) -> Result<String> {
         } else {
             [&encoded, &own]
         };
+        // Поле из одной разметки без текста (черта, пустой листинг) полным текстом не
+        // считается, но выводится, если больше ничего нет.
+        let has_text = |markdown: &str| {
+            markdown
+                .chars()
+                .any(|c| !c.is_whitespace() && !c.is_ascii_punctuation())
+        };
         let mut full = String::new();
         for wanted in order {
             if let Some(node) = item.children().find(|c| wanted(c)) {
-                full = feed_text(node)?;
-                if !full.is_empty() {
+                let text = feed_text(node)?;
+                if has_text(&text) {
+                    full = text;
                     break;
+                }
+                if full.is_empty() {
+                    full = text;
                 }
             }
         }
         let body = match field(&["description", "summary"]) {
-            Some(node) if full.is_empty() => feed_text(node)?,
+            Some(node) if !has_text(&full) => {
+                let summary = feed_text(node)?;
+                if summary.is_empty() { full } else { summary }
+            }
             _ => full,
         };
         parts.push(

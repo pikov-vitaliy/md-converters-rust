@@ -1175,6 +1175,19 @@ fn word_merged_cells_keep_the_following_column() {
                 table(&[&wide, &wide, &wide]),
                 too_large,
             ),
+            // Пустые строки надписи не выводятся, но работа с их ячейками идёт в счёт
+            // предела, как в 1.0.3: иначе тысяча таких строк – это 250 млн ячеек.
+            (
+                "три пустые строки надписи с gridSpan 100000 отклоняются",
+                docx(&format!(
+                    "<w:p><w:r>{}</w:r></w:p>",
+                    vml_box(&format!(
+                        "<w:tbl>{}</w:tbl>",
+                        row("", &[spanned("100000", "")]).repeat(3)
+                    ))
+                )),
+                too_large,
+            ),
             // Без проверки до создания ячеек такой запрос памяти обрывает программу.
             (
                 "gridSpan больше адресуемой памяти отклоняется до создания ячеек",
@@ -4065,6 +4078,40 @@ fn feed_entries_give_full_text_or_else_summary() {
         "<item><title>T</title><description>D</description><media:content>MEDIA</media:content></item>",
     );
     assert_eq!(md("rss", feed.as_bytes()), "## T\n\nD\n");
+    // Полное поле из одной разметки без текста (черта, пустой листинг) – не полный
+    // текст: выводится аннотация, как в 1.0.3. Черта рядом с текстом остаётся.
+    let feed = atom(
+        r#"<entry><title>T</title><summary>Описание</summary><content type="html">&lt;hr&gt;</content></entry><entry><title>T2</title><summary>S2</summary><content type="html">&lt;pre&gt;&lt;/pre&gt;</content></entry><entry><title>T3</title><summary>Кратко</summary><content type="html">&lt;p&gt;Полный&lt;/p&gt;&lt;hr&gt;</content></entry>"#,
+    );
+    assert_eq!(
+        md("atom", feed.as_bytes()),
+        "## T\n\nОписание\n\n## T2\n\nS2\n\n## T3\n\nПолный\n\n* * *\n"
+    );
+    let feed = rss(
+        "<item><title>T</title><description>Описание</description><content:encoded>&lt;hr/&gt;</content:encoded></item>",
+    );
+    assert_eq!(md("rss", feed.as_bytes()), "## T\n\nОписание\n");
+    // Без аннотации или с пустой аннотацией остаётся то, что есть.
+    let feed = atom(
+        r#"<entry><title>T</title><content type="html">&lt;hr&gt;</content></entry><entry><title>T2</title><summary/><content type="html">&lt;hr&gt;</content></entry>"#,
+    );
+    assert_eq!(
+        md("atom", feed.as_bytes()),
+        "## T\n\n* * *\n\n## T2\n\n* * *\n"
+    );
+    // Atom: полное поле из одной разметки уступает content:encoded с текстом.
+    let feed = atom(
+        r#"<entry><title>T</title><content type="html">&lt;hr&gt;</content><content:encoded>Other</content:encoded></entry>"#,
+    );
+    assert_eq!(md("atom", feed.as_bytes()), "## T\n\nOther\n");
+    // Запись Atom – только entry в пространстве имён Atom, даже рядом с настоящей.
+    let feed = atom(
+        r#"<entry><title>Настоящая</title><summary>S</summary></entry><x:entry xmlns:x="urn:extra"><x:title>Лишняя</x:title></x:entry><a:entry xmlns:a="http://www.w3.org/2005/Atom"><a:title>С префиксом</a:title></a:entry>"#,
+    );
+    assert_eq!(
+        md("atom", feed.as_bytes()),
+        "## Настоящая\n\nS\n\n## С префиксом\n"
+    );
 }
 
 #[test]
