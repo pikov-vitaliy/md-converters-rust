@@ -863,6 +863,33 @@ fn word_xml(body: &str) -> String {
 }
 
 #[test]
+fn word_comments_headers_and_footers_are_left_out() {
+    let body = r#"<w:p><w:commentRangeStart w:id="0"/><w:r><w:t>Body text</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rId1"/><w:footerReference w:type="default" r:id="rId2"/></w:sectPr>"#;
+    let file = package(&[
+        ("word/document.xml", &word_xml(body)),
+        (
+            "word/comments.xml",
+            r#"<w:comments xmlns:w="w"><w:comment w:id="0" w:author="Reviewer"><w:p><w:r><w:t>COMMENT TEXT</w:t></w:r></w:p></w:comment></w:comments>"#,
+        ),
+        (
+            "word/header1.xml",
+            r#"<w:hdr xmlns:w="w"><w:p><w:r><w:t>HEADER TEXT</w:t></w:r></w:p></w:hdr>"#,
+        ),
+        (
+            "word/footer1.xml",
+            r#"<w:ftr xmlns:w="w"><w:p><w:r><w:t>FOOTER TEXT</w:t></w:r></w:p></w:ftr>"#,
+        ),
+        (
+            "word/_rels/document.xml.rels",
+            r#"<Relationships><Relationship Id="rId1" Target="header1.xml"/><Relationship Id="rId2" Target="footer1.xml"/></Relationships>"#,
+        ),
+    ]);
+    let doc = convert("docx", &file).unwrap();
+    assert_eq!(doc.markdown, "Body text\n");
+    assert!(doc.notices.is_empty(), "{:?}", doc.notices);
+}
+
+#[test]
 fn word_keeps_non_breaking_hyphen() {
     let run = "<w:r><w:t>A</w:t><w:noBreakHyphen/><w:t>123</w:t></w:r>";
     assert_eq!(
