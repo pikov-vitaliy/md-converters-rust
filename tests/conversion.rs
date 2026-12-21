@@ -4110,6 +4110,25 @@ fn feed_text_keeps_cdata_comments_and_prefixed_structure() {
             "## T\n\nSee [site](https://example.org/?a=1\\&b=2)  \nnext\n\nEnd\n",
         ),
         (
+            "атрибут чужого пространства имён не подменяет адрес ссылки",
+            entry(&format!(
+                r#"<div xmlns="{xhtml}" xmlns:extra="urn:custom"><p><a extra:href="https://example.org/a" href="https://example.org/b">one</a> <a href="https://example.org/b" extra:href="https://example.org/a">two</a></p></div>"#
+            )),
+            "## T\n\n[one](https://example.org/b) [two](https://example.org/b)\n",
+        ),
+        (
+            "содержимое без объявленного пространства имён XHTML",
+            entry("<div><p>No <b>namespace</b></p></div>"),
+            "## T\n\nNo **namespace**\n",
+        ),
+        (
+            "элемент чужого пространства имён не становится разметкой",
+            entry(&format!(
+                r#"<div xmlns="{xhtml}" xmlns:m="urn:custom"><p>A <m:b>plain</m:b> <b>bold</b></p></div>"#
+            )),
+            "## T\n\nA plain **bold**\n",
+        ),
+        (
             "комментарий в полном тексте RSS",
             rss(
                 "<item><title>T</title><content:encoded>First<!--x-->Last</content:encoded></item>",

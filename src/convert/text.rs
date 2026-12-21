@@ -784,6 +784,7 @@ pub(super) fn notebook(input: &str) -> Result<String> {
 
 // Atom 1.0 и Atom 0.3.
 const ATOM: [&str; 2] = ["http://www.w3.org/2005/Atom", "http://purl.org/atom/ns#"];
+const XHTML: &str = "http://www.w3.org/1999/xhtml";
 // Полный текст записи в лентах RSS.
 const RSS_CONTENT: &str = "http://purl.org/rss/1.0/modules/content/";
 
@@ -814,6 +815,14 @@ fn xhtml_markup(root: roxmltree::Node<'_, '_>) -> String {
     let plain = |name: &str| {
         !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     };
+    // Разметкой становятся элементы XHTML и элементы без своего пространства имён:
+    // в лентах встречается содержимое, где его забыли объявить, и такие элементы
+    // наследуют пространство имён самого поля. Элемент другого словаря даёт только текст.
+    let host = root.tag_name().namespace();
+    let markup = |node: roxmltree::Node<'_, '_>| {
+        let space = node.tag_name().namespace();
+        space.is_none() || space == Some(XHTML) || space == host
+    };
     let mut out = String::new();
     let mut steps: Vec<Step<'_, '_>> = root.children().rev().map(Step::Open).collect();
     while let Some(step) = steps.pop() {
@@ -834,10 +843,14 @@ fn xhtml_markup(root: roxmltree::Node<'_, '_>) -> String {
             continue;
         }
         let name = node.tag_name().name();
-        if plain(name) {
+        if plain(name) && markup(node) {
             out.push('<');
             out.push_str(name);
-            for attribute in node.attributes().filter(|a| plain(a.name())) {
+            // Атрибут с префиксом относится к другому словарю: `extra:href` – не адрес ссылки.
+            for attribute in node
+                .attributes()
+                .filter(|a| a.namespace().is_none() && plain(a.name()))
+            {
                 out.push_str(&format!(
                     " {}=\"{}\"",
                     attribute.name(),
