@@ -2877,9 +2877,10 @@ fn declared_encoding_is_honoured() {
     for head in [
         // Только объявление XML.
         &br#"<?xml version="1.0" encoding="koi8-r"?><html><head><title>T</title></head>"#[..],
-        // Только meta.
-        &b"<html><head><meta charset=koi8-r /><title>T</title></head>"[..],
-        // Оба: объявление XML главнее.
+        // причина: требование изменилось. Кодировку XHTML задаёт только объявление XML,
+        // как в спецификации XML; случай «только meta» перенесён в
+        // `xhtml_and_xml_take_the_encoding_only_from_the_xml_declaration`.
+        // Оба: объявление XML действует, meta не читается.
         &br#"<?xml version="1.0" encoding="koi8-r"?><html><head><meta charset="windows-1251"/><title>T</title></head>"#[..],
     ] {
         let doc = convert("xhtml", &joined(&[head, &body])).unwrap();
@@ -3467,7 +3468,9 @@ fn xhtml_self_closing_title_and_script_keep_the_body() {
         (
             "<title>T</title><!-- <script/> -->",
             "<h1>Head</h1><p>Para <![CDATA[<title/>]]></p><br/><p>End</p>",
-            "# Head\n\nPara \\]\\]>\n\n  \n\nEnd\n",
+            // причина: исправлен дефект. Секция CDATA – текст; прежде от неё
+            // в документ попадал только хвост «]]>».
+            "# Head\n\nPara \\<title/>\n\n  \n\nEnd\n",
         ),
         (
             "<title>T</title>",
@@ -3485,7 +3488,11 @@ fn xhtml_self_closing_title_and_script_keep_the_body() {
         "<title/>",
         "<h1>Head</h1><p>It's <![CDATA[a \"b]]> <i>x</i></p><script/><p>Para</p>",
     );
-    assert_eq!(md("xhtml", page.as_bytes()), "# Head\n\nIt's *x*\n\nPara\n");
+    // причина: исправлен дефект. Текст секции CDATA прежде пропадал.
+    assert_eq!(
+        md("xhtml", page.as_bytes()),
+        "# Head\n\nIt's a \"b *x*\n\nPara\n"
+    );
     // В HTML такая запись – открывающий тег, поведение прежнее.
     let page = "<html><head><title/></head><body><h1>Head</h1><p>Para</p></body></html>";
     assert_eq!(
@@ -3999,247 +4006,406 @@ fn msg_uses_the_message_code_page() {
     assert!(doc.notices.is_empty(), "{:?}", doc.notices);
 }
 
+/// «Привет» в Windows-1251.
+const HELLO_1251: &[u8] = b"\xCF\xF0\xE8\xE2\xE5\xF2";
+const FALLBACK_1251: &str = "Текст прочитан как Windows-1251. Проверьте кириллицу.";
+
+fn declared_as(encoding: &str) -> String {
+    format!("Текст прочитан в кодировке {encoding}, указанной в файле.")
+}
+
+/// Какое объявление нашёл поиск – видно по единственному уведомлению. Текст страницы –
+/// «Привет» в Windows-1251, а приманки объявляют KOI8-R: она не латинская, поэтому
+/// проверка неверно объявленной латиницы на выбор не влияет.
+fn found_declaration(ext: &str, head: &str) -> String {
+    let doc = convert(
+        ext,
+        &joined(&[head.as_bytes(), b"<p>", HELLO_1251, b"</p>"]),
+    )
+    .unwrap_or_else(|error| panic!("{head}: {}", error.ru));
+    assert_eq!(doc.notices.len(), 1, "{head}: {:?}", doc.notices);
+    doc.notices[0].ru.clone()
+}
+
+// Объявление в HTML ищется алгоритмом «prescan a byte stream to determine its encoding»
+// стандарта HTML (WHATWG, раздел 13.2.3.2) в первых 1024 байтах.
 #[test]
-fn encoding_is_taken_only_from_a_real_meta_declaration() {
-    let hello_1251: &[u8] = b"\xCF\xF0\xE8\xE2\xE5\xF2";
-    let old = "Текст прочитан как Windows-1251. Проверьте кириллицу.";
-    for (name, head) in [
+fn encoding_prescan_follows_the_html_standard() {
+    let koi8 = declared_as("KOI8-R");
+    let cp1251 = declared_as("windows-1251");
+    let none = FALLBACK_1251.to_owned();
+    let filler = "x".repeat(1100);
+    let cases: Vec<(&str, String, &String)> = vec![
+        // Шаги алгоритма.
         (
-            "объявление в комментарии не действует",
-            &b"<!-- <meta charset=windows-1252> --><meta charset=windows-1251>"[..],
+            "комментарий перед meta",
+            "<!-- <meta charset=koi8-r> --><meta charset=windows-1251>".into(),
+            &cp1251,
+        ),
+        (
+            "комментарий <!--> кончается сразу: дефисы общие с началом",
+            "<!--><meta charset=koi8-r>".into(),
+            &koi8,
+        ),
+        (
+            "http-equiv и content",
+            r#"<meta http-equiv="Content-Type" content="text/html; charset=koi8-r">"#.into(),
+            &koi8,
+        ),
+        (
+            "content раньше http-equiv",
+            r#"<meta content="text/html; charset=koi8-r" http-equiv=content-type>"#.into(),
+            &koi8,
+        ),
+        (
+            "content без http-equiv не действует",
+            r#"<meta content="text/html; charset=koi8-r"><meta charset=windows-1251>"#.into(),
+            &cp1251,
+        ),
+        (
+            "http-equiv другого вида не действует",
+            r#"<meta http-equiv="refresh" content="5; charset=koi8-r"><meta charset=windows-1251>"#
+                .into(),
+            &cp1251,
+        ),
+        (
+            "charset главнее content",
+            r#"<meta http-equiv="Content-Type" content="text/html; charset=koi8-r" charset="windows-1251">"#
+                .into(),
+            &cp1251,
+        ),
+        (
+            "повтор атрибута не учитывается",
+            r#"<meta charset="koi8-r" charset="windows-1251">"#.into(),
+            &koi8,
+        ),
+        (
+            "неизвестная метка: поиск идёт дальше",
+            r#"<meta charset="no-such-thing"><meta charset=koi8-r>"#.into(),
+            &koi8,
+        ),
+        (
+            "кавычки внутри content",
+            r#"<meta http-equiv=Content-Type content="text/html; charset='koi8-r'">"#.into(),
+            &koi8,
+        ),
+        (
+            "косая черта вместо пробела после имени",
+            "<meta/charset=koi8-r>".into(),
+            &koi8,
+        ),
+        (
+            "тег с другим именем",
+            "<metas charset=koi8-r><meta charset=windows-1251>".into(),
+            &cp1251,
         ),
         (
             "другой атрибут с тем же окончанием",
-            &b"<meta data-charset=windows-1252><meta charset=windows-1251>"[..],
+            "<meta data-charset=koi8-r><meta charset=windows-1251>".into(),
+            &cp1251,
         ),
         (
             "слово charset в описании страницы",
-            &br#"<meta name="description" content="how to set charset=windows-1252"><meta charset=windows-1251>"#[..],
+            r#"<meta name="description" content="how to set charset=koi8-r"><meta charset=windows-1251>"#
+                .into(),
+            &cp1251,
         ),
         (
-            "знак > в значении атрибута до объявления",
-            &br#"<meta name="x" content="a > b"><meta charset=windows-1251>"#[..],
+            "знак > в значении атрибута",
+            r#"<meta name="x" content="a > b"><meta charset=windows-1251>"#.into(),
+            &cp1251,
         ),
         (
-            "объявление в значении чужого атрибута",
-            &br#"<p title="x><meta charset=windows-1252>"><meta charset=windows-1251>"#[..],
+            "объявление в значении атрибута другого тега",
+            r#"<p title="x><meta charset=koi8-r>"><meta charset=windows-1251>"#.into(),
+            &cp1251,
         ),
-    ] {
-        let page = joined(&[head, b"<p>", hello_1251, b"</p>"]);
-        let doc = convert("html", &page).unwrap();
-        assert_eq!(doc.markdown, "Привет\n", "{name}");
-        assert_eq!(
-            doc.notices[0].ru,
-            "Текст прочитан в кодировке windows-1251, указанной в файле.",
-            "{name}"
-        );
-    }
-    // Комментарий не кончается в просматриваемом начале файла: объявление после него
-    // не ищется, остаётся прежний запасной путь.
-    let filler = "x".repeat(1100);
-    let page = joined(&[
-        b"<!-- <meta charset=windows-1252> ",
-        filler.as_bytes(),
-        b" --><meta charset=windows-1252><p>",
-        hello_1251,
-        b"</p>",
-    ]);
-    let doc = convert("html", &page).unwrap();
-    assert_eq!(doc.markdown, "Привет\n");
-    assert_eq!(doc.notices[0].ru, old);
-    // Разметка в строке сценария – не теги: настоящее объявление после сценария
-    // находится, а объявление внутри сценария или стиля не действует.
-    for (name, head) in [
         (
-            "незакрытая кавычка в строке сценария",
-            &br#"<script>const s = "<div class='";</script><meta charset=windows-1251>"#[..],
+            "служебный meta перед объявлением",
+            r#"<meta name="viewport" content="width=device-width"><meta charset=koi8-r>"#.into(),
+            &koi8,
         ),
+        (
+            "DOCTYPE и инструкция обработки пропускаются",
+            "<!DOCTYPE html><?php x ?><meta charset=koi8-r>".into(),
+            &koi8,
+        ),
+        (
+            "R4-03: пустой title внутри svg в template",
+            "<html><head><template><svg><title/></svg></template><meta charset=koi8-r></head><body>"
+                .into(),
+            &koi8,
+        ),
+        (
+            "пустой script внутри svg",
+            "<svg><script/></svg><meta charset=koi8-r>".into(),
+            &koi8,
+        ),
+        (
+            "глубокая вложенность перед объявлением",
+            format!("{}<meta charset=koi8-r>", "<b>".repeat(200)),
+            &koi8,
+        ),
+        // Граница в 1024 байта.
+        (
+            "объявление после первых 1024 байт",
+            format!("<p>{filler}</p><meta charset=koi8-r>"),
+            &none,
+        ),
+        (
+            "тег meta не кончается в первых 1024 байтах",
+            format!("<p>{}</p><meta charset=koi8-r>", "x".repeat(1000)),
+            &none,
+        ),
+        (
+            "комментарий не кончается в первых 1024 байтах",
+            format!("<!-- <meta charset=windows-1251> {filler} --><meta charset=koi8-r>"),
+            &none,
+        ),
+        (
+            "значение атрибута не кончается в первых 1024 байтах",
+            format!(r#"<div data-example="<meta charset=koi8-r>{filler}"></div><meta charset=koi8-r>"#),
+            &none,
+        ),
+        // причина: требование изменилось. Прежний поиск разбирал страницу как HTML и
+        // пропускал текст сценариев, стилей, заголовка и полей ввода. Стандартный
+        // алгоритм этих элементов не знает: разметка в их тексте читается как теги.
         (
             "объявление в строке сценария",
-            &br#"<script>document.write("<meta charset=windows-1252>");</script><meta charset=windows-1251>"#[..],
+            r#"<script>document.write("<meta charset=koi8-r>");</script><meta charset=windows-1251>"#
+                .into(),
+            &koi8,
         ),
         (
             "объявление в тексте стиля",
-            &br#"<STYLE>/* <meta charset=windows-1252> */</STYLE><meta charset=windows-1251>"#[..],
-        ),
-        (
-            "незакрытая кавычка в заголовке страницы",
-            &br#"<title>Use <a href="x</title><meta charset=windows-1251>"#[..],
-        ),
-    ] {
-        let page = joined(&[head, b"<p>", hello_1251, b"</p>"]);
-        let doc = convert("html", &page).unwrap();
-        assert_eq!(
-            doc.notices[0].ru,
-            "Текст прочитан в кодировке windows-1251, указанной в файле.",
-            "{name}"
-        );
-    }
-    for (name, head) in [
-        (
-            "слово, которое начинается как закрывающий тег сценария",
-            &br#"<script>const s = "</scripture><meta charset=windows-1252>";</script><meta charset=windows-1251>"#[..],
-        ),
-        (
-            "слово, которое начинается как закрывающий тег стиля",
-            &br#"<style>/* </stylesheet><meta charset=windows-1252> */</style><meta charset=windows-1251>"#[..],
-        ),
-        (
-            "тег сценария в тексте заголовка страницы",
-            &br#"<title>Use <script> in HTML</title><meta charset=windows-1251>"#[..],
+            "<STYLE>/* <meta charset=koi8-r> */</STYLE><meta charset=windows-1251>".into(),
+            &koi8,
         ),
         (
             "объявление в тексте поля ввода",
-            &br#"<textarea><meta charset=windows-1252></textarea><meta charset=windows-1251>"#[..],
+            "<textarea><meta charset=koi8-r></textarea><meta charset=windows-1251>".into(),
+            &koi8,
         ),
-    ] {
-        let page = joined(&[head, b"<p>", hello_1251, b"</p>"]);
-        let doc = convert("html", &page).unwrap();
-        assert_eq!(
-            doc.notices[0].ru,
-            "Текст прочитан в кодировке windows-1251, указанной в файле.",
-            "{name}"
-        );
-    }
-    // Значение атрибута не кончилось в просматриваемом начале файла: его текст
-    // тегами не считается, остаётся прежний запасной путь.
-    let page = joined(&[
-        br#"<div data-example="<meta charset=windows-1252>"#,
-        filler.as_bytes(),
-        br#""></div><p>"#,
-        hello_1251,
-        b"</p>",
-    ]);
-    let doc = convert("html", &page).unwrap();
-    assert_eq!(doc.markdown, "Привет\n");
-    assert_eq!(doc.notices[0].ru, old);
-    // В XHTML пустой элемент сценария или стиля закрыт сам и объявление не прячет.
-    for empty in [
-        &br#"<script src="run.js"/>"#[..],
-        br#"<style media="print" />"#,
-    ] {
-        let page = joined(&[
-            br#"<html xmlns="http://www.w3.org/1999/xhtml"><head>"#,
-            empty,
-            br#"<meta charset="koi8-r"/></head><body><p>"#,
-            KOI8_HELLO,
-            b"</p></body></html>",
-        ]);
-        let doc = convert("xhtml", &page).unwrap();
-        assert_eq!(doc.markdown, "Привет\n");
-        assert_eq!(
-            doc.notices[0].ru,
-            "Текст прочитан в кодировке KOI8-R, указанной в файле."
-        );
-    }
-    // Обычный служебный meta перед объявлением поиск не останавливает.
-    let page = joined(&[
-        br#"<meta name="viewport" content="width=device-width"><meta charset=koi8-r><p>"#,
-        KOI8_HELLO,
-        b"</p>",
-    ]);
-    let doc = convert("html", &page).unwrap();
-    assert_eq!(doc.markdown, "Привет\n");
-    assert_eq!(
-        doc.notices[0].ru,
-        "Текст прочитан в кодировке KOI8-R, указанной в файле."
-    );
-    // Вид с http-equiv действует только вместе с Content-Type.
-    let page = joined(&[
-        br#"<meta http-equiv="refresh" content="5; charset=windows-1252"><p>"#,
-        hello_1251,
-        b"</p>",
-    ]);
-    let doc = convert("html", &page).unwrap();
-    assert_eq!(doc.markdown, "Привет\n");
-    assert_eq!(doc.notices[0].ru, old);
-}
-
-#[test]
-fn encoding_declaration_is_found_the_way_the_page_is_parsed() {
-    let hello_1251: &[u8] = b"\xCF\xF0\xE8\xE2\xE5\xF2";
-    let read_as = |name: &str, ext: &str, page: &[u8], encoding: &str| {
-        let doc = convert(ext, page).expect(name);
-        assert!(doc.markdown.contains("Привет"), "{name}: {}", doc.markdown);
-        assert_eq!(
-            doc.notices[0].ru,
-            format!("Текст прочитан в кодировке {encoding}, указанной в файле."),
-            "{name}"
-        );
-    };
-    // Объявление – элемент meta, каким его видит разбор HTML. В SVG пустой элемент
-    // закрыт сам, содержимое template в страницу не входит, а noscript, iframe и xmp
-    // несут текст, а не теги.
-    for (name, head) in [
-        (
-            "пустой title внутри svg в template",
-            &b"<html><head><template><svg><title/></svg></template><meta charset=koi8-r></head><body>"[..],
-        ),
-        ("пустой title внутри svg", b"<svg><title/></svg><meta charset=koi8-r>"),
-        ("пустой script внутри svg", b"<svg><script/></svg><meta charset=koi8-r>"),
-        ("косая черта после значения без кавычек", b"<meta charset=koi8-r/>"),
-    ] {
-        let page = joined(&[head, b"<p>", KOI8_HELLO, b"</p>"]);
-        read_as(name, "html", &page, "KOI8-R");
-    }
-    for (name, head) in [
         (
             "объявление внутри template",
-            &b"<template><meta charset=windows-1252></template><meta charset=windows-1251>"[..],
+            "<template><meta charset=koi8-r></template><meta charset=windows-1251>".into(),
+            &koi8,
         ),
         (
             "объявление в тексте noscript",
-            b"<noscript><meta charset=windows-1252></noscript><meta charset=windows-1251>",
-        ),
-        (
-            "объявление в тексте iframe",
-            b"<iframe><meta charset=windows-1252></iframe><meta charset=windows-1251>",
+            "<noscript><meta charset=koi8-r></noscript><meta charset=windows-1251>".into(),
+            &koi8,
         ),
         (
             "объявление в тексте xmp",
-            b"<xmp><meta charset=windows-1252></xmp><meta charset=windows-1251>",
+            "<xmp><meta charset=koi8-r></xmp><meta charset=windows-1251>".into(),
+            &koi8,
         ),
-    ] {
-        let page = joined(&[head, b"<p>", hello_1251, b"</p>"]);
-        read_as(name, "html", &page, "windows-1251");
+        (
+            "слово, которое начинается как закрывающий тег сценария",
+            r#"<script>const s = "</scripture><meta charset=koi8-r>";</script><meta charset=windows-1251>"#
+                .into(),
+            &koi8,
+        ),
+        (
+            "незакрытая кавычка в заголовке страницы",
+            r#"<title>Use <a href="x</title><meta charset=windows-1251>"#.into(),
+            &none,
+        ),
+        (
+            "незакрытая кавычка в строке сценария",
+            r#"<script>const s = "<div class='";</script><meta charset=windows-1251>"#.into(),
+            &none,
+        ),
+        (
+            "косая черта после значения без кавычек входит в метку",
+            "<meta charset=koi8-r/><meta charset=windows-1251>".into(),
+            &cp1251,
+        ),
+    ];
+    for (name, head, expected) in &cases {
+        assert_eq!(found_declaration("html", head), **expected, "{name}");
     }
-    // В XHTML комментарий и секция CDATA остаются ими и внутри title или script.
-    for (name, head) in [
-        (
-            "закрывающий тег и объявление в комментарии внутри title",
-            &br#"<title><!-- </title><meta charset="windows-1252"/> --></title><meta charset="windows-1251"/>"#[..],
-        ),
-        (
-            "закрывающий тег и объявление в CDATA внутри title",
-            br#"<title><![CDATA[ </title><meta charset="windows-1252"/> ]]></title><meta charset="windows-1251"/>"#,
-        ),
-        (
-            "объявление в CDATA со знаком больше",
-            br#"<style><![CDATA[ a > b {} <meta charset="windows-1252"/> ]]></style><meta charset="windows-1251"/>"#,
-        ),
-        (
-            "комментарий внутри CDATA не открывается",
-            br#"<script><![CDATA[ <!-- ]]></script><meta charset="windows-1251"/><!-- -->"#,
-        ),
-    ] {
-        let page = joined(&[
-            br#"<html xmlns="http://www.w3.org/1999/xhtml"><head>"#,
-            head,
-            b"</head><body><p>",
-            hello_1251,
-            b"</p></body></html>",
-        ]);
-        read_as(name, "xhtml", &page, "windows-1251");
-    }
-    // Глубокая вложенность в просматриваемом начале файла поиску не мешает.
-    let deep = "<b>".repeat(200);
+    // Объявление UTF-16 означает UTF-8, x-user-defined – windows-1252.
+    let doc = convert("html", b"<meta charset=x-user-defined><p>Caf\xE9</p>").unwrap();
+    assert_eq!(doc.markdown, "Café\n");
+    assert_eq!(doc.notices[0].ru, declared_as("windows-1252"));
+}
+
+#[test]
+fn xhtml_and_xml_take_the_encoding_only_from_the_xml_declaration() {
+    // R4-04: в XHTML без объявления XML элемент meta не читается – ни настоящий, ни в
+    // комментарии внутри заголовка.
     let page = joined(&[
-        deep.as_bytes(),
-        b"<meta charset=koi8-r><p>",
-        KOI8_HELLO,
-        b"</p>",
+        br#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title><!-- </title><meta charset="windows-1252"/> --></title><meta charset="windows-1251"/></head><body><p>"#,
+        HELLO_1251,
+        b"</p></body></html>",
     ]);
-    read_as("вложенные теги перед объявлением", "html", &page, "KOI8-R");
+    let doc = convert("xhtml", &page).unwrap();
+    assert_eq!(doc.markdown, "Привет\n");
+    assert_eq!(doc.notices.len(), 1, "{:?}", doc.notices);
+    assert_eq!(doc.notices[0].ru, FALLBACK_1251);
+    // причина: требование изменилось: прежде XHTML без объявления XML брал кодировку из meta.
+    let page = joined(&[
+        b"<html><head><meta charset=koi8-r /><title>T</title></head><body><p>",
+        KOI8_HELLO,
+        b"</p></body></html>",
+    ]);
+    let doc = convert("xhtml", &page).unwrap();
+    assert!(!doc.markdown.contains("Привет"), "{}", doc.markdown);
+    assert_eq!(doc.notices[0].ru, FALLBACK_1251);
+    // Объявление XML по спецификации XML: в самом начале файла, после версии, значение
+    // в кавычках, имя кодировки из латинских букв, цифр, точки, подчёркивания и дефиса.
+    let koi8 = declared_as("KOI8-R");
+    for (name, head, expected) in [
+        (
+            "двойные кавычки",
+            r#"<?xml version="1.0" encoding="koi8-r"?>"#,
+            koi8.as_str(),
+        ),
+        (
+            "одинарные кавычки, пробелы и standalone",
+            "<?xml version='1.0'  encoding = 'KOI8-R' standalone='yes' ?>",
+            koi8.as_str(),
+        ),
+        ("без версии", r#"<?xml encoding="koi8-r"?>"#, FALLBACK_1251),
+        (
+            "не в начале файла",
+            r#" <?xml version="1.0" encoding="koi8-r"?>"#,
+            FALLBACK_1251,
+        ),
+        (
+            "значение без кавычек",
+            r#"<?xml version="1.0" encoding=koi8-r?>"#,
+            FALLBACK_1251,
+        ),
+        (
+            "в комментарии после объявления",
+            r#"<?xml version="1.0"?><!-- encoding="koi8-r" -->"#,
+            FALLBACK_1251,
+        ),
+        (
+            "атрибут корневого элемента",
+            r#"<doc encoding="koi8-r">"#,
+            FALLBACK_1251,
+        ),
+        (
+            "недопустимое имя кодировки",
+            r#"<?xml version="1.0" encoding="koi 8"?>"#,
+            FALLBACK_1251,
+        ),
+    ] {
+        // Документ XML с таким началом неверен и получает отказ разбора; XHTML читается.
+        let valid_xml = !matches!(
+            name,
+            "без версии"
+                | "не в начале файла"
+                | "значение без кавычек"
+                | "недопустимое имя кодировки"
+                | "атрибут корневого элемента"
+        );
+        for ext in ["xml", "xhtml"]
+            .into_iter()
+            .filter(|ext| valid_xml || *ext == "xhtml")
+        {
+            let page = joined(&[head.as_bytes(), b"<r>", HELLO_1251, b"</r>"]);
+            let doc =
+                convert(ext, &page).unwrap_or_else(|error| panic!("{name} {ext}: {}", error.ru));
+            assert_eq!(doc.notices.len(), 1, "{name} {ext}: {:?}", doc.notices);
+            assert_eq!(doc.notices[0].ru, expected, "{name} {ext}");
+        }
+    }
+}
+
+#[test]
+fn xml_comments_in_xhtml_never_become_text() {
+    // XHTML разбирается как HTML, а там в заголовке страницы комментарий – просто текст:
+    // его конец попадал в документ.
+    let page = br#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title><!-- a </title> b --></title></head><body><p>x<!-- y -->z <![CDATA[<c>]]></p></body></html>"#;
+    assert_eq!(md("xhtml", page), "xz \\<c>\n");
+}
+
+#[test]
+fn latin_declaration_over_windows_1251_text_is_read_as_windows_1251() {
+    // Ухудшение 2: «Привет, мир» в Windows-1251 при объявленной латинице.
+    let text: &[u8] = b"\xCF\xF0\xE8\xE2\xE5\xF2, \xEC\xE8\xF0";
+    for (name, ext, label, head) in [
+        (
+            "meta charset",
+            "html",
+            "windows-1252",
+            &b"<meta charset=windows-1252><p>"[..],
+        ),
+        (
+            "http-equiv с iso-8859-1",
+            "html",
+            "windows-1252",
+            br#"<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1"><p>"#,
+        ),
+        (
+            "центральноевропейская кодировка",
+            "html",
+            "windows-1250",
+            b"<meta charset=windows-1250><p>",
+        ),
+        (
+            "объявление XML",
+            "xml",
+            "windows-1252",
+            br#"<?xml version="1.0" encoding="windows-1252"?><r>"#,
+        ),
+        (
+            "объявление XML с iso-8859-1",
+            "xml",
+            "windows-1252",
+            br#"<?xml version="1.0" encoding="ISO-8859-1"?><r>"#,
+        ),
+    ] {
+        let close: &[u8] = if ext == "xml" { b"</r>" } else { b"</p>" };
+        let doc = convert(ext, &joined(&[head, text, close])).unwrap();
+        assert!(
+            doc.markdown.contains("Привет, мир"),
+            "{name}: {}",
+            doc.markdown
+        );
+        assert_eq!(doc.notices.len(), 1, "{name}: {:?}", doc.notices);
+        assert_eq!(
+            doc.notices[0].ru,
+            format!(
+                "Объявлена кодировка {label}, но текст похож на Windows-1251; прочитан как Windows-1251."
+            ),
+            "{name}"
+        );
+        assert_eq!(
+            doc.notices[0].en,
+            format!(
+                "The file declares the encoding {label}, but the text looks like Windows-1251. It was read as Windows-1251."
+            ),
+            "{name}"
+        );
+    }
+    // Западноевропейский текст остаётся в объявленной кодировке. Буквы с диакритикой
+    // стоят в словах рядом с латинскими, даже по две подряд, а отдельным словом бывают
+    // только из одной буквы. Каждый байт 0xC0–0xFF в Windows-1251 – русская буква,
+    // поэтому одной доли кириллицы для решения мало.
+    for (body, expected) in [
+        (&b"Caf\xE9 Z\xFCrich na\xEFve"[..], "Café Zürich naïve"),
+        (b"Gr\xF6\xDFe", "Größe"),
+        (
+            b"Il est \xE0 Paris, d\xE9j\xE0 l\xE0",
+            "Il est à Paris, déjà là",
+        ),
+        (b"\xC9t\xE9", "Été"),
+    ] {
+        let doc = convert("html", &joined(&[b"<meta charset=windows-1252><p>", body])).unwrap();
+        assert_eq!(doc.markdown, format!("{expected}\n"));
+        assert_eq!(doc.notices.len(), 1, "{expected}: {:?}", doc.notices);
+        assert_eq!(doc.notices[0].ru, declared_as("windows-1252"), "{expected}");
+    }
+    // Не латинская кодировка не проверяется: KOI8-R остаётся KOI8-R.
+    let doc = convert("html", &joined(&[b"<meta charset=koi8-r><p>", KOI8_HELLO])).unwrap();
+    assert_eq!(doc.markdown, "Привет\n");
+    assert_eq!(doc.notices[0].ru, declared_as("KOI8-R"));
 }
 
 #[test]

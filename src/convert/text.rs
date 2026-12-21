@@ -21,150 +21,332 @@ pub(super) enum Declared {
 // Объявление HTML ищем только в начале файла, как это делают браузеры.
 const META_PRESCAN: usize = 1024;
 
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|window| window.eq_ignore_ascii_case(needle))
+// Пробельные байты, которыми стандарт HTML разделяет атрибуты.
+fn html_space(byte: u8) -> bool {
+    matches!(byte, b'\t' | b'\n' | 0x0C | b'\r' | b' ')
 }
 
-// Значение после имени: пробелы, знак равенства, пробелы, кавычки по желанию.
-fn label_after<'a>(text: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
-    let rest = text[find(text, name)? + name.len()..].trim_ascii_start();
-    let rest = rest.strip_prefix(b"=")?.trim_ascii_start();
-    let (rest, quote) = match rest.first()? {
-        quote @ (b'"' | b'\'') => (&rest[1..], Some(*quote)),
-        _ => (rest, None),
-    };
-    let end = rest.iter().position(|byte| match quote {
-        Some(quote) => *byte == quote,
-        None => byte.is_ascii_whitespace() || matches!(byte, b';' | b'/' | b'>' | b'"' | b'\''),
-    });
-    match (end, quote) {
-        (Some(end), _) => Some(&rest[..end]),
-        (None, None) => Some(rest),
-        (None, Some(_)) => None,
+// Итог шага «get an attribute».
+enum Attribute {
+    // Имя и значение в нижнем регистре ASCII.
+    Found(Vec<u8>, Vec<u8>),
+    // Атрибутов больше нет: позиция на знаке «>».
+    Missing,
+    // Просматриваемая часть файла кончилась внутри тега.
+    End,
+}
+
+// Шаг «get an attribute» алгоритма «prescan a byte stream to determine its encoding»
+// (стандарт HTML, раздел 13.2.3.2). Стандарт не говорит, что делать, если байты кончились
+// внутри тега; такой тег не принимается, как и объявление дальше первых 1024 байт.
+fn get_attribute(bytes: &[u8], at: &mut usize) -> Attribute {
+    let byte = |i: usize| bytes.get(i).copied();
+    while let Some(b) = byte(*at) {
+        if !(html_space(b) || b == b'/') {
+            break;
+        }
+        *at += 1;
+    }
+    match byte(*at) {
+        None => return Attribute::End,
+        Some(b'>') => return Attribute::Missing,
+        Some(_) => {}
+    }
+    let mut name = Vec::new();
+    loop {
+        let Some(b) = byte(*at) else {
+            return Attribute::End;
+        };
+        match b {
+            b'=' if !name.is_empty() => {
+                *at += 1;
+                break;
+            }
+            b if html_space(b) => {
+                while byte(*at).is_some_and(html_space) {
+                    *at += 1;
+                }
+                match byte(*at) {
+                    None => return Attribute::End,
+                    Some(b'=') => {
+                        *at += 1;
+                        break;
+                    }
+                    Some(_) => return Attribute::Found(name, Vec::new()),
+                }
+            }
+            b'/' | b'>' => return Attribute::Found(name, Vec::new()),
+            b => name.push(b.to_ascii_lowercase()),
+        }
+        *at += 1;
+    }
+    while byte(*at).is_some_and(html_space) {
+        *at += 1;
+    }
+    let mut value = Vec::new();
+    match byte(*at) {
+        None => return Attribute::End,
+        Some(quote @ (b'"' | b'\'')) => loop {
+            *at += 1;
+            match byte(*at) {
+                None => return Attribute::End,
+                Some(b) if b == quote => {
+                    *at += 1;
+                    return Attribute::Found(name, value);
+                }
+                Some(b) => value.push(b.to_ascii_lowercase()),
+            }
+        },
+        Some(b'>') => return Attribute::Found(name, value),
+        Some(b) => {
+            value.push(b.to_ascii_lowercase());
+            *at += 1;
+        }
+    }
+    loop {
+        match byte(*at) {
+            None => return Attribute::End,
+            Some(b) if html_space(b) || b == b'>' => return Attribute::Found(name, value),
+            Some(b) => value.push(b.to_ascii_lowercase()),
+        }
+        *at += 1;
     }
 }
 
-fn xml_label(bytes: &[u8]) -> Option<&[u8]> {
-    let rest = bytes.strip_prefix(b"<?xml")?;
-    label_after(&rest[..find(rest, b"?>")?], b"encoding")
-}
-
-// Имена и значения атрибутов тега.
-type Attributes<'a> = Vec<(&'a [u8], &'a [u8])>;
-
-// Атрибуты элемента в записи, которую даёт очистка разметки: от конца имени до знака «>»
-// вне кавычек, и число прочитанных байтов. Значение там всегда стоит в двойных кавычках,
-// а кавычка внутри него записана сущностью.
-fn tag_attributes(rest: &[u8]) -> Option<(Attributes<'_>, usize)> {
-    let mut attributes = Vec::new();
+// «Algorithm for extracting a character encoding from a meta element»: метка после слова
+// charset в значении content.
+fn charset_in_content(content: &[u8]) -> Option<&'static Encoding> {
     let mut at = 0;
     loop {
-        while rest.get(at).is_some_and(u8::is_ascii_whitespace) {
+        at += content
+            .get(at..)?
+            .windows(7)
+            .position(|word| word.eq_ignore_ascii_case(b"charset"))?
+            + 7;
+        while content.get(at).is_some_and(u8::is_ascii_whitespace) {
             at += 1;
         }
-        if *rest.get(at)? == b'>' {
-            return Some((attributes, at + 1));
+        if content.get(at) != Some(&b'=') {
+            continue;
         }
-        let name = at + rest[at..].iter().position(|byte| *byte == b'=')?;
-        if rest.get(name + 1) != Some(&b'"') {
-            return None;
+        at += 1;
+        while content.get(at).is_some_and(u8::is_ascii_whitespace) {
+            at += 1;
         }
-        let value = name + 2;
-        let end = value + rest[value..].iter().position(|byte| *byte == b'"')?;
-        attributes.push((&rest[at..name], &rest[value..end]));
-        at = end + 1;
+        let rest = &content[at..];
+        return match rest.first()? {
+            quote @ (b'"' | b'\'') => {
+                let end = rest[1..].iter().position(|byte| byte == quote)?;
+                Encoding::for_label(&rest[1..=end])
+            }
+            _ => {
+                let end = rest
+                    .iter()
+                    .position(|byte| byte.is_ascii_whitespace() || *byte == b';')
+                    .unwrap_or(rest.len());
+                Encoding::for_label(&rest[..end])
+            }
+        };
     }
 }
 
-// В записи XML комментарий и секция CDATA – не разметка, где бы они ни стояли.
-// Разбор HTML внутри title, script и style их не знает и принял бы содержимое за теги,
-// поэтому перед ним они убираются. Незакрытые убираются до конца текста.
-fn without_xml_comments(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    loop {
-        let next = [("<!--", "-->"), ("<![CDATA[", "]]>")]
-            .into_iter()
-            .filter_map(|(open, close)| Some((rest.find(open)?, open, close)))
-            .min_by_key(|(at, ..)| *at);
-        let Some((at, open, close)) = next else {
-            break;
-        };
-        out.push_str(&rest[..at]);
-        let body = &rest[at + open.len()..];
-        rest = body
-            .find(close)
-            .map_or("", |end| &body[end + close.len()..]);
-    }
-    out.push_str(rest);
-    out
-}
-
-// Объявление берётся только из настоящего элемента meta: из атрибута charset либо из
-// content рядом с http-equiv="Content-Type". Что в начале файла элемент, а что текст
-// сценария, заголовка страницы, комментарий или значение чужого атрибута, решает тот же
-// разбор HTML, которым потом читается страница: после очистки в разметке остаются одни
-// элементы meta, весь прочий текст записан сущностями. Тег, который не кончился в
-// просмотренной части файла, разбор отбрасывает. XHTML приводится к записи HTML так же,
-// как перед преобразованием.
-fn meta_label(bytes: &[u8], xhtml: bool) -> Option<Vec<u8>> {
-    let head = &bytes[..bytes.len().min(META_PRESCAN)];
-    // Имена тегов и метки кодировок – ASCII; остальные байты нужны только как текст.
-    let mut text: String = head.iter().map(|byte| char::from(*byte)).collect();
-    if xhtml {
-        text = close_empty_elements(&without_xml_comments(&text));
-    }
-    let mut only_meta = ammonia::Builder::empty();
-    only_meta
-        .add_tags(["meta"])
-        .add_tag_attributes("meta", ["charset", "http-equiv", "content"]);
-    let clean = only_meta.clean(&text).to_string();
-    let mut rest = clean.as_bytes();
-    while let Some(at) = find(rest, b"<meta") {
-        rest = &rest[at + b"<meta".len()..];
-        let (attributes, used) = tag_attributes(rest)?;
-        rest = &rest[used..];
-        let get = |wanted: &[u8]| {
-            attributes
-                .iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
-                .map(|(_, value)| *value)
-        };
-        // `<meta charset=koi8-r/>`: косая черта закрывает тег, а не входит в метку.
-        if let Some(label) = get(b"charset") {
-            let label = label.trim_ascii();
-            return Some(label.strip_suffix(b"/").unwrap_or(label).to_vec());
+// Алгоритм «prescan a byte stream to determine its encoding» стандарта HTML
+// (раздел 13.2.3.2) на первых 1024 байтах. Шаг об объявлении XML в UTF-16 опущен:
+// UTF-16 без BOM программа всё равно не принимает.
+fn prescan(bytes: &[u8]) -> Option<&'static Encoding> {
+    let bytes = &bytes[..bytes.len().min(META_PRESCAN)];
+    let mut at = 0;
+    while at < bytes.len() {
+        let rest = &bytes[at..];
+        if rest.starts_with(b"<!--") {
+            // Конец – первый «>» после двух дефисов; дефисы могут быть теми же, что в «<!--».
+            at += 4;
+            while !(bytes.get(at)? == &b'>' && bytes[at - 2..at] == *b"--") {
+                at += 1;
+            }
+        } else if rest.len() > 5
+            && rest[..5].eq_ignore_ascii_case(b"<meta")
+            && (html_space(rest[5]) || rest[5] == b'/')
+        {
+            at += 5;
+            let mut names: Vec<Vec<u8>> = Vec::new();
+            let mut got_pragma = false;
+            let mut need_pragma = None;
+            // None – метки ещё нет, Some(None) – метка неизвестна.
+            let mut charset: Option<Option<&'static Encoding>> = None;
+            loop {
+                let (name, value) = match get_attribute(bytes, &mut at) {
+                    Attribute::End => return None,
+                    Attribute::Missing => break,
+                    Attribute::Found(name, value) => (name, value),
+                };
+                if names.contains(&name) {
+                    continue;
+                }
+                match name.as_slice() {
+                    b"http-equiv" => got_pragma |= value == b"content-type",
+                    b"content" if charset.is_none() => {
+                        if let Some(encoding) = charset_in_content(&value) {
+                            charset = Some(Some(encoding));
+                            need_pragma = Some(true);
+                        }
+                    }
+                    b"charset" => {
+                        charset = Some(Encoding::for_label(&value));
+                        need_pragma = Some(false);
+                    }
+                    _ => {}
+                }
+                names.push(name);
+            }
+            if let (Some(need_pragma), Some(Some(encoding))) = (need_pragma, charset)
+                && (got_pragma || !need_pragma)
+            {
+                return Some(match encoding {
+                    e if e == encoding_rs::UTF_16LE || e == encoding_rs::UTF_16BE => {
+                        encoding_rs::UTF_8
+                    }
+                    e if e == encoding_rs::X_USER_DEFINED => encoding_rs::WINDOWS_1252,
+                    e => e,
+                });
+            }
+        } else if rest.len() > 1
+            && rest[0] == b'<'
+            && (rest[1].is_ascii_alphabetic()
+                || (rest[1] == b'/' && rest.get(2).is_some_and(u8::is_ascii_alphabetic)))
+        {
+            while !bytes.get(at).is_some_and(|b| html_space(*b) || *b == b'>') {
+                at += 1;
+                if at >= bytes.len() {
+                    return None;
+                }
+            }
+            loop {
+                match get_attribute(bytes, &mut at) {
+                    Attribute::Found(..) => {}
+                    Attribute::Missing => break,
+                    Attribute::End => return None,
+                }
+            }
+        } else if rest.starts_with(b"<!") || rest.starts_with(b"</") || rest.starts_with(b"<?") {
+            at += 1 + rest[1..].iter().position(|byte| *byte == b'>')?;
         }
-        let typed = get(b"http-equiv")
-            .is_some_and(|kind| kind.trim_ascii().eq_ignore_ascii_case(b"content-type"));
-        if typed && let Some(label) = get(b"content").and_then(|c| label_after(c, b"charset")) {
-            return Some(label.to_vec());
-        }
+        at += 1;
     }
     None
+}
+
+// Объявление XML по спецификации XML: `<?xml` в самом начале, версия, затем, если есть,
+// encoding. Знак равенства с пробелами вокруг, значение в кавычках, имя кодировки
+// начинается с латинской буквы и состоит из букв, цифр, «.», «_» и «-».
+fn xml_label(bytes: &[u8]) -> Option<&[u8]> {
+    let mut rest = bytes.strip_prefix(b"<?xml")?;
+    pseudo_attribute(&mut rest, b"version")?;
+    let label = pseudo_attribute(&mut rest, b"encoding")?;
+    let valid = label.first().is_some_and(u8::is_ascii_alphabetic)
+        && label
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
+    valid.then_some(label)
+}
+
+// Обязательный пробел, имя, знак равенства и значение в кавычках из объявления XML.
+fn pseudo_attribute<'a>(rest: &mut &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
+    let text: &'a [u8] = rest;
+    let spaces = text
+        .iter()
+        .take_while(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+        .count();
+    if spaces == 0 {
+        return None;
+    }
+    let after = text[spaces..].strip_prefix(name)?;
+    let after = after
+        .trim_ascii_start()
+        .strip_prefix(b"=")?
+        .trim_ascii_start();
+    let quote = *after.first().filter(|q| matches!(q, b'"' | b'\''))?;
+    let end = after[1..].iter().position(|byte| *byte == quote)?;
+    *rest = &after[end + 2..];
+    Some(&after[1..=end])
 }
 
 // Кодировка, которую файл называет сам. UTF-16 без BOM здесь быть не может:
 // объявление такого файла не читалось бы как однобайтовый текст.
 fn declared_encoding(bytes: &[u8], declared: Declared) -> Option<&'static Encoding> {
-    let from_xml = || xml_label(bytes).map(<[u8]>::to_vec);
-    let label = match declared {
+    let encoding = match declared {
         Declared::None => None,
-        Declared::Html => meta_label(bytes, false),
-        Declared::Xml => from_xml(),
-        Declared::Xhtml => from_xml().or_else(|| meta_label(bytes, true)),
+        Declared::Html => prescan(bytes),
+        Declared::Xml | Declared::Xhtml => xml_label(bytes).and_then(Encoding::for_label),
     }?;
-    let encoding = Encoding::for_label(&label)?;
     let unusable = [
         encoding_rs::UTF_16LE,
         encoding_rs::UTF_16BE,
         encoding_rs::REPLACEMENT,
+        encoding_rs::X_USER_DEFINED,
     ];
     (!unusable.contains(&encoding)).then_some(encoding)
 }
 
+// Однобайтовые кодировки латиницы. Текст в Windows-1251, прочитанный в них, даёт
+// «кракозябры» вроде «Ïðèâåò».
+const LATIN: [&Encoding; 14] = [
+    encoding_rs::WINDOWS_1252,
+    encoding_rs::ISO_8859_15,
+    encoding_rs::WINDOWS_1250,
+    encoding_rs::ISO_8859_2,
+    encoding_rs::ISO_8859_3,
+    encoding_rs::ISO_8859_4,
+    encoding_rs::ISO_8859_10,
+    encoding_rs::ISO_8859_13,
+    encoding_rs::ISO_8859_14,
+    encoding_rs::ISO_8859_16,
+    encoding_rs::WINDOWS_1254,
+    encoding_rs::WINDOWS_1257,
+    encoding_rs::WINDOWS_1258,
+    encoding_rs::MACINTOSH,
+];
+
+// Объявлена латиница, а текст – Windows-1251. Два условия вместе:
+// 1. В объявленной кодировке буквы из байтов выше 0x7F стоят словами без латинских
+//    букв, длиной от двух: так выглядит «Ïðèâåò». В западных языках такая буква стоит
+//    в слове рядом с латинскими («Café», «Größe») или одна («à»). Не меньше 3/4 букв.
+// 2. В Windows-1251 не меньше 90% байтов выше 0x7F – кириллические буквы. Одного этого
+//    мало: любой байт 0xC0–0xFF в Windows-1251 – русская буква.
+fn looks_like_windows_1251(bytes: &[u8], encoding: &'static Encoding, text: &str) -> bool {
+    if !LATIN.contains(&encoding) {
+        return false;
+    }
+    let cyrillic = WINDOWS_1251.decode_without_bom_handling(bytes).0;
+    let (mut high, mut cyrillic_letters) = (0usize, 0usize);
+    for (byte, ch) in bytes.iter().zip(cyrillic.chars()) {
+        if *byte > 0x7F {
+            high += 1;
+            cyrillic_letters += usize::from(matches!(ch, '\u{400}'..='\u{4FF}'));
+        }
+    }
+    // Однобайтовые кодировки: знак текста стоит на месте своего байта.
+    let (mut letters, mut in_words) = (0usize, 0usize);
+    let mut word = (0usize, true);
+    let mut end_word = |word: &mut (usize, bool)| {
+        if word.0 >= 2 && word.1 {
+            in_words += word.0;
+        }
+        *word = (0, true);
+    };
+    for (byte, ch) in bytes.iter().zip(text.chars()) {
+        if ch.is_alphabetic() {
+            letters += usize::from(*byte > 0x7F);
+            word = (word.0 + 1, word.1 && *byte > 0x7F);
+        } else {
+            end_word(&mut word);
+        }
+    }
+    end_word(&mut word);
+    letters > 0
+        && in_words.saturating_mul(4) >= letters.saturating_mul(3)
+        && cyrillic_letters.saturating_mul(10) >= high.saturating_mul(9)
+}
 // На одно повреждённое место должно приходиться не меньше стольких корректных
 // символов вне ASCII, чтобы текст считался UTF-8, а не другой кодировкой.
 const UTF8_EVIDENCE: usize = 10;
@@ -203,11 +385,26 @@ pub(super) fn decode(
         ))
     }) {
         let name = encoding.name();
-        notices.push(Message::new(
-            format!("The text was read as {name}, the encoding declared in the file."),
-            format!("Текст прочитан в кодировке {name}, указанной в файле."),
-        ));
-        text.into_owned()
+        if looks_like_windows_1251(bytes, encoding, &text) {
+            notices.push(Message::new(
+                format!(
+                    "The file declares the encoding {name}, but the text looks like Windows-1251. It was read as Windows-1251."
+                ),
+                format!(
+                    "Объявлена кодировка {name}, но текст похож на Windows-1251; прочитан как Windows-1251."
+                ),
+            ));
+            WINDOWS_1251
+                .decode_without_bom_handling(bytes)
+                .0
+                .into_owned()
+        } else {
+            notices.push(Message::new(
+                format!("The text was read as {name}, the encoding declared in the file."),
+                format!("Текст прочитан в кодировке {name}, указанной в файле."),
+            ));
+            text.into_owned()
+        }
     } else if let Some(damaged) = damaged_utf8(bytes) {
         notices.push(Message::new(
             format!(
@@ -505,7 +702,9 @@ const RAW_TEXT_ELEMENTS: [&str; 10] = [
 ];
 
 // XHTML разбирается как HTML, поэтому пустые элементы из списка получают закрывающий тег.
-// Комментарии, CDATA и значения атрибутов не меняются.
+// Комментарий XML убирается, а секция CDATA становится текстом: разбор HTML не знает
+// их внутри заголовка или сценария и вне них, и их части попадали бы в документ.
+// Значения атрибутов не меняются.
 fn close_empty_elements(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut rest = input;
@@ -513,10 +712,17 @@ fn close_empty_elements(input: &str) -> String {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
         for (open, close) in [("<!--", "-->"), ("<![CDATA[", "]]>")] {
-            if rest.starts_with(open) {
-                let end = rest.find(close).map_or(rest.len(), |at| at + close.len());
-                out.push_str(&rest[..end]);
-                rest = &rest[end..];
+            if let Some(body) = rest.strip_prefix(open) {
+                let end = body.find(close).unwrap_or(body.len());
+                if open == "<![CDATA[" {
+                    out.push_str(
+                        &body[..end]
+                            .replace('&', "&amp;")
+                            .replace('<', "&lt;")
+                            .replace('>', "&gt;"),
+                    );
+                }
+                rest = &body[(end + close.len()).min(body.len())..];
                 continue 'scan;
             }
         }
