@@ -445,6 +445,17 @@ fn no_network_elements_in_preview() {
     );
     assert!(!out.contains("<script") && !out.contains("<a ") && !out.contains("<img"));
     assert!(out.contains("link") && out.contains("text"));
+    // A block of HTML is not dropped either: all of it is shown as text.
+    assert_eq!(
+        out,
+        "&lt;script&gt;not a tag&lt;/script&gt;\n<p>text link</p>\n"
+    );
+    assert_eq!(
+        preview::render(
+            "<div class=\"x\">\n<img src=\"https://example.org/a.png\" onerror=\"alert(1)\">\n</div>\n"
+        ),
+        "&lt;div class=\"x\"&gt;\n&lt;img src=\"https://example.org/a.png\" onerror=\"alert(1)\"&gt;\n&lt;/div&gt;\n"
+    );
 
     // HTML inside a paragraph, a heading and table cells is shown as typed, not as elements.
     let out = preview::render(concat!(

@@ -117,3 +117,48 @@ fn worker_reports_deep_html_instead_of_crashing() {
     fs::remove_file(file).unwrap();
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn worker_passes_on_every_notice_of_an_archive() {
+    // Two entries are written as a.txt and b.txt, then the second name is changed in
+    // place, so the archive holds two entries called a.txt.
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, text) in [("a.txt", "One"), ("b.txt", "Two"), ("c.txt", "Three")] {
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    }
+    let mut bytes = zip.finish().unwrap().into_inner();
+    let mut renamed = 0;
+    let mut at = 0;
+    while let Some(found) = bytes[at..].windows(5).position(|name| name == b"b.txt") {
+        bytes[at + found] = b'a';
+        at += found + 5;
+        renamed += 1;
+    }
+    // Once in the entry itself and once in the list at the end of the archive.
+    assert_eq!(renamed, 2);
+
+    let dir = directory("архив");
+    let file = dir.join("повторы.zip");
+    fs::write(&file, bytes).unwrap();
+    let doc = run(&file).unwrap();
+    assert_eq!(
+        doc.markdown,
+        "# a.txt\n\nTwo\n\n\n---\n\n# c.txt\n\nThree\n"
+    );
+    assert_eq!(
+        doc.notices,
+        [
+            Message::new(
+                "Files combined: 2. Skipped: 0.",
+                "В одном документе собрано файлов: 2. Пропущено: 0."
+            ),
+            Message::new(
+                "The archive has entries with the same name. Only one entry of each name was considered, so some data may be missing.",
+                "В архиве есть записи с одинаковыми именами. Из одноимённых записей учтена только одна, часть данных могла быть пропущена."
+            ),
+        ]
+    );
+    fs::remove_file(file).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
