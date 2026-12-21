@@ -39,6 +39,12 @@ fn first_load_only(opened: &AtomicBool, url: &str) -> bool {
     ) && !opened.swap(true, Ordering::Relaxed)
 }
 
+/// The rule for navigation in the window, together with its memory of the first load.
+fn navigation_rule() -> impl Fn(String) -> bool {
+    let opened = AtomicBool::new(false);
+    move |url| first_load_only(&opened, &url)
+}
+
 enum Event {
     Command(Request),
     Drop(Vec<PathBuf>),
@@ -128,7 +134,6 @@ fn desktop(data: PathBuf, settings: Preferences) -> Result<(), Box<dyn std::erro
         .replace("<!--ART-->", include_str!("../assets/documents.svg"));
     // Разрешены только встроенные ресурсы. Путь из запроса не попадает на диск.
     let page = html.into_bytes();
-    let opened = AtomicBool::new(false);
     let web = WebViewBuilder::new_with_web_context(&mut profile)
         .with_custom_protocol("mdconverters".into(), move |_, req| {
             if req.uri().path() == "/app.js" {
@@ -165,7 +170,7 @@ fn desktop(data: PathBuf, settings: Preferences) -> Result<(), Box<dyn std::erro
                 .body(std::borrow::Cow::Owned(page.clone()))
                 .unwrap()
         })
-        .with_navigation_handler(move |url| first_load_only(&opened, &url))
+        .with_navigation_handler(navigation_rule())
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_browser_accelerator_keys(false)
         .with_additional_browser_args("--disable-gpu")
@@ -267,5 +272,22 @@ mod tests {
             assert!(first_load_only(&opened, address), "{address}");
             assert!(!first_load_only(&opened, address), "{address}");
         }
+    }
+
+    #[test]
+    fn window_navigation_rule_remembers_the_first_load() {
+        let page = || "http://mdconverters.localhost/index.html".to_owned();
+        let allow = navigation_rule();
+        // An address with a query or a fragment is not the page of the window.
+        assert!(!allow(format!("{}?again=1", page())));
+        assert!(!allow(format!("{}#top", page())));
+        assert!(!allow("https://example.org/".to_owned()));
+        assert!(allow(page()));
+        // The rule the window holds refuses every later load of the page.
+        assert!(!allow(page()));
+        assert!(!allow(page()));
+        assert!(!allow("mdconverters://localhost/index.html".to_owned()));
+        // Another window would start with its own memory.
+        assert!(navigation_rule()(page()));
     }
 }
