@@ -295,6 +295,17 @@ fn csv_commas_followed_by_spaces_do_not_make_the_separator_doubtful() {
     ] {
         assert!(guessed(input), "{input:?}");
     }
+    // Решают все записи, а не первые 64: запись после них опровергает точку с запятой.
+    let mut input = String::from("id, name, tags;codes\n");
+    input.push_str(&"1, Alice, red;blue\n".repeat(64));
+    input.push_str("2, Bob, green\n");
+    let table = markdown("csv", &input);
+    let lines: Vec<&str> = table.lines().collect();
+    assert_eq!(lines.len(), 67);
+    assert_eq!(lines[0], "| id |  name |  tags;codes |");
+    assert_eq!(lines[2], "| 1 |  Alice |  red;blue |");
+    assert_eq!(lines[66], "| 2 |  Bob |  green |");
+    assert!(guessed(&input));
 }
 
 #[test]

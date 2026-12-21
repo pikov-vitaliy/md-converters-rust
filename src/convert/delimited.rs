@@ -211,19 +211,21 @@ fn detect_separator(input: &str) -> (u8, bool) {
         // Запятая есть хотя бы в одной из этих записей, поэтому при успехе проверки
         // в них найдётся хотя бы одно такое число.
         [0, 1] => {
-            let even = rest
-                .iter()
-                .all(|record| record.counts[1] == first.counts[1]);
-            let decimal = rest.iter().all(|record| {
+            // Решают все записи с данными, а не первые SAMPLE: запись после них может
+            // опровергнуть выбор, а он делается без уведомления.
+            let data =
+                || records(input).filter(|record| record.has_data && record.start > first.start);
+            let even = data().all(|record| record.counts[1] == first.counts[1]);
+            let decimal = data().all(|record| {
                 input[record.start..record.end]
                     .split(';')
                     .all(|field| decimal_comma(field) != Some(false))
             });
             // После каждой запятой пробел, после точки с запятой – нет: запятая здесь –
             // знак препинания в тексте («Иванов, Иван;инженер»).
-            let prose = std::iter::once(&first)
-                .chain(&rest)
-                .all(|record| record.spaced[0] == record.counts[0] && record.spaced[1] == 0);
+            let prose_record =
+                |record: &Record| record.spaced[0] == record.counts[0] && record.spaced[1] == 0;
+            let prose = prose_record(&first) && data().all(|record| prose_record(&record));
             (even && (decimal || prose)).then_some(b';')
         }
         _ => None,
