@@ -729,109 +729,91 @@ fn in_atom(space: &str) -> bool {
     ATOM.contains(&space)
 }
 
-// Абзацы текста из разобранного дерева XHTML, без разметки. Обход без рекурсии:
-// глубина вложенности XML не ограничена.
-fn paragraphs(root: roxmltree::Node<'_, '_>) -> Vec<String> {
-    const HIDDEN: [&str; 3] = ["script", "style", "title"];
-    const BLOCKS: [&str; 13] = [
-        "p",
-        "div",
-        "li",
-        "h1",
-        "h2",
-        "h3",
-        "h4",
-        "h5",
-        "h6",
-        "tr",
-        "blockquote",
-        "pre",
-        "br",
-    ];
-    let block = |node: roxmltree::Node<'_, '_>| {
-        node.is_element() && BLOCKS.contains(&node.tag_name().name())
-    };
-    let mut parts = vec![String::new()];
-    let mut next = root.first_child();
-    while let Some(node) = next {
-        let mut inside = None;
-        if let Some(text) = node.text().filter(|_| node.is_text()) {
-            parts.last_mut().unwrap().push_str(text);
-        } else if node.is_element() && !HIDDEN.contains(&node.tag_name().name()) {
-            if block(node) {
-                parts.push(String::new());
-            }
-            inside = node.first_child();
-        }
-        next = inside;
-        // Детей нет или они пропущены: идём к соседу, закрывая блоки по пути наверх.
-        let mut at = node;
-        while next.is_none() {
-            if block(at) {
-                parts.push(String::new());
-            }
-            next = at.next_sibling();
-            match at.parent() {
-                Some(parent) if next.is_none() && parent != root => at = parent,
-                _ => break,
-            }
-        }
-    }
-    parts.retain(|part| !part.trim().is_empty());
-    parts
-}
-
 fn escaped(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
 
+// Элементы HTML без содержимого: закрывающего тега у них нет.
+const VOID_ELEMENTS: [&str; 13] = [
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track",
+    "wbr",
+];
+
+// Разметка HTML из разобранного дерева XHTML. Теги пишутся по именам без префикса,
+// текст и секции CDATA – с заменой знаков разметки, пустой элемент получает
+// закрывающий тег. Обход без рекурсии: глубина вложенности XML не ограничена.
+fn xhtml_markup(root: roxmltree::Node<'_, '_>) -> String {
+    enum Step<'a, 'input> {
+        Open(roxmltree::Node<'a, 'input>),
+        Close(&'a str),
+    }
+    let plain = |name: &str| {
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    let mut out = String::new();
+    let mut steps: Vec<Step<'_, '_>> = root.children().rev().map(Step::Open).collect();
+    while let Some(step) = steps.pop() {
+        let node = match step {
+            Step::Close(name) => {
+                out.push_str("</");
+                out.push_str(name);
+                out.push('>');
+                continue;
+            }
+            Step::Open(node) => node,
+        };
+        if node.is_text() {
+            out.push_str(&escaped(node.text().unwrap_or_default()));
+            continue;
+        }
+        if !node.is_element() {
+            continue;
+        }
+        let name = node.tag_name().name();
+        if plain(name) {
+            out.push('<');
+            out.push_str(name);
+            for attribute in node.attributes().filter(|a| plain(a.name())) {
+                out.push_str(&format!(
+                    " {}=\"{}\"",
+                    attribute.name(),
+                    escaped(attribute.value()).replace('"', "&quot;")
+                ));
+            }
+            out.push('>');
+            if VOID_ELEMENTS.contains(&name) {
+                continue;
+            }
+            steps.push(Step::Close(name));
+        }
+        steps.extend(node.children().rev().map(Step::Open));
+    }
+    out
+}
+
+// Весь текст, лежащий прямо в поле. Комментарий делит его на несколько узлов.
+fn direct_text(node: roxmltree::Node<'_, '_>) -> String {
+    node.children()
+        .filter(|child| child.is_text())
+        .filter_map(|child| child.text())
+        .collect()
+}
+
 // Текст поля записи. У полей Atom вид содержимого задаёт атрибут type,
 // остальные поля лент по обычаю несут HTML.
-fn feed_text(node: roxmltree::Node<'_, '_>, input: &str, entities: bool) -> Result<String> {
-    let text = node.text().unwrap_or("");
+fn feed_text(node: roxmltree::Node<'_, '_>) -> Result<String> {
+    let text = direct_text(node);
     let kind = match node.tag_name().namespace() {
         Some(space) if in_atom(space) => node.attribute("type").unwrap_or("text"),
         _ => "html",
     };
     let markdown = match kind {
-        "html" | "text/html" => html(text)?,
-        "xhtml" | "application/xhtml+xml" => {
-            // Тег с префиксом (`<x:p>`) разбор HTML принял бы за неизвестный элемент.
-            let prefixed = || {
-                node.descendants().skip(1).any(|inner| {
-                    // Сразу за «<» должно идти само имя, а не префикс с двоеточием.
-                    inner.is_element()
-                        && !input
-                            .get(inner.range().start + 1..)
-                            .and_then(|rest| rest.strip_prefix(inner.tag_name().name()))
-                            .is_some_and(|tail| !tail.starts_with(':'))
-                })
-            };
-            let source = match (node.first_child(), node.last_child()) {
-                (Some(first), Some(last)) if !entities && !prefixed() => {
-                    let (start, end) = (first.range().start, last.range().end);
-                    let outer = node.range();
-                    (outer.start <= start && start <= end && end <= outer.end)
-                        .then(|| input.get(start..end))
-                        .flatten()
-                }
-                _ => None,
-            };
-            match source {
-                Some(source) => xhtml(source)?,
-                None => {
-                    let page: String = paragraphs(node)
-                        .iter()
-                        .map(|part| format!("<p>{}</p>", escaped(part)))
-                        .collect();
-                    html(&page)?
-                }
-            }
-        }
+        "html" | "text/html" => html(&text)?,
+        "xhtml" | "application/xhtml+xml" => html(&xhtml_markup(node))?,
         // Буквальные угловые скобки должны дойти до результата текстом.
-        _ => html(&escaped(text))?,
+        _ => html(&escaped(&text))?,
     };
     Ok(markdown.trim().to_owned())
 }
@@ -864,8 +846,6 @@ pub(super) fn xml(input: &str, language: Language) -> Result<String> {
         return Ok(code(input, "xml"));
     }
     let atom = root.name() == "feed";
-    // С объявленными сущностями позиции узлов не указывают на исходный текст.
-    let entities = input.contains("<!ENTITY");
     let mut parts = Vec::new();
     for item in doc
         .descendants()
@@ -875,10 +855,11 @@ pub(super) fn xml(input: &str, language: Language) -> Result<String> {
             item.children()
                 .find(|c| names.contains(&c.tag_name().name()))
         };
-        let title = field(&["title"])
-            .and_then(|n| n.text())
-            .unwrap_or(language.pick("Post", "Публикация"))
-            .trim();
+        let title = field(&["title"]).map(direct_text).unwrap_or_default();
+        let title = match title.trim() {
+            "" => language.pick("Post", "Публикация"),
+            title => title,
+        };
         // В Atom у записи бывает несколько ссылок: нужна страница записи, а не адрес ленты.
         let links = || item.children().filter(|c| c.tag_name().name() == "link");
         let link = links()
@@ -891,7 +872,7 @@ pub(super) fn xml(input: &str, language: Language) -> Result<String> {
         // Аннотация, затем полный текст. У Atom главнее своё поле content,
         // у остальных лент – content:encoded.
         let summary = match field(&["description", "summary"]) {
-            Some(node) => feed_text(node, input, entities)?,
+            Some(node) => feed_text(node)?,
             None => String::new(),
         };
         let own = |c: &roxmltree::Node<'_, '_>| {
@@ -908,7 +889,7 @@ pub(super) fn xml(input: &str, language: Language) -> Result<String> {
         let mut full = String::new();
         for wanted in order {
             if let Some(node) = item.children().find(|c| wanted(c)) {
-                full = feed_text(node, input, entities)?;
+                full = feed_text(node)?;
                 if !full.is_empty() {
                     break;
                 }

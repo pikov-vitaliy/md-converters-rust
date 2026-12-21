@@ -3553,15 +3553,18 @@ fn atom_content_types_are_respected() {
         md("atom", feed.as_bytes()),
         "## T\n\n### Head\n\nBody *word*\n"
     );
-    // Теги XHTML с префиксом разбор HTML не узнаёт: абзацы берутся из дерева и не склеиваются.
+    // Теги XHTML с префиксом читаются по именам без префикса, как и теги без него.
     // Префикс может совпасть с именем самого тега.
+    // причина: изменилось требование. Раньше у содержимого с префиксом ожидались одни
+    // абзацы без разметки; из-за этого склеивались ячейки таблиц и терялись отступы
+    // листингов, хотя пространство имён то же, что у тегов без префикса.
     for prefix in ["x", "p"] {
         let feed = atom(&format!(
             r#"<entry><title>T</title><content type="xhtml"><{prefix}:div xmlns:{prefix}="{xhtml}"><{prefix}:p>A</{prefix}:p><{prefix}:p>B <{prefix}:b>bold</{prefix}:b></{prefix}:p></{prefix}:div></content></entry>"#
         ));
         assert_eq!(
             md("atom", feed.as_bytes()),
-            "## T\n\nA\n\nB bold\n",
+            "## T\n\nA\n\nB **bold**\n",
             "{prefix}"
         );
     }
@@ -3570,6 +3573,9 @@ fn atom_content_types_are_respected() {
     ));
     assert_eq!(md("atom", feed.as_bytes()), "## T\n\nA\n\nB\n");
     // Если в ленте объявлены сущности, текст берётся из разобранного дерева.
+    // причина: изменилось требование. Раньше при объявленных сущностях ожидались одни
+    // абзацы без разметки; теперь разметка строится из дерева, и выделение со списком
+    // сохраняются так же, как в ленте без сущностей.
     let with_entities = |entity: &str, content: &str| {
         format!(
             r#"<!DOCTYPE feed [<!ENTITY b "{entity}"><!ENTITY mid "то">]><feed xmlns="{ATOM}"><entry><title>T</title><content type="xhtml">{content}</content></entry></feed>"#
@@ -3583,7 +3589,7 @@ fn atom_content_types_are_respected() {
     );
     assert_eq!(
         md("atom", feed.as_bytes()),
-        "## T\n\nIntro\n\nFROM ENTITY\n\nавтор\n\none\n\ntwo \\*x\\* \\<b>y\\</b>\n"
+        "## T\n\nIntro\n\nFROM ENTITY\n\nав**то**р\n\n*   one\n*   two \\*x\\* \\<b>y\\</b>\n"
     );
     let feed = with_entities(
         &format!("<div xmlns='{xhtml}'><p>FROM ENTITY</p></div>"),
@@ -3873,6 +3879,102 @@ fn html_table_with_a_long_cell_is_not_padded_beyond_the_size_limit() {
             "| key | 12 |\n".repeat(1000)
         )
     );
+}
+
+#[test]
+fn feed_text_keeps_cdata_comments_and_prefixed_structure() {
+    let xhtml = "http://www.w3.org/1999/xhtml";
+    let entry = |content: &str| {
+        atom(&format!(
+            r#"<entry><title>T</title><content type="xhtml">{content}</content></entry>"#
+        ))
+    };
+    let cases = [
+        (
+            "секция CDATA в абзаце",
+            entry(&format!(
+                r#"<div xmlns="{xhtml}"><p><![CDATA[Body]]></p></div>"#
+            )),
+            "## T\n\nBody\n",
+        ),
+        (
+            "секция CDATA между текстом, разметка в ней остаётся текстом",
+            entry(&format!(
+                r#"<div xmlns="{xhtml}"><p>A<![CDATA[ <b> ]]>C</p></div>"#
+            )),
+            "## T\n\nA \\<b> C\n",
+        ),
+        (
+            "таблица с префиксом",
+            entry(&format!(
+                r#"<x:div xmlns:x="{xhtml}"><x:table><x:tr><x:th>H1</x:th><x:th>H2</x:th></x:tr><x:tr><x:td>A</x:td><x:td>B</x:td></x:tr></x:table></x:div>"#
+            )),
+            "## T\n\n| H1 | H2 |\n| -- | -- |\n| A  | B  |\n",
+        ),
+        (
+            "та же таблица без префикса",
+            entry(&format!(
+                r#"<div xmlns="{xhtml}"><table><tr><th>H1</th><th>H2</th></tr><tr><td>A</td><td>B</td></tr></table></div>"#
+            )),
+            "## T\n\n| H1 | H2 |\n| -- | -- |\n| A  | B  |\n",
+        ),
+        (
+            "листинг с префиксом",
+            entry(&format!(
+                "<x:div xmlns:x=\"{xhtml}\"><x:pre>print(1)\n  pass</x:pre></x:div>"
+            )),
+            "## T\n\n```\nprint(1)\n  pass\n```\n",
+        ),
+        (
+            "тот же листинг без префикса",
+            entry(&format!(
+                "<div xmlns=\"{xhtml}\"><pre>print(1)\n  pass</pre></div>"
+            )),
+            "## T\n\n```\nprint(1)\n  pass\n```\n",
+        ),
+        (
+            "ссылка, перенос строки и пустой абзац с префиксом",
+            entry(&format!(
+                r#"<x:div xmlns:x="{xhtml}"><x:p>See <x:a href="https://example.org/?a=1&amp;b=2">site</x:a><x:br/>next</x:p><x:p/><x:p>End</x:p></x:div>"#
+            )),
+            "## T\n\nSee [site](https://example.org/?a=1\\&b=2)  \nnext\n\nEnd\n",
+        ),
+        (
+            "комментарий в полном тексте RSS",
+            rss(
+                "<item><title>T</title><content:encoded>First<!--x-->Last</content:encoded></item>",
+            ),
+            "## T\n\nFirstLast\n",
+        ),
+        (
+            "комментарий в начале поля и в заголовке",
+            rss(
+                "<item><title><!--x-->Ti<!--y-->tle</title><description><!--x-->Only</description></item>",
+            ),
+            "## Title\n\nOnly\n",
+        ),
+        (
+            "комментарий в поле Atom вида html",
+            atom(
+                r#"<entry><title>T</title><content type="html">&lt;p&gt;One&lt;/p&gt;<!--x-->&lt;p&gt;Two&lt;/p&gt;</content></entry>"#,
+            ),
+            "## T\n\nOne\n\nTwo\n",
+        ),
+        (
+            "содержимое Atom без вида остаётся текстом",
+            atom("<entry><title>T</title><content>Use &lt;div&gt; for layout</content></entry>"),
+            "## T\n\nUse \\<div> for layout\n",
+        ),
+    ];
+    let wrong: Vec<String> = cases
+        .iter()
+        .filter_map(|(name, feed, expected)| {
+            let actual = md("xml", feed.as_bytes());
+            (actual != *expected)
+                .then(|| format!("{name}:\n  получено {actual:?}\n  ожидалось {expected:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
 
 #[test]
