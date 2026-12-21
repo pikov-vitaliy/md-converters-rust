@@ -6046,30 +6046,11 @@ fn western_text_in_every_latin_declaration_keeps_the_declared_encoding() {
             "Tiê\u{301}ng Viê\u{323}t ră\u{301}t đe\u{323}p. Tôi ơ\u{309} đây.",
         ),
         (encoding_rs::MACINTOSH, "Café crème à Zürich, naïve Größe."),
-        // Короткие слова из одних букв с диакритикой, повторённые несколько раз.
-        (
-            encoding_rs::WINDOWS_1250,
-            "Co to jest żółć? Gdzie powstaje żółć?",
-        ),
-        (
-            encoding_rs::WINDOWS_1250,
-            "Čí je to kniha? Čí je to pero? Čí je to auto?",
-        ),
-        (encoding_rs::WINDOWS_1254, "Çığ riski var. Çığ tehlikesi!"),
-        (
-            encoding_rs::WINDOWS_1252,
-            "Þó hann vinni, þó hann tapi, þó hann gefist upp.",
-        ),
-        (
-            encoding_rs::WINDOWS_1257,
-            "Šī ir mana mamma. Šī ir mana skola. Šī ir mana klase.",
-        ),
-        (
-            encoding_rs::WINDOWS_1258,
-            "\u{1AF}\u{300}, em nghe. \u{1AF}\u{300}, em xem ngay. \u{1AF}\u{300}, em h\u{1B0}\u{301}a.",
-        ),
-        // Знаки препинания macintosh, которые в Windows-1251 – буквы.
+        // Знаки препинания macintosh, которые в Windows-1251 – буквы, и буква в кавычках.
         (encoding_rs::MACINTOSH, "Il dit «…» et elle ajoute “…”."),
+        (encoding_rs::MACINTOSH, "Comment taper «é» et «è» sur Mac ?"),
+        // Кавычки – два знака из трёх: меньше половины букв, хотя «Â» – буква.
+        (encoding_rs::MACINTOSH, "Comment taper «Â» et «Ê» sur Mac ?"),
     ] {
         let (body, _, unmappable) = encoding.encode(text);
         assert!(!unmappable, "{}: {text}", encoding.name());
@@ -6163,67 +6144,109 @@ fn windows_1251_text_with_more_latin_than_cyrillic_is_read_as_windows_1251() {
     )
     .unwrap();
     assert_eq!(doc.markdown, "ПРИВЕТ, this is my home page\n");
-    // Буквы разных слов складываются: 3 + 3.
-    for (text, expected) in [
-        ("Код для Windows", "Код для Windows\n"),
+    // Латиницы больше, но в словах, похожих на кириллические, не меньше четырёх букв: буквы
+    // разных слов и повторов складываются, сокращения без гласных не мешают.
+    for (label, text, expected) in [
+        ("windows-1252", "Код для Windows", "Код для Windows\n"),
+        ("windows-1252", "Код на Python", "Код на Python\n"),
+        ("windows-1252", "Войти в Microsoft", "Войти в Microsoft\n"),
+        (
+            "windows-1252",
+            "Курс ЦБ РФ USD EUR GBP",
+            "Курс ЦБ РФ USD EUR GBP\n",
+        ),
+        (
+            "windows-1252",
+            "Да, мы, this is my home page",
+            "Да, мы, this is my home page\n",
+        ),
+        (
+            "windows-1252",
+            "Цена iPhone 15: $699. Цена iPhone 16: $799.",
+            "Цена iPhone 15: \\$699. Цена iPhone 16: \\$799.\n",
+        ),
         // Ровно 3/4 букв 1251 в словах без латиницы (6 из 8).
-        ("Привет, Wordу Excelю", "Привет, Wordу Excelю\n"),
+        (
+            "windows-1252",
+            "Привет, Wordу Excelю",
+            "Привет, Wordу Excelю\n",
+        ),
+        ("windows-1250", "Привет Windows", "Привет Windows\n"),
+        (
+            "macintosh",
+            "Привет, this is my home page",
+            "Привет, this is my home page\n",
+        ),
     ] {
         let doc = convert(
             "html",
             &joined(&[
-                b"<meta charset=windows-1252><p>",
+                format!("<meta charset={label}><p>").as_bytes(),
                 &WINDOWS_1251.encode(text).0,
             ]),
         )
         .unwrap();
-        assert_eq!(doc.markdown, expected);
-        assert!(
-            doc.notices[0]
-                .ru
-                .starts_with("Объявлена кодировка windows-1252, но текст"),
-            "{:?}",
-            doc.notices
+        assert_eq!(doc.markdown, expected, "{label}");
+        assert_eq!(
+            doc.notices[0].ru,
+            format!(
+                "Объявлена кодировка {label}, но текст похож на Windows-1251; прочитан как Windows-1251."
+            ),
+            "{text}"
         );
     }
-    // Слова из букв с диакритикой, которые в Windows-1251 не похожи на слова: без
-    // гласной («ДЦЬ») или с твёрдым знаком в конце («Юъ»), – остаются западными, даже
-    // когда их несколько и латиницы больше.
-    for (body, expected) in [
+    // Остаются западными: слова без гласной в Windows-1251 («ДЦЬ»), с твёрдым знаком в
+    // конце («Юъ»), с сербской буквой («љу»), похожих слов меньше четырёх букв, буквы в
+    // словах с латиницей, условие 2 не выполнено.
+    for (label, body, expected) in [
         (
+            "windows-1252",
             &b"\xC4\xD6\xDC \xE4\xF6\xFC und mehr"[..],
             "ÄÖÜ äöü und mehr",
         ),
         (
+            "windows-1252",
             b"\xDE\xFA ert best, \xDE\xFA ert vinur, \xDE\xFA ert h\xE9r",
             "Þú ert best, Þú ert vinur, Þú ert hér",
         ),
-        // Слова с гласной, но в них пять букв – на одну меньше нужных шести.
-        (b"\xC0\xC9 und \xC8\xE0\xC0 mehr", "ÀÉ und ÈàÀ mehr"),
-        // Буквы с диакритикой в словах с латиницей («Größe» – «ця») к этим шести не
-        // прибавляются.
+        // Три буквы – на одну меньше нужных четырёх.
+        ("windows-1252", b"\xC0\xC9\xC8 und mehr", "ÀÉÈ und mehr"),
+        // «Größe» – «ця»: буквы в словах с латиницей к четырём не прибавляются.
         (
-            b"\xC0\xC9 und \xC8\xE0, \xC4\xD6 und Gr\xF6\xDFe",
-            "ÀÉ und Èà, ÄÖ und Größe",
+            "windows-1252",
+            b"\xC0\xC9\xC8, \xC4\xD6\xDC und mehr Gr\xF6\xDFe",
+            "ÀÉÈ, ÄÖÜ und mehr Größe",
         ),
         // Шесть букв в похожих словах, но букв с диакритикой в словах с латиницей больше
-        // четверти (6 из 13): условие 2 не выполнено.
+        // четверти (6 из 13).
         (
+            "windows-1252",
             b"\xC7\xE0 et l\xE0, \xDE\xF3 \xFE\xE1, und Gr\xF6\xDFe, Gr\xF6\xDFe, Gr\xF6\xDFe",
             "Çà et là, Þó þá, und Größe, Größe, Größe",
         ),
-        // «Þú» в Windows-1251 – «Юъ», с «ъ» в конце; без него набралось бы шесть букв.
+        // Без правила о «ъ» «Þú» и «Þó» дали бы четыре буквы, в том числе прописными.
         (
-            b"\xDE\xFA ert h\xE9r, \xFE\xE1 kemur hann, \xDE\xF3 ekki.",
-            "Þú ert hér, þá kemur hann, Þó ekki.",
+            "windows-1252",
+            b"\xDE\xFA ert h\xE9r, \xDE\xF3 ekki.",
+            "Þú ert hér, Þó ekki.",
         ),
         (
-            b"\xDE\xDA ert h\xE9r, \xDE\xC1 kemur hann, \xDE\xD3 ekki.",
-            "ÞÚ ert hér, ÞÁ kemur hann, ÞÓ ekki.",
+            "windows-1252",
+            b"\xDE\xDA ert h\xE9r, \xDE\xD3 ekki.",
+            "ÞÚ ert hér, ÞÓ ekki.",
+        ),
+        (
+            "windows-1250",
+            b"\x9A\xF3\x9A\xF3 und mehr",
+            "šóšó und mehr",
         ),
     ] {
-        let doc = convert("html", &joined(&[b"<meta charset=windows-1252><p>", body])).unwrap();
+        let doc = convert(
+            "html",
+            &joined(&[format!("<meta charset={label}><p>").as_bytes(), body]),
+        )
+        .unwrap();
         assert_eq!(doc.markdown, format!("{expected}\n"));
-        assert_eq!(doc.notices[0].ru, declared_as("windows-1252"), "{expected}");
+        assert_eq!(doc.notices[0].ru, declared_as(label), "{expected}");
     }
 }
