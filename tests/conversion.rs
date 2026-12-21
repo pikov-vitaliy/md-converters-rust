@@ -2327,6 +2327,102 @@ fn word_note_marks_stay_whole_next_to_emphasis_and_colons() {
 }
 
 #[test]
+fn note_mark_on_an_indented_code_line_keeps_its_colon() {
+    // Строка с отступом в четыре пробела вне списка – строка блока кода либо продолжение
+    // абзаца: определением сноски она не станет, а обратная косая черта была бы в коде
+    // видна. С отступом в три пробела определение по-прежнему возможно.
+    let note = odt_note("1", "<text:p>Note</text:p>");
+    let heading = |spaces: usize| {
+        odt(&format!(
+            r#"<text:h text:outline-level="1">Start<text:line-break/><text:line-break/><text:s text:c="{spaces}"/>{note}: text</text:h>"#
+        ))
+    };
+    let paragraph = |spaces: usize| {
+        odt(&format!(
+            r#"<text:p>Start&#13;&#13;<text:s text:c="{spaces}"/>{note}: text</text:p>"#
+        ))
+    };
+    let labels = |markdown: &str| {
+        preview::render(markdown)
+            .matches("footnote-definition-label")
+            .count()
+    };
+    for (data, expected, code) in [
+        (
+            heading(4),
+            "# Start\n\n    [^1]: text\n\n[^1]: Note\n",
+            "<pre><code>[^1]: text\n</code></pre>",
+        ),
+        (
+            paragraph(4),
+            "Start\n\n    [^1]: text\n\n[^1]: Note\n",
+            "<pre><code>[^1]: text\n</code></pre>",
+        ),
+        (
+            heading(7),
+            "# Start\n\n       [^1]: text\n\n[^1]: Note\n",
+            "<pre><code>   [^1]: text\n</code></pre>",
+        ),
+    ] {
+        let markdown = md("odt", &data);
+        assert_eq!(markdown, expected);
+        let shown = preview::render(&markdown);
+        assert!(shown.contains(code), "{shown}");
+        assert_eq!(labels(&markdown), 1, "{shown}");
+    }
+    for (data, expected) in [
+        (heading(3), "# Start\n\n   [^1]\\: text\n\n[^1]: Note\n"),
+        (paragraph(3), "Start\n\n   [^1]\\: text\n\n[^1]: Note\n"),
+    ] {
+        let markdown = md("odt", &data);
+        assert_eq!(markdown, expected);
+        let shown = preview::render(&markdown);
+        assert!(shown.contains("<p>[^1]: text</p>"), "{shown}");
+        assert_eq!(labels(&markdown), 1, "{shown}");
+    }
+    // То же в абзаце Word; знак табуляции равен отступу в четыре пробела.
+    let run = |text: &str| format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#);
+    let word = |style: &str, indent: &str| {
+        package(&[
+            (
+                "word/document.xml",
+                &word_xml(&format!(
+                    "<w:p>{style}{}<w:r><w:br/><w:br/></w:r>{}{}{}</w:p>",
+                    run("Start"),
+                    run(indent),
+                    note_ref("footnote", "1"),
+                    run(": text")
+                )),
+            ),
+            (
+                "word/footnotes.xml",
+                &notes_xml("footnote", &[("1", &note_para("footnote", "Note"))]),
+            ),
+        ])
+    };
+    assert_eq!(
+        md("docx", &word("", "    ")),
+        "Start\n\n    [^1]: text\n\n[^1]: Note\n"
+    );
+    assert_eq!(
+        md("docx", &word("", "\t")),
+        "Start\n\n\t[^1]: text\n\n[^1]: Note\n"
+    );
+    assert_eq!(labels("Start\n\n\t[^1]: text\n\n[^1]: Note\n"), 1);
+    assert_eq!(
+        md("docx", &word("", "   ")),
+        "Start\n\n   [^1]\\: text\n\n[^1]: Note\n"
+    );
+    // В пункте списка отступ отсчитывается от текста пункта: там такая строка осталась бы
+    // определением, поэтому двоеточие экранируется при любом отступе.
+    let bullet = r#"<w:pPr><w:pStyle w:val="ListBullet"/></w:pPr>"#;
+    let listed = md("docx", &word(bullet, "    "));
+    assert_eq!(listed, "- Start\n\n    [^1]\\: text\n\n[^1]: Note\n");
+    assert_eq!(labels(&listed), 1);
+    assert_eq!(labels("- Start\n\n    [^1]: text\n\n[^1]: Note\n"), 2);
+}
+
+#[test]
 fn word_emphasis_is_closed_before_a_blank_line_and_keeps_accents() {
     let bold = |text: &str| styled("<w:b/>", text);
     let plain = |text: &str| styled("", text);

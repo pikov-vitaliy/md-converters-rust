@@ -670,24 +670,34 @@ fn emphasize(spans: &[Span]) -> String {
 /// Строку, которая начинается с отметки сноски и двоеточия, Markdown прочитал бы
 /// как определение этой сноски. Обратная косая черта перед двоеточием оставляет
 /// его текстом. Проверяется каждая строка: внутри абзаца бывают переносы и пустые строки.
-fn guard_note_start(text: &str) -> String {
+/// Строка с отступом в четыре позиции и больше определением не станет: это строка блока
+/// кода или продолжение абзаца, и в коде черта была бы видна. В пункте списка (`listed`)
+/// отступ отсчитывается от текста пункта, поэтому там защита ставится при любом отступе.
+fn guard_note_start(text: &str, listed: bool) -> String {
     // Возврат каретки позже становится переводом строки.
-    text.split_inclusive(['\n', '\r']).map(guard_line).collect()
+    text.split_inclusive(['\n', '\r'])
+        .map(|line| guard_line(line, listed))
+        .collect()
 }
 
-fn guard_line(text: &str) -> String {
+fn guard_line(text: &str, listed: bool) -> String {
     let body = text.trim_start();
+    let lead = &text[..text.len() - body.len()];
+    // Знак табуляции доводит отступ до следующей позиции, кратной четырём.
+    let indent = lead.chars().fold(0, |column, c| match c {
+        ' ' => column + 1,
+        '\t' => column + 4 - column % 4,
+        _ => column,
+    });
     let marked = body
         .strip_prefix("[^")
         .and_then(|rest| rest.split_once(']'))
         .filter(|(label, tail)| {
             !label.is_empty() && label.bytes().all(|b| b.is_ascii_digit()) && tail.starts_with(':')
-        });
+        })
+        .filter(|_| listed || indent < 4);
     match marked {
-        Some((label, tail)) => {
-            let lead = &text[..text.len() - body.len()];
-            format!("{lead}[^{label}]\\{tail}")
-        }
+        Some((label, tail)) => format!("{lead}[^{label}]\\{tail}"),
         None => text.to_owned(),
     }
 }
@@ -835,8 +845,8 @@ fn word_paragraph(p: Node<'_, '_>, part: &WordPart<'_>, lists: &mut Lists) -> St
     if text.is_empty() {
         return String::new();
     }
-    let text = guard_note_start(text);
-    let text = text.as_str();
+    // Пункт списка узнаётся ниже, а заголовок пунктом не бывает.
+    let guarded = |listed: bool| guard_note_start(text, listed);
     let style_id = paragraph_property(p, "pStyle")
         .and_then(|n| attr(n, "val"))
         .unwrap_or("");
@@ -863,18 +873,22 @@ fn word_paragraph(p: Node<'_, '_>, part: &WordPart<'_>, lists: &mut Lists) -> St
             lists.restart_below(&Lists::key(num_pr));
         }
         lists.open.clear();
-        return format!("{} {text}", "#".repeat(depth.clamp(1, 6) as usize));
+        return format!(
+            "{} {}",
+            "#".repeat(depth.clamp(1, 6) as usize),
+            guarded(false)
+        );
     }
     let numbered = id.starts_with("listnumber") || label.starts_with("listnumber");
     let marker = if numbered { "1." } else { "-" };
     if let Some(num_pr) = paragraph_property(p, "numPr") {
-        return lists.item(info, num_pr, marker) + text;
+        return lists.item(info, num_pr, marker) + &guarded(true);
     }
     lists.open.clear();
     if id.starts_with("listbullet") || label.starts_with("listbullet") || numbered {
-        return format!("{marker} {text}");
+        return format!("{marker} {}", guarded(true));
     }
-    text.to_owned()
+    guarded(false)
 }
 
 /// Блоки части документа по порядку: абзацы и таблицы. Абзац надписи – отдельный блок
@@ -1311,9 +1325,13 @@ pub(super) fn open_document(data: &[u8]) -> Result<String> {
                 .and_then(|v| v.parse::<usize>().ok())
                 .unwrap_or(1)
                 .clamp(1, 6);
-            parts.push(format!("{} {}", "#".repeat(level), guard_note_start(&s)));
+            parts.push(format!(
+                "{} {}",
+                "#".repeat(level),
+                guard_note_start(&s, false)
+            ));
         } else {
-            parts.push(guard_note_start(&s));
+            parts.push(guard_note_start(&s, false));
         }
     }
     for (index, blocks) in text.notes.iter().enumerate() {
