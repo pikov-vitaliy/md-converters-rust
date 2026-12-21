@@ -11,15 +11,18 @@ pub fn excerpt(markdown: &str) -> &str {
     &markdown[..markdown.floor_char_boundary(MAX_PREVIEW.min(markdown.len()))]
 }
 
-pub fn render(markdown: &str) -> String {
-    // Без сносок разбор принимает короткое определение `[^1]: текст` за определение
-    // ссылки и не показывает его.
-    let options = Options::ENABLE_TABLES
+/// Разметка Markdown, которую понимает программа. Без сносок разбор принимает короткое
+/// определение `[^1]: текст` за определение ссылки и не показывает его.
+pub(crate) fn dialect() -> Options {
+    Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_FOOTNOTES;
+        | Options::ENABLE_FOOTNOTES
+}
+
+pub fn render(markdown: &str) -> String {
     let mut nesting = Nesting::default();
-    let events = Parser::new_ext(excerpt(markdown), options)
+    let events = Parser::new_ext(excerpt(markdown), dialect())
         .flat_map(|event| {
             let one = |event| [Some(event), None, None];
             match event {

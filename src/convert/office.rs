@@ -4,6 +4,7 @@ use crate::locale::Topic;
 use crate::locale::{Language, Message};
 use calamine::{Data, Reader, open_workbook_auto_from_rs};
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
+use pulldown_cmark::{Event, Parser, Tag};
 use roxmltree::{Document, Node, NodeId};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -667,39 +668,66 @@ fn emphasize(spans: &[Span]) -> String {
     out
 }
 
+/// Знак на месте обратной косой черты, пока документ собирается. В тексте XML его
+/// не бывает, поэтому с текстом документа он не совпадёт.
+const GUARD: char = '\u{1}';
+
 /// Строку, которая начинается с отметки сноски и двоеточия, Markdown прочитал бы
 /// как определение этой сноски. Обратная косая черта перед двоеточием оставляет
 /// его текстом. Проверяется каждая строка: внутри абзаца бывают переносы и пустые строки.
-/// Строка с отступом в четыре позиции и больше определением не станет: это строка блока
-/// кода или продолжение абзаца, и в коде черта была бы видна. В пункте списка (`listed`)
-/// отступ отсчитывается от текста пункта, поэтому там защита ставится при любом отступе.
-fn guard_note_start(text: &str, listed: bool) -> String {
+/// Сначала на её месте ставится [`GUARD`]: нужна ли черта, видно только в готовом
+/// документе, это решает [`settle_guards`].
+fn guard_note_start(text: &str) -> String {
     // Возврат каретки позже становится переводом строки.
-    text.split_inclusive(['\n', '\r'])
-        .map(|line| guard_line(line, listed))
-        .collect()
+    text.split_inclusive(['\n', '\r']).map(guard_line).collect()
 }
 
-fn guard_line(text: &str, listed: bool) -> String {
+fn guard_line(text: &str) -> String {
     let body = text.trim_start();
-    let lead = &text[..text.len() - body.len()];
-    // Знак табуляции доводит отступ до следующей позиции, кратной четырём.
-    let indent = lead.chars().fold(0, |column, c| match c {
-        ' ' => column + 1,
-        '\t' => column + 4 - column % 4,
-        _ => column,
-    });
     let marked = body
         .strip_prefix("[^")
         .and_then(|rest| rest.split_once(']'))
         .filter(|(label, tail)| {
             !label.is_empty() && label.bytes().all(|b| b.is_ascii_digit()) && tail.starts_with(':')
-        })
-        .filter(|_| listed || indent < 4);
+        });
     match marked {
-        Some((label, tail)) => format!("{lead}[^{label}]\\{tail}"),
+        Some((label, tail)) => {
+            let lead = &text[..text.len() - body.len()];
+            format!("{lead}[^{label}]{GUARD}{tail}")
+        }
         None => text.to_owned(),
     }
+}
+
+/// В строке блока кода обратная косая черта была бы видна, а определением сноски такая
+/// строка не станет: блок кода задают отступ или ограждение, а не текст строки. Где в
+/// готовом документе блоки кода, знает только разбор Markdown: тот же отступ в пункте
+/// списка даёт абзац, а не код. В блоке кода защита убирается, в остальных местах
+/// становится обратной косой чертой.
+fn settle_guards(markdown: String) -> String {
+    if !markdown.contains(GUARD) {
+        return markdown;
+    }
+    // Замена той же длины: места в разобранном тексте совпадают с местами в исходном.
+    let escaped = markdown.replace(GUARD, "\\");
+    let mut code = Parser::new_ext(&escaped, crate::preview::dialect())
+        .into_offset_iter()
+        .filter(|(event, _)| matches!(event, Event::Start(Tag::CodeBlock(_))))
+        .map(|(_, range)| range)
+        .peekable();
+    let mut out = String::with_capacity(markdown.len());
+    for (at, ch) in markdown.char_indices() {
+        if ch != GUARD {
+            out.push(ch);
+            continue;
+        }
+        // Блоки кода идут по порядку и не пересекаются.
+        while code.next_if(|range| range.end <= at).is_some() {}
+        if code.peek().is_none_or(|range| !range.contains(&at)) {
+            out.push('\\');
+        }
+    }
+    out
 }
 
 /// Содержимое абзаца без содержимого вложенных в него абзацев надписи.
@@ -845,8 +873,8 @@ fn word_paragraph(p: Node<'_, '_>, part: &WordPart<'_>, lists: &mut Lists) -> St
     if text.is_empty() {
         return String::new();
     }
-    // Пункт списка узнаётся ниже, а заголовок пунктом не бывает.
-    let guarded = |listed: bool| guard_note_start(text, listed);
+    let text = guard_note_start(text);
+    let text = text.as_str();
     let style_id = paragraph_property(p, "pStyle")
         .and_then(|n| attr(n, "val"))
         .unwrap_or("");
@@ -873,22 +901,18 @@ fn word_paragraph(p: Node<'_, '_>, part: &WordPart<'_>, lists: &mut Lists) -> St
             lists.restart_below(&Lists::key(num_pr));
         }
         lists.open.clear();
-        return format!(
-            "{} {}",
-            "#".repeat(depth.clamp(1, 6) as usize),
-            guarded(false)
-        );
+        return format!("{} {text}", "#".repeat(depth.clamp(1, 6) as usize));
     }
     let numbered = id.starts_with("listnumber") || label.starts_with("listnumber");
     let marker = if numbered { "1." } else { "-" };
     if let Some(num_pr) = paragraph_property(p, "numPr") {
-        return lists.item(info, num_pr, marker) + &guarded(true);
+        return lists.item(info, num_pr, marker) + text;
     }
     lists.open.clear();
     if id.starts_with("listbullet") || label.starts_with("listbullet") || numbered {
-        return format!("{marker} {}", guarded(true));
+        return format!("{marker} {text}");
     }
-    guarded(false)
+    text.to_owned()
 }
 
 /// Блоки части документа по порядку: абзацы и таблицы. Абзац надписи – отдельный блок
@@ -938,7 +962,7 @@ pub(super) fn word(data: &[u8]) -> Result<String> {
     for (index, key) in part.cited.borrow().order.iter().enumerate() {
         blocks.push(note_definition(index + 1, &info.notes[key]));
     }
-    Ok(blocks.join("\n\n"))
+    Ok(settle_guards(blocks.join("\n\n")))
 }
 
 fn slide_paths(zip: &mut Package<'_>) -> Result<Vec<String>> {
@@ -1325,19 +1349,15 @@ pub(super) fn open_document(data: &[u8]) -> Result<String> {
                 .and_then(|v| v.parse::<usize>().ok())
                 .unwrap_or(1)
                 .clamp(1, 6);
-            parts.push(format!(
-                "{} {}",
-                "#".repeat(level),
-                guard_note_start(&s, false)
-            ));
+            parts.push(format!("{} {}", "#".repeat(level), guard_note_start(&s)));
         } else {
-            parts.push(guard_note_start(&s, false));
+            parts.push(guard_note_start(&s));
         }
     }
     for (index, blocks) in text.notes.iter().enumerate() {
         parts.push(note_definition(index + 1, blocks));
     }
-    Ok(parts.join("\n\n"))
+    Ok(settle_guards(parts.join("\n\n")))
 }
 
 // Имя главы или её идентификатор в уведомлении: не длиннее этого числа знаков.

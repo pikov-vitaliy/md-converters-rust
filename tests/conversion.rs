@@ -2413,13 +2413,81 @@ fn note_mark_on_an_indented_code_line_keeps_its_colon() {
         md("docx", &word("", "   ")),
         "Start\n\n   [^1]\\: text\n\n[^1]: Note\n"
     );
-    // В пункте списка отступ отсчитывается от текста пункта: там такая строка осталась бы
-    // определением, поэтому двоеточие экранируется при любом отступе.
+    // В пункте списка отступ отсчитывается от текста пункта: строка с четырьмя пробелами
+    // осталась бы там определением, и двоеточие экранируется. С шестью пробелами это
+    // уже строка кода внутри пункта.
     let bullet = r#"<w:pPr><w:pStyle w:val="ListBullet"/></w:pPr>"#;
     let listed = md("docx", &word(bullet, "    "));
     assert_eq!(listed, "- Start\n\n    [^1]\\: text\n\n[^1]: Note\n");
     assert_eq!(labels(&listed), 1);
     assert_eq!(labels("- Start\n\n    [^1]: text\n\n[^1]: Note\n"), 2);
+    let listed = md("docx", &word(bullet, "      "));
+    assert_eq!(listed, "- Start\n\n      [^1]: text\n\n[^1]: Note\n");
+    assert_eq!(labels(&listed), 1);
+    // Пункт списка бывает и набран знаками в обычном абзаце, в том числе в предыдущем.
+    let typed = |start: &str, indent: &str| {
+        package(&[
+            (
+                "word/document.xml",
+                &word_xml(&format!(
+                    "<w:p>{}<w:r><w:br/><w:br/></w:r>{}{}{}</w:p>",
+                    run(start),
+                    run(indent),
+                    note_ref("footnote", "1"),
+                    run(": text")
+                )),
+            ),
+            (
+                "word/footnotes.xml",
+                &notes_xml("footnote", &[("1", &note_para("footnote", "Note"))]),
+            ),
+        ])
+    };
+    for start in ["- Start", "1. Start", "* Start"] {
+        let markdown = md("docx", &typed(start, "    "));
+        assert_eq!(
+            markdown,
+            format!("{start}\n\n    [^1]\\: text\n\n[^1]: Note\n")
+        );
+        assert_eq!(labels(&markdown), 1, "{start}");
+    }
+    let markdown = md(
+        "odt",
+        &odt(&format!(
+            r#"<text:p>- item</text:p><text:p><text:s text:c="4"/>{note}: text</text:p>"#
+        )),
+    );
+    assert_eq!(markdown, "- item\n\n    [^1]\\: text\n\n[^1]: Note\n");
+    assert_eq!(labels(&markdown), 1);
+    // Строка внутри набранного ограждения – тоже код.
+    let fenced = package(&[
+        (
+            "word/document.xml",
+            &word_xml(&format!(
+                "<w:p>{}<w:r><w:br/></w:r>{}{}<w:r><w:br/></w:r>{}</w:p>",
+                run("```"),
+                note_ref("footnote", "1"),
+                run(": text"),
+                run("```")
+            )),
+        ),
+        (
+            "word/footnotes.xml",
+            &notes_xml("footnote", &[("1", &note_para("footnote", "Note"))]),
+        ),
+    ]);
+    let markdown = md("docx", &fenced);
+    assert_eq!(markdown, "```\n[^1]: text\n```\n\n[^1]: Note\n");
+    assert_eq!(labels(&markdown), 1);
+    assert!(preview::render(&markdown).contains("<pre><code>[^1]: text\n</code></pre>"));
+    // Пока документ собирается, место защиты отмечено управляющим знаком U+0001.
+    // Из текста документа он прийти не может: XML такого знака не допускает.
+    for body in ["a\u{1}b", "a&#1;b"] {
+        let error = convert("docx", &docx(&para(body))).unwrap_err();
+        assert_eq!(error.ru, "Внутренняя разметка документа повреждена.");
+        let error = convert("odt", &odt(&format!("<text:p>{body}</text:p>"))).unwrap_err();
+        assert_eq!(error.ru, "Внутренняя разметка документа повреждена.");
+    }
 }
 
 #[test]
