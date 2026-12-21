@@ -2047,6 +2047,203 @@ fn odt_note_text_counts_towards_the_size_limit() {
     );
 }
 
+#[test]
+fn word_edge_cases_found_in_review_keep_their_shape() {
+    let run = |text: &str| format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#);
+    let blank_note = r#"<w:p><w:r><w:t xml:space="preserve"> </w:t></w:r></w:p>"#;
+    let noted = |kind: &str| {
+        let body = format!(
+            "<w:p>{}{}{}{}</w:p>",
+            run("A"),
+            note_ref(kind, "1"),
+            run("B"),
+            note_ref(kind, "2")
+        );
+        let notes = notes_xml(kind, &[("1", blank_note), ("2", &note_para(kind, "Real"))]);
+        package(&[
+            ("word/document.xml", &word_xml(&body)),
+            (&format!("word/{kind}s.xml"), &notes),
+        ])
+    };
+    let numbered = |body: &str| {
+        package(&[
+            ("word/document.xml", &word_xml(body)),
+            ("word/numbering.xml", NUMBERING),
+        ])
+    };
+    let branch_cell = format!(
+        r#"<mc:AlternateContent><mc:Choice Requires="x">{}</mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>"#,
+        cell("A"),
+        spanned("2", "Old")
+    );
+    expect_all(
+        "docx",
+        &[
+            (
+                "сноска без текста не получает ни отметки, ни номера",
+                noted("footnote"),
+                "AB[^1]\n\n[^1]: Real\n",
+            ),
+            (
+                "концевая сноска без текста не получает ни отметки, ни номера",
+                noted("endnote"),
+                "AB[^1]\n\n[^1]: Real\n",
+            ),
+            (
+                "выключенное полужирное начертание закрывает выделение",
+                docx(&format!(
+                    "<w:p>{}{}</w:p>",
+                    styled("<w:b/>", "Bold"),
+                    styled(r#"<w:b w:val="0"/>"#, "Normal")
+                )),
+                "**Bold**Normal\n",
+            ),
+            (
+                "выключенный курсив: false и off",
+                docx(&format!(
+                    "<w:p>{}{}{}{}</w:p>",
+                    styled("<w:i/>", "It"),
+                    styled(r#"<w:i w:val="false"/>"#, "al "),
+                    styled(r#"<w:i w:val="true"/>"#, "ic"),
+                    styled(r#"<w:i w:val="off"/>"#, "s")
+                )),
+                "*It*al *ic*s\n",
+            ),
+            (
+                "пункт другого списка не обнуляет счётчик",
+                numbered(&[item(3, 1, "A"), item(1, 0, "B"), item(3, 1, "C")].concat()),
+                "1. A\n\n1. B\n\n   2. C\n",
+            ),
+            (
+                "нумерованный заголовок другого списка не обнуляет счётчик",
+                numbered(&format!(
+                    r#"{}<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Title</w:t></w:r></w:p>{}"#,
+                    item(3, 1, "A"),
+                    item(3, 1, "C")
+                )),
+                "1. A\n\n# Title\n\n2. C\n",
+            ),
+            (
+                "начертание надписи не переходит на текст того же фрагмента",
+                docx(&format!(
+                    "<w:p><w:r><w:t>A</w:t>{}</w:r></w:p>",
+                    vml_box("<w:p><w:r><w:rPr><w:b/><w:i/></w:rPr><w:t>BOX</w:t></w:r></w:p>")
+                )),
+                "A\n\n***BOX***\n",
+            ),
+            (
+                "ячейка из невыбранной ветви не занимает столбец",
+                docx(&format!(
+                    "<w:tbl>{}<w:tr>{branch_cell}{}</w:tr></w:tbl>",
+                    row("", &[cell("H1"), cell("H2")]),
+                    cell("B")
+                )),
+                "| H1 | H2 |\n| --- | --- |\n| A | B |\n",
+            ),
+            (
+                "две строки в одном элементе управления содержимым",
+                docx(&format!(
+                    "<w:tbl>{}<w:sdt><w:sdtContent>{}{}</w:sdtContent></w:sdt>{}</w:tbl>",
+                    row("", &[cell("H")]),
+                    row("", &[cell("X")]),
+                    row("", &[cell("Y")]),
+                    row("", &[cell("Z")]),
+                )),
+                "| H |\n| --- |\n| X |\n| Y |\n| Z |\n",
+            ),
+            (
+                "ячейка на три столбца",
+                docx(&format!(
+                    "<w:tbl>{}{}{}</w:tbl>",
+                    row("", &[cell("H1"), cell("H2"), cell("H3"), cell("H4")]),
+                    row("", &[spanned("3", "ABC"), cell("D")]),
+                    row(
+                        r#"<w:trPr><w:gridBefore w:val="1"/></w:trPr>"#,
+                        &[spanned("2", "EF"), cell("G")]
+                    ),
+                )),
+                "| H1 | H2 | H3 | H4 |\n| --- | --- | --- | --- |\n| ABC |  |  | D |\n|  | EF |  | G |\n",
+            ),
+            (
+                "неразрывный дефис отдельным фрагментом",
+                docx(
+                    "<w:p><w:r><w:t>A</w:t></w:r><w:r><w:noBreakHyphen/></w:r><w:r><w:t>B</w:t></w:r></w:p>",
+                ),
+                "A\u{2011}B\n",
+            ),
+            (
+                "неразрывный дефис перед текстом своего фрагмента",
+                docx(
+                    "<w:p><w:r><w:t>из</w:t></w:r><w:r><w:noBreakHyphen/><w:t>за</w:t></w:r></w:p>",
+                ),
+                "из\u{2011}за\n",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn slide_notes_leave_out_header_footer_and_date_placeholders() {
+    let notes = notes_part(
+        &[
+            placeholder("hdr", &slide_para("Header")),
+            placeholder("dt", &slide_para("Date")),
+            placeholder("body", &slide_para("Body")),
+            placeholder("ftr", &slide_para("Footer")),
+            placeholder("sldNum", &slide_para("7")),
+        ]
+        .concat(),
+    );
+    let deck = deck_with(
+        &[shape(&slide_para("Текст"))],
+        &[
+            (
+                "ppt/slides/_rels/slide1.xml.rels",
+                relationships(&[("notesSlide", "../notesSlides/notesSlide1.xml")]),
+            ),
+            ("ppt/notesSlides/notesSlide1.xml", notes),
+        ],
+    );
+    assert_eq!(
+        md("pptx", &deck),
+        "## Slide 1\n\nТекст\n\n### Notes\n\nBody\n"
+    );
+}
+
+#[test]
+fn odt_skips_deleted_headings_and_headings_inside_comments() {
+    let deleted = r#"<text:tracked-changes><text:changed-region text:id="ct1"><text:deletion><office:change-info><dc:creator>A</dc:creator><dc:date>2026-01-01T00:00:00</dc:date></office:change-info><text:h text:outline-level="1">Old</text:h></text:deletion></text:changed-region></text:tracked-changes><text:p><text:change text:change-id="ct1"/>New</text:p>"#;
+    let comment = r#"<text:p>A<office:annotation><dc:creator>AUTHOR</dc:creator><text:h text:outline-level="1">Old</text:h></office:annotation>B</text:p>"#;
+    let note = format!(
+        "<text:p>A{}B</text:p>",
+        odt_note("1", r#"<text:h text:outline-level="2">Head</text:h>"#)
+    );
+    expect_all(
+        "odt",
+        &[
+            ("удалённый заголовок", odt(deleted), "New\n"),
+            ("заголовок в примечании", odt(comment), "AB\n"),
+            (
+                "заголовок в сноске остаётся в сноске",
+                odt(&note),
+                "A[^1]B\n\n[^1]: Head\n",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn preview_shows_markup_in_note_labels_as_text() {
+    assert_eq!(
+        preview::render("A[^<i>]\n\n[^<i>]: Note\n"),
+        "<p>A[^&lt;i&gt;]</p>\n<div class=\"footnote-definition\"><span class=\"footnote-definition-label\">[^&lt;i&gt;]</span>\n<p>Note</p>\n</div>\n"
+    );
+    assert_eq!(
+        preview::render("A[^a&\"b]\n\n[^a&\"b]: Note\n"),
+        "<p>A[^a&amp;\"b]</p>\n<div class=\"footnote-definition\"><span class=\"footnote-definition-label\">[^a&amp;\"b]</span>\n<p>Note</p>\n</div>\n"
+    );
+}
+
 /// «Привет» в KOI8-R.
 const KOI8_HELLO: &[u8] = b"\xF0\xD2\xC9\xD7\xC5\xD4";
 
