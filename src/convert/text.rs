@@ -454,6 +454,68 @@ fn table_rows(table: &Node<'_>, visit: &mut dyn FnMut(&Node<'_>, usize)) {
     }
 }
 
+// Сколько ячеек запишет библиотека (htmd 0.8, обработчик таблиц), если таблица
+// становится у неё таблицей Markdown. Строка заголовка – первая строка с <th> либо
+// строка <thead>, остальные строки дают свои <td>, строка без них пропускается. Каждая
+// строка дополняется до самой широкой, строка заголовка есть всегда. Таблица без <th>
+// и <thead> выводится текстом, ячеек у неё нет. Считается до вывода: дополненная
+// таблица бывает в тысячи раз больше страницы.
+fn library_table_cells(table: &Node<'_>) -> usize {
+    fn has_headers(node: &Node<'_>) -> bool {
+        node.children().iter().any(|child| {
+            named(&child, &["th", "thead"]) || (!named(&child, &["table"]) && has_headers(&child))
+        })
+    }
+    if !has_headers(table) {
+        return 0;
+    }
+    let count = |row: &Node<'_>, name: &str| {
+        row.children()
+            .iter()
+            .filter(|cell| named(cell, &[name]))
+            .count()
+    };
+    let mut header: Option<usize> = None;
+    let mut has_thead = false;
+    let (mut rows, mut widest) = (0usize, 0usize);
+    let mut body_row = |row: &Node<'_>, header: &mut Option<usize>, has_thead: &mut bool| {
+        let headers = count(row, "th");
+        if !*has_thead && header.is_none() && rows == 0 && headers > 0 {
+            *header = Some(headers);
+            *has_thead = true;
+            return;
+        }
+        let cells = count(row, "td");
+        if cells > 0 {
+            rows += 1;
+            widest = widest.max(cells);
+        }
+    };
+    for child in table.children().iter() {
+        if named(&child, &["thead"]) {
+            has_thead = true;
+            let rows_of_head = child.children();
+            let first = rows_of_head.iter().find(|row| named(row, &["tr"]));
+            let row = first.as_ref().unwrap_or(&child);
+            let headers = count(row, "th");
+            header = Some(if headers > 0 {
+                headers
+            } else {
+                count(row, "td")
+            });
+        } else if named(&child, &["tbody", "tfoot"]) {
+            for row in child.children().iter().filter(|row| named(row, &["tr"])) {
+                body_row(&row, &mut header, &mut has_thead);
+            }
+        } else if named(&child, &["tr"]) {
+            body_row(&child, &mut header, &mut has_thead);
+        }
+    }
+    widest
+        .max(header.unwrap_or(0))
+        .saturating_mul(rows.saturating_add(1))
+}
+
 // Число из colspan или rowspan. Пустое и неверное значение – одна ячейка,
 // нулевое – значение `zero`: rowspan="0" тянется до конца своей группы строк.
 fn span(cell: &Node<'_>, name: &str, zero: usize, most: usize) -> usize {
@@ -505,6 +567,10 @@ fn row_header_table(
         }
     });
     if !row_headers {
+        if library_table_cells(element.node) > MAX_CELLS {
+            oversized.store(true, Ordering::Relaxed);
+            return Some(String::new().into());
+        }
         return handlers.fallback(element);
     }
     // Сетка таблицы: ячейки стоят в своих столбцах с учётом colspan и rowspan.

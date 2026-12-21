@@ -22,7 +22,26 @@ pub(crate) fn dialect() -> Options {
 
 pub fn render(markdown: &str) -> String {
     let mut nesting = Nesting::default();
-    let events = Parser::new_ext(excerpt(markdown), dialect())
+    let text = excerpt(markdown);
+    let mut padding = false;
+    let events = Parser::new_ext(text, dialect())
+        .into_offset_iter()
+        .filter_map(|(event, range)| match event {
+            // Короткую строку таблицы разбор дополняет пустыми ячейками до ширины
+            // заголовка. В тексте их нет: они стоят на конце строки, после её перевода.
+            // Строка заголовка в 1000 столбцов дала бы окну по 1000 ячеек на каждую строку.
+            Event::Start(Tag::TableCell)
+                if range.is_empty()
+                    && range.start > 0
+                    && (range.start == text.len()
+                        || matches!(text.as_bytes()[range.start - 1], b'\n' | b'\r')) =>
+            {
+                padding = true;
+                None
+            }
+            Event::End(TagEnd::TableCell) if std::mem::take(&mut padding) => None,
+            event => Some(event),
+        })
         .flat_map(|event| {
             let one = |event| [Some(event), None, None];
             match event {

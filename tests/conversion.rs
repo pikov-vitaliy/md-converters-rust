@@ -4318,6 +4318,55 @@ fn xhtml_and_xml_take_the_encoding_only_from_the_xml_declaration() {
 }
 
 #[test]
+fn html_table_written_by_the_library_keeps_the_cell_limit() {
+    // Строка заголовка из одной ячейки и строки данных по 500 ячеек: библиотека дополняет
+    // заголовок до 500 столбцов. С 499 строками данных выводится ровно 250 000 ячеек.
+    let page = |rows: usize| {
+        let row = format!("<tr>{}</tr>", "<td>x</td>".repeat(500));
+        format!("<table><tr><th>A</th></tr>{}</table>", row.repeat(rows))
+    };
+    let markdown = md("html", page(499).as_bytes());
+    let lines: Vec<&str> = markdown.lines().filter(|l| l.starts_with('|')).collect();
+    // Заголовок, разделитель и 499 строк данных по 500 ячеек.
+    assert_eq!(lines.len(), 501);
+    assert!(lines.iter().all(|line| line.matches('|').count() == 501));
+    let error = convert("html", page(500).as_bytes()).unwrap_err();
+    assert_eq!(
+        error.ru,
+        "Таблица слишком велика. Разделите её на несколько частей."
+    );
+    assert_eq!(error.topic, Some(Topic::Limits));
+    // Таблица без заголовков в библиотеке таблицей не становится: предел к ней не относится.
+    let plain = format!(
+        "<table>{}</table>",
+        format!("<tr>{}</tr>", "<td>x</td>".repeat(500)).repeat(501)
+    );
+    assert!(convert("html", plain.as_bytes()).is_ok());
+}
+
+#[test]
+fn preview_does_not_add_cells_the_markdown_lacks() {
+    // R4-02: заголовок в 1001 столбец и 250 строк по две ячейки. Разбор Markdown дополнил бы
+    // строки до ширины заголовка: 251 251 ячейка в окне вместо 1501 записанной.
+    let markdown = format!(
+        "| {} |\n|{}\n{}",
+        vec!["h"; 1001].join(" | "),
+        " --- |".repeat(1001),
+        "| k | v |\n".repeat(250)
+    );
+    let started = std::time::Instant::now();
+    let html = preview::render(&markdown);
+    let spent = started.elapsed();
+    assert_eq!(html.matches("<th>").count(), 1001);
+    assert_eq!(html.matches("<td>").count(), 500);
+    assert!(spent.as_secs_f64() < 1.0, "{spent:?}");
+    // Записанные пустые ячейки остаются, в том числе без пробела и в последней строке.
+    let html = preview::render("| a | b | c |\n| --- | --- | --- |\n| 1 |  | 3 |\n|| 2 |");
+    assert_eq!(html.matches("<td>").count(), 5, "{html}");
+    assert!(html.contains("<td></td><td>3</td>"), "{html}");
+}
+
+#[test]
 fn xml_comments_in_xhtml_never_become_text() {
     // XHTML разбирается как HTML, а там в заголовке страницы комментарий – просто текст:
     // его конец попадал в документ.
