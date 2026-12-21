@@ -15,6 +15,11 @@ pub fn suggested_name(path: &Path) -> String {
 }
 
 pub fn save_new(requested: &Path, content: &str) -> io::Result<PathBuf> {
+    save_with(requested, |file| file.write_all(content.as_bytes()))
+}
+
+/// Picks a free name next to `requested` and fills the new file with `write`.
+fn save_with(requested: &Path, write: impl Fn(&mut File) -> io::Result<()>) -> io::Result<PathBuf> {
     let name = requested.file_stem().ok_or(io::ErrorKind::InvalidInput)?;
     let parent = requested.parent().ok_or(io::ErrorKind::InvalidInput)?;
     for index in 1..=10_000 {
@@ -23,7 +28,7 @@ pub fn save_new(requested: &Path, content: &str) -> io::Result<PathBuf> {
         } else {
             parent.join(format!("{} ({index}).md", name.to_string_lossy()))
         };
-        match write_or_remove(&path, |file| file.write_all(content.as_bytes())) {
+        match write_or_remove(&path, &write) {
             Ok(written) => return written.map(|()| path),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
@@ -219,6 +224,47 @@ mod tests {
 
         fs::remove_file(new).unwrap();
         fs::remove_file(old).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn saving_reports_a_failed_write_and_leaves_no_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "md-save-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let requested = dir.join("report.md");
+        let failing = |file: &mut File| {
+            file.write_all(b"partial")?;
+            file.sync_all()?;
+            Err(io::Error::other("the disk is full"))
+        };
+
+        // The name is free: the file is created, the write fails, nothing is left.
+        let error = save_with(&requested, failing).unwrap_err();
+        assert_eq!(error.to_string(), "the disk is full");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+
+        // The name is taken: the next name is tried, and the existing file stays as it was.
+        fs::write(&requested, "old text").unwrap();
+        let error = save_with(&requested, failing).unwrap_err();
+        assert_eq!(error.to_string(), "the disk is full");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(fs::read_to_string(&requested).unwrap(), "old text");
+
+        // The same call with a write that succeeds returns the new name.
+        let saved = save_new(&requested, "new text").unwrap();
+        assert_eq!(saved, dir.join("report (2).md"));
+        assert_eq!(fs::read_to_string(&saved).unwrap(), "new text");
+        assert_eq!(fs::read_to_string(&requested).unwrap(), "old text");
+
+        fs::remove_file(saved).unwrap();
+        fs::remove_file(requested).unwrap();
         fs::remove_dir(dir).unwrap();
     }
 }
