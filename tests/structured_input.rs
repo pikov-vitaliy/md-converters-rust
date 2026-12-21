@@ -595,3 +595,44 @@ fn error_location_counts_characters_on_the_correct_line() {
         );
     }
 }
+
+#[test]
+fn table_cell_limit_is_exact() {
+    // 500 rows of 500 cells: exactly 250,000 cells.
+    let row = format!("{}\n", vec!["1"; 500].join(","));
+    let full = row.repeat(500);
+    let line = format!("|{}\n", " 1 |".repeat(500));
+    let rule = format!("|{}\n", " --- |".repeat(500));
+    let doc = convert("csv", full.as_bytes()).unwrap();
+    assert_eq!(doc.markdown.len(), 1_004_002);
+    assert!(doc.markdown == format!("{line}{rule}{}", line.repeat(499)));
+    assert!(doc.notices.is_empty());
+
+    // One more row with a single cell: 250,001 cells.
+    let error = convert("csv", (full + "1\n").as_bytes()).unwrap_err();
+    assert_eq!(error.en, "The table exceeds 250,000 cells.");
+    assert_eq!(error.ru, "В таблице больше 250 000 ячеек.");
+    assert_eq!(error.topic, Some(Topic::Limits));
+
+    // A table is as wide as its widest row. 500 rows under a heading of 500 cells take
+    // 250,000 cells of the result, even though the file names only 999 of them.
+    let short = "1\n".repeat(499);
+    let wide = format!("{}\n{short}", vec!["1"; 500].join(","));
+    let doc = convert("csv", wide.as_bytes()).unwrap();
+    let rest = format!("| 1 |{}\n", "  |".repeat(499));
+    assert_eq!(doc.markdown.len(), 755_001);
+    assert!(doc.markdown == format!("{line}{rule}{}", rest.repeat(499)));
+
+    // With 501 cells in the heading the same rows would take 250,500.
+    let wider = format!("{}\n{short}", vec!["1"; 501].join(","));
+    let error = convert("csv", wider.as_bytes()).unwrap_err();
+    assert_eq!(
+        error.en,
+        "The table is too large. Split it into smaller parts."
+    );
+    assert_eq!(
+        error.ru,
+        "Таблица слишком велика. Разделите её на несколько частей."
+    );
+    assert_eq!(error.topic, Some(Topic::Limits));
+}
