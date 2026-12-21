@@ -103,9 +103,11 @@ const SEPARATORS: [char; 3] = [',', ';', '\t'];
 // Сколько следующих записей с данными просматриваем, когда первая неоднозначна.
 const SAMPLE: usize = 64;
 
-// Одна запись CSV: число разделителей вне кавычек, есть ли данные, границы в тексте.
+// Одна запись CSV: число разделителей вне кавычек, сколько из них с пробелом после,
+// есть ли данные, границы в тексте.
 struct Record {
     counts: [usize; 3],
+    spaced: [usize; 3],
     has_data: bool,
     start: usize,
     end: usize,
@@ -120,6 +122,7 @@ fn records(input: &str) -> impl Iterator<Item = Record> + '_ {
         }
         let mut record = Record {
             counts: [0; 3],
+            spaced: [0; 3],
             has_data: false,
             start: chars.peek().map_or(input.len(), |(at, _)| *at),
             end: input.len(),
@@ -145,6 +148,7 @@ fn records(input: &str) -> impl Iterator<Item = Record> + '_ {
                 start = false;
             } else if let Some(index) = SEPARATORS.iter().position(|sep| *sep == ch) {
                 record.counts[index] += 1;
+                record.spaced[index] += usize::from(chars.peek().is_some_and(|(_, c)| *c == ' '));
                 start = true;
             } else {
                 record.has_data |= !ch.is_whitespace();
@@ -206,15 +210,22 @@ fn detect_separator(input: &str) -> (u8, bool) {
         // Запятая и точка с запятой: так Excel сохраняет числа с десятичной запятой.
         // Запятая есть хотя бы в одной из этих записей, поэтому при успехе проверки
         // в них найдётся хотя бы одно такое число.
-        [0, 1] => rest
-            .iter()
-            .all(|record| {
-                record.counts[1] == first.counts[1]
-                    && input[record.start..record.end]
-                        .split(';')
-                        .all(|field| decimal_comma(field) != Some(false))
-            })
-            .then_some(b';'),
+        [0, 1] => {
+            let even = rest
+                .iter()
+                .all(|record| record.counts[1] == first.counts[1]);
+            let decimal = rest.iter().all(|record| {
+                input[record.start..record.end]
+                    .split(';')
+                    .all(|field| decimal_comma(field) != Some(false))
+            });
+            // После каждой запятой пробел, после точки с запятой – нет: запятая здесь –
+            // знак препинания в тексте («Иванов, Иван;инженер»).
+            let prose = std::iter::once(&first)
+                .chain(&rest)
+                .all(|record| record.spaced[0] == record.counts[0] && record.spaced[1] == 0);
+            (even && (decimal || prose)).then_some(b';')
+        }
         _ => None,
     };
     match chosen {

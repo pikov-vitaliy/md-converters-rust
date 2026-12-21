@@ -276,6 +276,28 @@ fn csv_semicolons_win_over_decimal_commas() {
 }
 
 #[test]
+fn csv_commas_followed_by_spaces_do_not_make_the_separator_doubtful() {
+    // Ухудшение 5: в каждой записи после каждой запятой пробел – это знак препинания
+    // в тексте, а точек с запятой во всех записях поровну.
+    let input = "Иванов, Иван Иванович;инженер\nПетров, Пётр;техник\n";
+    assert_eq!(
+        markdown("csv", input),
+        "| Иванов, Иван Иванович | инженер |\n| --- | --- |\n| Петров, Пётр | техник |\n"
+    );
+    assert!(!guessed(input));
+    for input in [
+        // Одна запятая без пробела.
+        "Иванов, Иван;инженер\nПетров,Пётр;техник\n",
+        // Точек с запятой в записях не поровну.
+        "a, b;c\nx, y;z;w\n",
+        // После точки с запятой тоже пробел.
+        "a, b; c\nx, y; z\n",
+    ] {
+        assert!(guessed(input), "{input:?}");
+    }
+}
+
+#[test]
 fn csv_separator_absent_from_data_rows_is_dropped() {
     let input = "id,note;details\n1,red\n2,blue\n";
     assert_eq!(
