@@ -560,11 +560,21 @@ fn ascii85(data: &[u8]) -> Vec<u8> {
     text
 }
 
+fn ascii_hex(data: &[u8]) -> Vec<u8> {
+    let mut text: Vec<u8> = data
+        .iter()
+        .flat_map(|byte| format!("{byte:02X}").into_bytes())
+        .collect();
+    text.push(b'>');
+    text
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Filter {
     Name,
     List,
     Ascii85,
+    AsciiHex,
 }
 
 fn compressed(doc: &mut Document, filter: Filter, data: Vec<u8>) -> Object {
@@ -582,6 +592,15 @@ fn compressed(doc: &mut Document, filter: Filter, data: Vec<u8>) -> Object {
                 ],
             },
             ascii85(&data),
+        ),
+        Filter::AsciiHex => Stream::new(
+            dictionary! {
+                "Filter" => vec![
+                    Object::Name(b"ASCIIHexDecode".to_vec()),
+                    Object::Name(b"FlateDecode".to_vec()),
+                ],
+            },
+            ascii_hex(&data),
         ),
     };
     doc.add_object(stream).into()
@@ -621,7 +640,12 @@ fn damaged_compressed_page_content_is_not_reported_as_readable() {
         assert!(!inflates(ZlibDecoder::new(&damaged[..])));
         assert!(!inflates(DeflateDecoder::new(&damaged[2..])));
     }
-    for filter in [Filter::Name, Filter::List, Filter::Ascii85] {
+    for filter in [
+        Filter::Name,
+        Filter::List,
+        Filter::Ascii85,
+        Filter::AsciiHex,
+    ] {
         for neighbours in [true, false] {
             let case = format!("{filter:?}, neighbours: {neighbours}");
             let bytes = compressed_middle_page(filter, neighbours, whole.clone());
@@ -667,7 +691,12 @@ fn unusual_but_whole_compressed_content_is_read() {
     checksum[end] ^= 0xff;
     assert!(!inflates(ZlibDecoder::new(&checksum[..])));
     assert!(inflates(DeflateDecoder::new(&checksum[2..])));
-    for filter in [Filter::Name, Filter::List, Filter::Ascii85] {
+    for filter in [
+        Filter::Name,
+        Filter::List,
+        Filter::Ascii85,
+        Filter::AsciiHex,
+    ] {
         for (data, expected) in [
             (zlib(b""), blank),
             (Vec::new(), blank),
@@ -691,4 +720,42 @@ fn unusual_but_whole_compressed_content_is_read() {
         });
         assert_eq!(convert("pdf", &bytes).unwrap().markdown, blank);
     }
+}
+// Changes the content of the form that prints the given label.
+fn with_form(figures: &[u8], form: usize, change: impl Fn(&mut Stream, String)) -> Vec<u8> {
+    let mut doc = Document::load_mem(figures).unwrap();
+    let label = format!("(L{form}) Tj ET\n");
+    let mut found = 0;
+    for object in doc.objects.values_mut() {
+        if let Ok(stream) = object.as_stream_mut()
+            && let Ok(text) = String::from_utf8(stream.content.clone())
+            && text.contains(&label)
+        {
+            change(stream, text);
+            found += 1;
+        }
+    }
+    assert_eq!(found, 1);
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+fn words(markdown: &str) -> String {
+    markdown.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn compressed_form_is_measured_by_its_decoded_size() {
+    // 4142 bytes of content that take far less room in the file.
+    let figures = padded_figures(0, 4142);
+    let bytes = with_form(&figures, 0, |stream, _| {
+        stream.compress().unwrap();
+        assert!(stream.content.len() < 200, "{}", stream.content.len());
+        assert!(stream.dict.has(b"Filter"));
+    });
+    assert_eq!(
+        words(&convert("pdf", &bytes).unwrap().markdown),
+        "TOP L0 L1 L2 L3 L4 L5 L6 L7 L8 L9 L10 L11 L12 BOTTOM"
+    );
 }
