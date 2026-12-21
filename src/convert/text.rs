@@ -438,26 +438,35 @@ fn document_text(text: &str, declared: Declared) -> String {
 // 2. «Кракозябры»: не меньше 3/4 букв 1251 стоят в словах от двух букв без латиницы, как
 //    «Ïðèâåò». В западных словах такие буквы стоят рядом с латинскими («Café», «Größe»)
 //    или по одной («à»).
-// 3. Не меньше 90% байтов выше 0x7F во всём файле – буквы 1251. Одного этого мало:
-//    любой байт 0xC0–0xFF в Windows-1251 – русская буква.
+// 3. Не меньше 90% букв вне ASCII во всём файле, прочитанном как Windows-1251, –
+//    кириллица. Одного этого мало: любой байт 0xC0–0xFF в Windows-1251 – русская буква.
+//    Знаки, которые в Windows-1251 не буквы (кавычки «», тире, №, неразрывный пробел),
+//    в долю не входят, даже если в объявленной кодировке это буквы: 1.0.3 читала
+//    «Он сказал: «Да» — и ушёл.» верно. Против Windows-1251 говорят условия 1 и 2.
 fn looks_like_windows_1251(
     bytes: &[u8],
     encoding: &'static Encoding,
     text: &str,
     declared: Declared,
 ) -> bool {
-    if !LATIN.contains(&encoding) {
+    // Почти UTF-8 (`damaged_utf8`) – не Windows-1251: русский текст в Windows-1251 не
+    // складывается в длинные верные последовательности UTF-8. Так объявленная кодировка
+    // остаётся главнее для UTF-8 с повреждённым местом: доля 90% его не отсекает, потому
+    // что продолжающие байты 0x80–0xBF в Windows-1251 большей частью знаки.
+    if !LATIN.contains(&encoding) || damaged_utf8(bytes).is_some() {
         return false;
     }
     let is_cyrillic = |ch: char| matches!(ch, '\u{400}'..='\u{4FF}');
-    let high = bytes.iter().filter(|byte| **byte > 0x7F).count();
-    let cyrillic_bytes = WINDOWS_1251
-        .decode_without_bom_handling(bytes)
-        .0
-        .chars()
-        .filter(|ch| is_cyrillic(*ch))
-        .count();
-    if cyrillic_bytes == 0 || cyrillic_bytes.saturating_mul(10) < high.saturating_mul(9) {
+    // Буквы вне ASCII, если читать файл как Windows-1251. Знаки (кавычки «», тире, №,
+    // неразрывный пробел) в долю не входят: они бывают и в русском тексте.
+    let (mut letters, mut cyrillic_bytes) = (0usize, 0usize);
+    for ch in WINDOWS_1251.decode_without_bom_handling(bytes).0.chars() {
+        if !ch.is_ascii() && ch.is_alphabetic() {
+            letters += 1;
+            cyrillic_bytes += usize::from(is_cyrillic(ch));
+        }
+    }
+    if cyrillic_bytes == 0 || cyrillic_bytes.saturating_mul(10) < letters.saturating_mul(9) {
         return false;
     }
     // Знак объявленной кодировки и кириллическая буква того же байта в Windows-1251.
@@ -1530,11 +1539,20 @@ fn direct_text(node: roxmltree::Node<'_, '_>) -> String {
         .collect()
 }
 
+// Видимый знак: не пробел и не невидимый знак форматирования (мягкий перенос, пробел
+// нулевой ширины, знаки направления, соединитель слов, BOM). Поле из одних невидимых
+// знаков текстом не считается.
+fn visible(c: char) -> bool {
+    !c.is_whitespace()
+        && !matches!(
+            c,
+            '\u{AD}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}'
+        )
+}
+
 // Видимый текст разметки HTML: есть ли в ней что-то, кроме пробелов.
 fn html_has_text(markup: &str) -> bool {
-    document_text(markup, Declared::Html)
-        .chars()
-        .any(|c| !c.is_whitespace())
+    document_text(markup, Declared::Html).chars().any(visible)
 }
 
 // Текст поля записи и есть ли в поле текст. У полей Atom вид содержимого задаёт
@@ -1592,11 +1610,11 @@ fn feed_text(node: roxmltree::Node<'_, '_>) -> Result<(String, bool)> {
                     Some(_) => {}
                 }
             }
-            let has_text = !text.trim().is_empty();
+            let has_text = text.chars().any(visible);
             (html(&escaped(&text))?, has_text)
         }
         // Буквальные угловые скобки должны дойти до результата текстом.
-        _ => (html(&escaped(&text))?, !text.trim().is_empty()),
+        _ => (html(&escaped(&text))?, text.chars().any(visible)),
     };
     Ok((markdown.trim().to_owned(), has_text))
 }

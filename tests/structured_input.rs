@@ -351,6 +351,12 @@ fn csv_commas_followed_by_spaces_do_not_make_the_separator_doubtful() {
     assert_eq!(lines[0], "| a, b | c |");
     assert_eq!(lines[66], "| x,y | z |");
     assert!(guessed(&input));
+    // И запись после первых 64, где точек с запятой меньше, чем в первой: правило о
+    // пробелах выполнено, но число столбцов уже не одно и то же.
+    let mut input = String::from("a, b;c\n");
+    input.push_str(&"x, y;z\n".repeat(64));
+    input.push_str("x, y\n");
+    assert!(guessed(&input));
 }
 
 #[test]

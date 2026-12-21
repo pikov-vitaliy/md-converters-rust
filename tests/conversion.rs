@@ -4128,7 +4128,23 @@ fn feed_entries_give_full_text_or_else_summary() {
         "<item><title>T</title><description>Описание</description><content:encoded>&lt;ol&gt;&lt;li&gt;&lt;/li&gt;&lt;/ol&gt;</content:encoded></item>",
     );
     assert_eq!(md("rss", feed.as_bytes()), "## T\n\nОписание\n");
-    // То же для содержимого XHTML и XML: элементы без текста – не полный текст.
+    // Невидимые знаки (пробел нулевой ширины, BOM, соединитель слов, мягкий перенос) – не текст, пока
+    // рядом нет видимого. Порядок «аннотация, потом полное поле» 1.0.3 читала как
+    // аннотацию: S, S2, S3, S5 и «Описание» – как у 1.0.3.
+    let feed = atom(
+        r#"<entry><title>T</title><summary>S</summary><content type="html">&lt;ol&gt;&lt;li&gt;&amp;#8203;&lt;/li&gt;&lt;/ol&gt;</content></entry><entry><title>T2</title><summary>S2</summary><content type="text">&#8203;&#xFEFF;</content></entry><entry><title>T3</title><summary>S3</summary><content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>&#x2060;</p></div></content></entry><entry><title>T4</title><summary>S4</summary><content type="text">a&#8203;b</content></entry><entry><title>T5</title><summary>S5</summary><content type="application/xml"><a xmlns="urn:a"><b>&#xAD;</b></a></content></entry>"#,
+    );
+    assert_eq!(
+        md("atom", feed.as_bytes()),
+        "## T\n\nS\n\n## T2\n\nS2\n\n## T3\n\nS3\n\n## T4\n\na\u{200b}b\n\n## T5\n\nS5\n"
+    );
+    let feed = rss(
+        "<item><title>T</title><description>Описание</description><content:encoded>&lt;p&gt;&amp;#xFEFF;&lt;/p&gt;</content:encoded></item>",
+    );
+    assert_eq!(md("rss", feed.as_bytes()), "## T\n\nОписание\n");
+    // То же для содержимого XHTML и XML: элементы без текста – не полный текст. Здесь
+    // ожидания – по решению о полном тексте, а не по 1.0.3: та брала первое поле и
+    // вложенных элементов не читала.
     let feed = atom(
         r#"<entry><title>T</title><content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><hr/></div></content><summary>S</summary></entry><entry><title>T2</title><content type="application/xml"><a xmlns="urn:a"><b/></a></content><summary>S2</summary></entry><entry><title>T3</title><content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>;)</p></div></content><summary>S3</summary></entry><entry><title>T4</title><content type="html">&lt;p&gt;&amp;nbsp;&lt;/p&gt;</content><summary>S4</summary></entry>"#,
     );
@@ -5023,6 +5039,47 @@ fn xml_comments_in_xhtml_never_become_text() {
 }
 
 #[test]
+fn russian_punctuation_under_a_latin_declaration() {
+    // Кавычки «», тире, № и неразрывный пробел – не буквы ни в объявленной латинице, ни
+    // в Windows-1251. Они не говорят ни за одну кодировку и в долю 90% не входят, иначе
+    // короткий русский текст с обычной типографикой оставался набором знаков, а 1.0.3
+    // читала его верно.
+    for text in [
+        "«Привет»",
+        "Он сказал: «Да» — и ушёл.",
+        "ООО «Ромашка», ЗАО «Лютик»",
+        "№ 1 Иванов",
+        "Отчёт № 5 — «Итоги года»",
+        "Молоко\u{a0}да",
+    ] {
+        let page = joined(&[
+            b"<meta charset=windows-1252><p>",
+            &WINDOWS_1251.encode(text).0,
+            b"</p>",
+        ]);
+        let doc = convert("html", &page).unwrap();
+        assert_eq!(doc.markdown, format!("{text}\n"));
+        assert_eq!(
+            doc.notices[0].ru,
+            "Объявлена кодировка windows-1252, но текст похож на Windows-1251; прочитан как Windows-1251.",
+            "{text}"
+        );
+    }
+    // Решает Windows-1251: в iso-8859-2 байты «№» и «»» (B9, BB) – буквы «š» и «ť», в
+    // macintosh «№» и «—» (B9, 97) – «π» и «ó», в Windows-1251 это знаки.
+    for label in ["iso-8859-2", "macintosh"] {
+        let text = "Отчёт № 5 — «Итоги года»";
+        let page = joined(&[
+            format!("<meta charset={label}><p>").as_bytes(),
+            &WINDOWS_1251.encode(text).0,
+            b"</p>",
+        ]);
+        let doc = convert("html", &page).unwrap();
+        assert_eq!(doc.markdown, format!("{text}\n"), "{label}");
+    }
+}
+
+#[test]
 fn latin_declaration_over_windows_1251_text_is_read_as_windows_1251() {
     // Ухудшение 2: «Привет, мир» в Windows-1251 при объявленной латинице.
     let text: &[u8] = b"\xCF\xF0\xE8\xE2\xE5\xF2, \xEC\xE8\xF0";
@@ -5101,24 +5158,28 @@ fn latin_declaration_over_windows_1251_text_is_read_as_windows_1251() {
         assert_eq!(doc.notices.len(), 1, "{expected}: {:?}", doc.notices);
         assert_eq!(doc.notices[0].ru, declared_as("windows-1252"), "{expected}");
     }
-    // Порог 90%: из десяти байтов выше 0x7F девять – кириллица, десятый – неразрывный
-    // пробел (A0). «Привет мир» переключается, «Молоко да» с долей 8 из 9 – нет.
+    // Порог 90%: из десяти байтов выше 0x7F девять – кириллица, десятый – знак микро
+    // (B5), буква и в windows-1252, и в Windows-1251. «Привет мир» переключается,
+    // «Молоко да» с долей 8 из 9 – нет.
+    // Причина замены неразрывного пробела (A0) на B5: 1.0.3 читала «Молоко да» с
+    // неразрывным пробелом верно, а знак, который не буква ни в одной из двух
+    // кодировок, теперь в долю не входит (см. russian_punctuation_under_a_latin_declaration).
     let switched = convert(
         "html",
-        b"<meta charset=windows-1252><p>\xCF\xF0\xE8\xE2\xE5\xF2\xA0\xEC\xE8\xF0</p>",
+        b"<meta charset=windows-1252><p>\xCF\xF0\xE8\xE2\xE5\xF2\xB5\xEC\xE8\xF0</p>",
     )
     .unwrap();
-    assert_eq!(switched.markdown, "Привет\u{a0}мир\n");
+    assert_eq!(switched.markdown, "Привет\u{b5}мир\n");
     assert_eq!(
         switched.notices[0].ru,
         "Объявлена кодировка windows-1252, но текст похож на Windows-1251; прочитан как Windows-1251."
     );
     let kept = convert(
         "html",
-        b"<meta charset=windows-1252><p>\xCC\xEE\xEB\xEE\xEA\xEE\xA0\xE4\xE0</p>",
+        b"<meta charset=windows-1252><p>\xCC\xEE\xEB\xEE\xEA\xEE\xB5\xE4\xE0</p>",
     )
     .unwrap();
-    assert_eq!(kept.markdown, "Ìîëîêî\u{a0}äà\n");
+    assert_eq!(kept.markdown, "Ìîëîêîµäà\n");
     assert_eq!(kept.notices[0].ru, declared_as("windows-1252"));
     // Считается текст вне тегов: латиница разметки и стилей решению не мешает, а русский
     // текст с английским словом остаётся русским.
@@ -6176,6 +6237,19 @@ fn windows_1251_text_with_more_latin_than_cyrillic_is_read_as_windows_1251() {
             "macintosh",
             "Привет, this is my home page",
             "Привет, this is my home page\n",
+        ),
+        // Четыре буквы набирает только повтор: «да» дважды.
+        ("windows-1252", "Да, да Windows", "Да, да Windows\n"),
+        // Украинская «ї» и белорусская «ў»: без них слово не похоже на кириллическое.
+        (
+            "windows-1252",
+            "Київ, this is my home page",
+            "Київ, this is my home page\n",
+        ),
+        (
+            "windows-1252",
+            "Воўк, this is my home page",
+            "Воўк, this is my home page\n",
         ),
     ] {
         let doc = convert(
