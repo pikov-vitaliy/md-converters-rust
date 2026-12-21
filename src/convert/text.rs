@@ -180,7 +180,7 @@ fn xml_encoding(bytes: &[u8]) -> Option<&'static Encoding> {
     let declaration = &rest[..rest.iter().position(|byte| *byte == b'>')?];
     let mut at = declaration
         .windows(8)
-        .position(|word| word.eq_ignore_ascii_case(b"encoding"))?
+        .position(|word| word == b"encoding")?
         + 8;
     let skip = |at: &mut usize| {
         while declaration.get(*at).is_some_and(|byte| *byte <= 0x20) {
@@ -375,13 +375,13 @@ const LATIN: [&Encoding; 14] = [
     encoding_rs::MACINTOSH,
 ];
 
-// Объявлена латиница, а текст – Windows-1251. Решают байты текста вне тегов, отрезки
-// между тегами, где есть хотя бы один байт выше 0x7F, который в Windows-1251 –
-// кириллическая буква («буква 1251»). Буквой слова считается латинская буква ASCII или
-// буква 1251; знаки, которыми становятся «ч» и «ё» в windows-1252 («÷», «¸»), тоже буквы.
-// Все три условия вместе:
-// 1. В таких отрезках букв 1251 не меньше, чем латинских: западный текст – латиница
-//    с отдельными буквами с диакритикой («Þú ert best», «ÄÖÜ und mehr»).
+// Объявлена латиница, а текст – Windows-1251. Решает текст вне разметки: теги,
+// комментарии и содержимое script и style пропускаются, текст секций CDATA считается.
+// Буквой слова считается латинская буква ASCII или байт выше 0x7F, который в Windows-1251 –
+// кириллическая буква («буква 1251»); знаки, которыми становятся «ч» и «ё» в
+// windows-1252 («÷», «¸»), тоже буквы. Все три условия вместе:
+// 1. Букв 1251 не меньше, чем латинских: западный текст – латиница с отдельными буквами
+//    с диакритикой («Þú ert best», «ÄÖÜ und mehr»), в том числе выделенными тегом.
 // 2. «Кракозябры»: не меньше 3/4 букв 1251 стоят в словах от двух букв без латиницы, как
 //    «Ïðèâåò». В западных словах такие буквы стоят рядом с латинскими («Café», «Größe»)
 //    или по одной («à»).
@@ -399,49 +399,71 @@ fn looks_like_windows_1251(bytes: &[u8], encoding: &'static Encoding) -> bool {
         .collect();
     let high = bytes.iter().filter(|byte| **byte > 0x7F).count();
     let cyrillic_bytes = letters.iter().filter(|letter| **letter).count();
-    // Отрезок между тегами: буквы 1251, латинские буквы, буквы 1251 в словах без латиницы.
-    let (mut cyrillic_in_runs, mut latin_in_runs, mut in_pure_words) = (0usize, 0usize, 0usize);
-    let mut run = (0usize, 0usize, 0usize);
+    let find = |from: usize, needle: &[u8]| {
+        bytes[from.min(bytes.len())..]
+            .windows(needle.len())
+            .position(|window| window.eq_ignore_ascii_case(needle))
+            .map(|at| from + at)
+    };
+    // Буквы 1251, латинские буквы, буквы 1251 в словах без латиницы.
+    let (mut cyrillic_letters, mut latin_letters, mut in_pure_words) = (0usize, 0usize, 0usize);
     let mut word = (0usize, false);
-    let mut in_tag = false;
-    let end_word = |word: &mut (usize, bool), run: &mut (usize, usize, usize)| {
+    let mut end_word = |word: &mut (usize, bool)| {
         if word.0 >= 2 && !word.1 {
-            run.2 += word.0;
+            in_pure_words += word.0;
         }
         *word = (0, false);
     };
-    for (index, byte) in bytes.iter().enumerate() {
-        let tag_edge = if in_tag { *byte == b'>' } else { *byte == b'<' };
-        if tag_edge || in_tag {
-            end_word(&mut word, &mut run);
-            if run.0 > 0 {
-                cyrillic_in_runs += run.0;
-                latin_in_runs += run.1;
-                in_pure_words += run.2;
-            }
-            run = (0, 0, 0);
-            in_tag ^= tag_edge;
+    let mut at = 0;
+    while at < bytes.len() {
+        let rest = &bytes[at..];
+        if rest.starts_with(b"<!--") {
+            end_word(&mut word);
+            at = find(at + 4, b"-->").map_or(bytes.len(), |end| end + 3);
             continue;
         }
-        if byte.is_ascii_alphabetic() {
-            run.1 += 1;
-            word = (word.0, true);
-        } else if letters[index] {
-            run.0 += 1;
-            word = (word.0 + 1, word.1);
-        } else {
-            end_word(&mut word, &mut run);
+        if rest.starts_with(b"<![CDATA[") {
+            end_word(&mut word);
+            at += b"<![CDATA[".len();
+            continue;
         }
+        let markup = rest.len() > 1
+            && rest[0] == b'<'
+            && (rest[1].is_ascii_alphabetic() || matches!(rest[1], b'/' | b'!' | b'?'));
+        if markup {
+            end_word(&mut word);
+            let name_end = rest[1..]
+                .iter()
+                .position(|byte| !byte.is_ascii_alphanumeric())
+                .map_or(rest.len(), |end| end + 1);
+            let name = &rest[1..name_end];
+            let close = find(at, b">").unwrap_or(bytes.len());
+            let empty = bytes[at..close].ends_with(b"/");
+            at = close + 1;
+            for raw in [&b"script"[..], b"style"] {
+                if name.eq_ignore_ascii_case(raw) && !empty {
+                    let mut end_tag = b"</".to_vec();
+                    end_tag.extend_from_slice(raw);
+                    at = find(at, &end_tag).unwrap_or(bytes.len());
+                }
+            }
+            continue;
+        }
+        if rest[0].is_ascii_alphabetic() {
+            latin_letters += 1;
+            word.1 = true;
+        } else if letters[at] {
+            cyrillic_letters += 1;
+            word.0 += 1;
+        } else {
+            end_word(&mut word);
+        }
+        at += 1;
     }
-    end_word(&mut word, &mut run);
-    if run.0 > 0 {
-        cyrillic_in_runs += run.0;
-        latin_in_runs += run.1;
-        in_pure_words += run.2;
-    }
-    cyrillic_in_runs > 0
-        && cyrillic_in_runs >= latin_in_runs
-        && in_pure_words.saturating_mul(4) >= cyrillic_in_runs.saturating_mul(3)
+    end_word(&mut word);
+    cyrillic_letters > 0
+        && cyrillic_letters >= latin_letters
+        && in_pure_words.saturating_mul(4) >= cyrillic_letters.saturating_mul(3)
         && cyrillic_bytes.saturating_mul(10) >= high.saturating_mul(9)
 }
 
@@ -687,22 +709,35 @@ fn row_header_table(
     // Остальные таблицы пишет библиотека, но она ставит ячейки подряд без учёта colspan
     // и rowspan и выравнивает столбцы по самой длинной ячейке. Таблицы с объединениями
     // и слишком широкие для выравнивания собираются сеткой здесь же.
-    let mut spans = false;
-    if !row_headers {
+    // Библиотека берёт из <thead> только первую строку, поэтому таблица с несколькими
+    // строками заголовка тоже собирается сеткой.
+    let mut grid = row_headers;
+    if !grid {
         if !has_headers(element.node) {
             return handlers.fallback(element);
         }
-        if library_table_cells(element.node) > MAX_CELLS {
-            oversized.store(true, Ordering::Relaxed);
-            return Some(String::new().into());
-        }
+        let mut head_rows = 0;
         table_rows(element.node, &mut |row, _| {
-            spans |= row.children().iter().any(|cell| {
+            let cells = row.children();
+            let has_cells = cells.iter().any(|cell| named(&cell, &["td", "th"]));
+            head_rows += usize::from(
+                has_cells
+                    && row
+                        .parent()
+                        .is_some_and(|section| named(&section, &["thead"])),
+            );
+            grid |= cells.iter().any(|cell| {
                 named(&cell, &["td", "th"])
                     && (span(&cell, "colspan", 1, 1000) != 1
                         || span(&cell, "rowspan", usize::MAX, 65_534) != 1)
             });
         });
+        grid |= head_rows > 1;
+        // Сетка считает свои ячейки сама; библиотеке предел проверяется до вывода.
+        if !grid && library_table_cells(element.node) > MAX_CELLS {
+            oversized.store(true, Ordering::Relaxed);
+            return Some(String::new().into());
+        }
     }
     // Сетка таблицы: ячейки стоят в своих столбцах с учётом colspan и rowspan.
     let mut rows: Vec<Vec<String>> = Vec::new();
@@ -797,6 +832,15 @@ fn row_header_table(
             *width = (*width).max(cell.chars().count());
         }
     }
+    // Столбцы выравниваются пробелами, как у библиотеки. Одна длинная ячейка добавила бы
+    // столько же пробелов каждой строке, поэтому большая таблица выводится без них.
+    let line = widths.iter().sum::<usize>().saturating_add(3 * columns + 2);
+    let aligned = line.saturating_mul(rows.len() + 1) <= ALIGNED_TABLE_CHARS;
+    // Решение принимается до подписи: иначе подпись, а в ней бывает таблица, разбиралась
+    // бы дважды на каждом уровне.
+    if !grid && aligned {
+        return handlers.fallback(element);
+    }
     let mut out = String::from("\n\n");
     // Подпись – абзац перед таблицей, как у библиотеки.
     for caption in element.node.children().iter() {
@@ -806,13 +850,6 @@ fn row_header_table(
             out.push_str(trim_cell(&result.content));
             out.push_str("\n\n");
         }
-    }
-    // Столбцы выравниваются пробелами, как у библиотеки. Одна длинная ячейка добавила бы
-    // столько же пробелов каждой строке, поэтому большая таблица выводится без них.
-    let line = widths.iter().sum::<usize>().saturating_add(3 * columns + 2);
-    let aligned = line.saturating_mul(rows.len() + 1) <= ALIGNED_TABLE_CHARS;
-    if !row_headers && !spans && aligned {
-        return handlers.fallback(element);
     }
     for (index, row) in rows.iter().enumerate() {
         out.push('|');
@@ -1277,10 +1314,18 @@ fn direct_text(node: roxmltree::Node<'_, '_>) -> String {
 // остальные поля лент по обычаю несут HTML.
 fn feed_text(node: roxmltree::Node<'_, '_>) -> Result<String> {
     let text = direct_text(node);
+    // Тип MIME сравнивается без параметров и без учёта регистра.
     let kind = match node.tag_name().namespace() {
         Some(space) if in_atom(space) => node.attribute("type").unwrap_or("text"),
         _ => "html",
     };
+    let kind = kind
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let kind = kind.as_str();
     // Содержимое Atom с типом, который не текст и не XML, записано в Base64 (RFC 4287,
     // раздел 4.1.3.3): текста в нём нет.
     let binary = kind.contains('/')
@@ -1293,6 +1338,15 @@ fn feed_text(node: roxmltree::Node<'_, '_>) -> Result<String> {
     let markdown = match kind {
         "html" | "text/html" => html(&text)?,
         "xhtml" | "application/xhtml+xml" => html(&xhtml_markup(node))?,
+        // Содержимое другого типа XML – вложенные элементы: нужен весь их текст.
+        _ if kind.ends_with("/xml") || kind.ends_with("+xml") => {
+            let text: Vec<&str> = node
+                .descendants()
+                .filter(|child| child.is_text())
+                .filter_map(|child| child.text())
+                .collect();
+            html(&escaped(&text.join("\n")))?
+        }
         // Буквальные угловые скобки должны дойти до результата текстом.
         _ => html(&escaped(&text))?,
     };

@@ -2565,6 +2565,20 @@ fn note_mark_on_an_indented_code_line_keeps_its_colon() {
     let markdown = md("odt", &continued(3));
     assert_eq!(markdown, "Start\n   [^1]\\: text\n\n[^1]: Note\n");
     assert_eq!(labels(&markdown), 1);
+    // Две отметки после пустой строки: первая была бы определением, черта нужна. Вторая
+    // с отступом в четыре пробела после этого – строка кода, черта в ней была бы видна.
+    let markdown = md(
+        "odt",
+        &odt(&format!(
+            r#"<text:p>{note}: start</text:p><text:p><text:s text:c="4"/>{}: code</text:p>"#,
+            odt_note("2", "<text:p>Second</text:p>")
+        )),
+    );
+    assert_eq!(
+        markdown,
+        "[^1]\\: start\n\n    [^2]: code\n\n[^1]: Note\n\n[^2]: Second\n"
+    );
+    assert!(preview::render(&markdown).contains("<pre><code>[^2]: code\n</code></pre>"));
     // Две отметки: первой черта не нужна, второй нужна. Место второй считается в тексте,
     // где первая защита уже убрана.
     let second = odt_note("2", "<text:p>Second</text:p>");
@@ -4108,6 +4122,15 @@ fn atom_content_types_are_respected() {
         md("atom", feed.as_bytes()),
         "## T\n\nОписание вложения\n\n## T2\n\nPlain \\<b>\n\n## T3\n"
     );
+    // Тип MIME сравнивается без учёта регистра и параметров; текст содержимого XML
+    // берётся из вложенных элементов.
+    let feed = atom(
+        r#"<entry><title>T</title><summary>S</summary><content type="Text/Plain; charset=utf-8">Полный текст</content></entry><entry><title>T2</title><summary>S2</summary><content type="application/xml"><article xmlns="urn:article"><p>Полный</p><p>текст</p></article></content></entry><entry><title>T3</title><summary>S3</summary><content type="Application/Octet-Stream">AQID</content></entry>"#,
+    );
+    assert_eq!(
+        md("atom", feed.as_bytes()),
+        "## T\n\nПолный текст\n\n## T2\n\nПолный текст\n\n## T3\n\nS3\n"
+    );
     // Аннотация, которую не выводят, не читается: её ошибка не мешает полному тексту.
     let deep = format!(
         "{}x{}",
@@ -4389,6 +4412,16 @@ fn encoding_prescan_follows_the_html_standard() {
             &none,
         ),
         (
+            "тег meta кончается последним из 1024 байт",
+            format!("{}<meta charset=koi8-r>", " ".repeat(1003)),
+            &koi8,
+        ),
+        (
+            "тег meta кончается 1025-м байтом",
+            format!("{}<meta charset=koi8-r>", " ".repeat(1004)),
+            &none,
+        ),
+        (
             "тег meta не кончается в первых 1024 байтах",
             format!("<p>{}</p><meta charset=koi8-r>", "x".repeat(1000)),
             &none,
@@ -4491,6 +4524,11 @@ fn html_page_falls_back_to_its_xml_declaration() {
         (
             "объявление не в начале файла",
             r#" <?xml version="1.0" encoding="koi8-r"?>"#,
+            FALLBACK_1251,
+        ),
+        (
+            "слово ENCODING заглавными",
+            r#"<?xml version="1.0" ENCODING="koi8-r"?>"#,
             FALLBACK_1251,
         ),
         (
@@ -4685,6 +4723,35 @@ fn html_table_with_spans_keeps_values_under_their_headers() {
         md("html", page.as_bytes()),
         "| Name |     | Age |\n| ---- | --- | --- |\n| Ann  | Lee | 30  |\n"
     );
+    // Вторая строка заголовка из <td> не теряется.
+    let page = "<table><thead><tr><th>A</th><th>B</th></tr><tr><td>кг</td><td>м</td></tr></thead><tbody><tr><td>5</td><td>7</td></tr></tbody></table>";
+    assert_eq!(
+        md("html", page.as_bytes()),
+        "| A  | B |\n| -- | - |\n| кг | м |\n| 5  | 7 |\n"
+    );
+    // Сетка с объединением ровно в предел: пустая строка <thead> в счёт не идёт.
+    let mut body = String::from("<tr><td colspan=\"2\">x</td>");
+    body.push_str(&"<td>x</td>".repeat(498));
+    body.push_str("</tr>");
+    body.push_str(&format!("<tr>{}</tr>", "<td>x</td>".repeat(500)).repeat(499));
+    let page = format!("<table><thead><tr></tr></thead><tbody>{body}</tbody></table>");
+    let markdown = md("html", page.as_bytes());
+    assert_eq!(markdown.lines().filter(|l| l.starts_with('|')).count(), 501);
+    // Таблицы, вложенные друг в друга через подписи, разбираются по одному разу.
+    let mut nested = String::from("x");
+    for _ in 0..18 {
+        nested = format!(
+            "<table><caption>{nested}</caption><tr><th>h</th></tr><tr><td>v</td></tr></table>"
+        );
+    }
+    let started = std::time::Instant::now();
+    let markdown = md("html", nested.as_bytes());
+    assert!(
+        started.elapsed().as_secs_f64() < 5.0,
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(markdown.starts_with("x\n\n| h |"), "{markdown}");
     // Без объединений таблицу по-прежнему пишет библиотека.
     let page = "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>";
     assert_eq!(
@@ -4875,6 +4942,39 @@ fn latin_declaration_over_windows_1251_text_is_read_as_windows_1251() {
         assert_eq!(doc.markdown, format!("{expected}\n"), "{label}");
         assert_eq!(doc.notices[0].ru, declared_as(label), "{expected}");
     }
+    // Выделение слова тегом не отделяет его от латинского текста вокруг.
+    let doc = convert(
+        "html",
+        b"<meta charset=windows-1252><p><b>\xDE\xFA</b> ert best</p>",
+    )
+    .unwrap();
+    assert_eq!(doc.markdown, "**Þú** ert best\n");
+    assert_eq!(doc.notices[0].ru, declared_as("windows-1252"));
+    // Текст сценария не латинский текст страницы: русская страница с ним переключается.
+    let mut page = b"<meta charset=windows-1252><script>var settings = { language: 'english', theme: 'default' };</script><p>".to_vec();
+    page.extend_from_slice(&WINDOWS_1251.encode("Привет").0);
+    let doc = convert("html", &page).unwrap();
+    assert_eq!(doc.markdown, "Привет\n");
+    assert!(
+        doc.notices[0]
+            .ru
+            .starts_with("Объявлена кодировка windows-1252")
+    );
+    // Текст секции CDATA – тоже текст.
+    let mut xml = br#"<?xml version="1.0" encoding="windows-1252"?><r><![CDATA["#.to_vec();
+    xml.extend_from_slice(&WINDOWS_1251.encode("Привет").0);
+    xml.extend_from_slice(b"]]></r>");
+    let doc = convert("xml", &xml).unwrap();
+    assert!(
+        doc.markdown.contains("<![CDATA[Привет]]>"),
+        "{}",
+        doc.markdown
+    );
+    assert!(
+        doc.notices[0]
+            .ru
+            .starts_with("Объявлена кодировка windows-1252")
+    );
     // Не латинская кодировка не проверяется: KOI8-R остаётся KOI8-R.
     let doc = convert("html", &joined(&[b"<meta charset=koi8-r><p>", KOI8_HELLO])).unwrap();
     assert_eq!(doc.markdown, "Привет\n");

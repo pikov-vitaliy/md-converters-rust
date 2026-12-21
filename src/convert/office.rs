@@ -711,11 +711,11 @@ fn guard_line(text: &str) -> String {
 /// Обратная косая черта нужна только там, где без неё строка стала бы определением
 /// сноски. В блоке кода она была бы видна, а строка продолжения абзаца с отступом
 /// определением не становится. Где начнётся определение, знает только разбор Markdown:
-/// тот же отступ в пункте списка даёт абзац, а не код. Решения связаны: черта в одной
-/// строке может изменить, чем станет следующая. Поэтому сначала все защиты сняты, черта
-/// ставится там, где разбор находит начало определения, и так до тех пор, пока новых
-/// мест не останется. Каждый шаг только добавляет черты. Если за [`GUARD_ROUNDS`] шагов
-/// места не кончились, черта ставится у всех защит: так определение не начнётся нигде.
+/// тот же отступ в пункте списка даёт абзац, а не код. Чем станет строка, решают только
+/// строки до неё, поэтому защиты решаются по порядку: прежние – как уже решено, текущая –
+/// без черты, следующие – с чертой. Черта ставится, если разбор находит на её месте начало
+/// определения. Документ разбирается на каждую защиту, поэтому при числе защит больше
+/// [`GUARD_LIMIT`] черта ставится у всех: так определение не начнётся нигде.
 fn settle_guards(markdown: String) -> String {
     if !markdown.contains(GUARD) {
         return markdown;
@@ -725,11 +725,7 @@ fn settle_guards(markdown: String) -> String {
         .match_indices(GUARD)
         .map(|(at, _)| (at, markdown[..at].rfind("[^").unwrap_or(at)))
         .collect();
-    let mut escaped = vec![false; guards.len()];
-    for round in 0.. {
-        if round == GUARD_ROUNDS {
-            escaped.fill(true);
-        }
+    let build = |escaped: &[bool]| {
         let mut text = String::with_capacity(markdown.len());
         let mut starts = Vec::with_capacity(guards.len());
         let mut last = 0;
@@ -745,28 +741,30 @@ fn settle_guards(markdown: String) -> String {
             last = at + GUARD.len_utf8();
         }
         text.push_str(&markdown[last..]);
-        let definitions: std::collections::HashSet<usize> =
-            Parser::new_ext(&text, crate::preview::dialect())
+        (text, starts)
+    };
+    let mut escaped = vec![true; guards.len()];
+    if guards.len() <= GUARD_LIMIT {
+        for index in 0..guards.len() {
+            escaped[index] = false;
+            let (text, starts) = build(&escaped);
+            // Чем станет строка, решает текст до её конца.
+            let line_end = text[starts[index]..]
+                .find('\n')
+                .map_or(text.len(), |end| starts[index] + end);
+            escaped[index] = Parser::new_ext(&text[..line_end], crate::preview::dialect())
                 .into_offset_iter()
-                .filter(|(event, _)| matches!(event, Event::Start(Tag::FootnoteDefinition(_))))
-                .map(|(_, range)| range.start)
-                .collect();
-        let mut changed = false;
-        for (index, start) in starts.iter().enumerate() {
-            if !escaped[index] && definitions.contains(start) {
-                escaped[index] = true;
-                changed = true;
-            }
-        }
-        if !changed || round >= GUARD_ROUNDS {
-            return text;
+                .any(|(event, range)| {
+                    matches!(event, Event::Start(Tag::FootnoteDefinition(_)))
+                        && range.start == starts[index]
+                });
         }
     }
-    unreachable!("the rounds above always return")
+    build(&escaped).0
 }
 
-/// Сколько раз разбирается документ, пока черты ставятся по месту.
-const GUARD_ROUNDS: usize = 8;
+/// Больше стольких защит черта ставится у всех без разбора.
+const GUARD_LIMIT: usize = 64;
 
 /// Содержимое абзаца без содержимого вложенных в него абзацев надписи.
 fn word_inline(p: Node<'_, '_>, part: &WordPart<'_>) -> String {

@@ -217,9 +217,14 @@ fn detect_separator(input: &str) -> (u8, bool) {
                 || records(input).filter(|record| record.has_data && record.start > first.start);
             let even = data().all(|record| record.counts[1] == first.counts[1]);
             let decimal = data().all(|record| {
-                input[record.start..record.end]
-                    .split(';')
-                    .all(|field| decimal_comma(field) != Some(false))
+                input[record.start..record.end].split(';').all(|field| {
+                    let field = field.trim();
+                    let field = field
+                        .strip_prefix('"')
+                        .and_then(|inner| inner.strip_suffix('"'))
+                        .unwrap_or(field);
+                    decimal_comma(field) != Some(false)
+                })
             });
             // После каждой запятой пробел, после точки с запятой – нет: запятая здесь –
             // знак препинания в тексте («Иванов, Иван;инженер»).
