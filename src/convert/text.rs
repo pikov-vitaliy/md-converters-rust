@@ -425,8 +425,11 @@ fn document_text(text: &str, declared: Declared) -> String {
 // объявленной кодировке записан байтом выше 0x7F, а в Windows-1251 этот байт –
 // кириллическая буква («буква 1251»); знаки, которыми становятся «ч» и «ё» в
 // windows-1252 («÷», «¸»), тоже буквы. Все три условия вместе:
-// 1. Букв 1251 не меньше, чем латинских: западный текст – латиница с отдельными буквами
-//    с диакритикой («Þú ert best», «ÄÖÜ und mehr»), в том числе выделенными тегом.
+// 1. Букв 1251 не меньше, чем латинских, или в словах из одних букв 1251, похожих на
+//    слова кириллицей (`word_like`), не меньше `WORD_LIKE_EVIDENCE` букв. Западный текст –
+//    латиница с отдельными буквами с диакритикой («Þú ert best», «ÄÖÜ und mehr»), в том
+//    числе выделенными тегом; русский текст бывает с кодом или английскими словами, и
+//    латиницы в нём больше («Привет, this is my home page»).
 // 2. «Кракозябры»: не меньше 3/4 букв 1251 стоят в словах от двух букв без латиницы, как
 //    «Ïðèâåò». В западных словах такие буквы стоят рядом с латинскими («Café», «Größe»)
 //    или по одной («à»).
@@ -452,41 +455,61 @@ fn looks_like_windows_1251(
     if cyrillic_bytes == 0 || cyrillic_bytes.saturating_mul(10) < high.saturating_mul(9) {
         return false;
     }
-    // Знаки объявленной кодировки, чьи байты в Windows-1251 – кириллические буквы.
-    let mut cyrillic_signs = std::collections::HashSet::new();
+    // Знак объявленной кодировки и кириллическая буква того же байта в Windows-1251.
+    let mut cyrillic_signs = std::collections::HashMap::new();
     for byte in 0x80..=0xFFu8 {
         let one = [byte];
         let sign = encoding.decode_without_bom_handling(&one).0;
         let letter = WINDOWS_1251.decode_without_bom_handling(&one).0;
         if letter.chars().all(is_cyrillic)
-            && let Some(sign) = sign.chars().next()
+            && let (Some(sign), Some(letter)) = (sign.chars().next(), letter.chars().next())
         {
-            cyrillic_signs.insert(sign);
+            cyrillic_signs.insert(sign, letter);
         }
     }
     let (mut cyrillic_letters, mut latin_letters, mut in_pure_words) = (0usize, 0usize, 0usize);
-    let mut word = (0usize, false);
-    let mut end_word = |word: &mut (usize, bool)| {
-        if word.0 >= 2 && !word.1 {
-            in_pure_words += word.0;
+    let mut in_word_like = 0usize;
+    // Буквы 1251 текущего слова и была ли в нём латиница.
+    let mut word: (Vec<char>, bool) = (Vec::new(), false);
+    let mut end_word = |word: &mut (Vec<char>, bool)| {
+        if word.0.len() >= 2 && !word.1 {
+            in_pure_words += word.0.len();
+            if word_like(&word.0) {
+                in_word_like += word.0.len();
+            }
         }
-        *word = (0, false);
+        word.0.clear();
+        word.1 = false;
     };
     for ch in document_text(text, declared).chars() {
         if ch.is_ascii_alphabetic() {
             latin_letters += 1;
             word.1 = true;
-        } else if cyrillic_signs.contains(&ch) {
+        } else if let Some(letter) = cyrillic_signs.get(&ch) {
             cyrillic_letters += 1;
-            word.0 += 1;
+            word.0.push(*letter);
         } else {
             end_word(&mut word);
         }
     }
     end_word(&mut word);
     cyrillic_letters > 0
-        && cyrillic_letters >= latin_letters
+        && (cyrillic_letters >= latin_letters || in_word_like >= WORD_LIKE_EVIDENCE)
         && in_pure_words.saturating_mul(4) >= cyrillic_letters.saturating_mul(3)
+}
+
+// Сколько букв в словах, похожих на кириллические (`word_like`), снимает условие 1
+// правила `looks_like_windows_1251`: русский текст с латиницей кода или английских
+// слов, которой больше, чем русских букв («Привет, this is my home page»).
+const WORD_LIKE_EVIDENCE: usize = 6;
+
+// Слово, прочитанное в Windows-1251, похоже на слово кириллицей: в нём есть гласная и
+// оно не кончается на «ъ». Западные слова из одних букв с диакритикой так обычно не
+// читаются: «ÄÖÜ» – «ДЦЬ», «Þú» – «Юъ».
+fn word_like(letters: &[char]) -> bool {
+    let lower = |ch: &char| ch.to_lowercase().next().unwrap_or(*ch);
+    let vowel = letters.iter().any(|ch| "аеёиоуыэюяіїє".contains(lower(ch)));
+    vowel && letters.last().map(lower) != Some('ъ')
 }
 
 // На одно повреждённое место должно приходиться не меньше стольких корректных

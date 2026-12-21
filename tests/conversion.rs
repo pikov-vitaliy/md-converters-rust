@@ -5966,3 +5966,202 @@ fn epub_names_the_first_of_several_missing_chapters() {
         "В порядке чтения есть главы, которых нет в списке файлов книги: 2. Первая: b."
     );
 }
+
+#[test]
+fn western_text_in_every_latin_declaration_keeps_the_declared_encoding() {
+    // Обратная сторона правила «латиница поверх Windows-1251»: обычный западный текст
+    // в каждой из четырнадцати латинских кодировок остаётся в объявленной кодировке.
+    for (encoding, text) in [
+        (
+            encoding_rs::WINDOWS_1252,
+            "Le garçon a mangé une crème brûlée à côté de l'hôtel. Où est la bibliothèque? Ça va très bien.",
+        ),
+        (
+            encoding_rs::WINDOWS_1252,
+            "Größere Änderungen für Übersetzungen: die Straße führt über die Brücke nach München.",
+        ),
+        (
+            encoding_rs::WINDOWS_1252,
+            "El niño comió piña en la montaña. ¿Dónde está él? Mañana iré allí.",
+        ),
+        (
+            encoding_rs::WINDOWS_1252,
+            "Þú ert góður. Ég á heima í Reykjavík og þú býrð á Akureyri. Þó að það sé kalt.",
+        ),
+        (
+            encoding_rs::WINDOWS_1252,
+            "Blåbærsyltetøy og rødgrød med fløde. Hyvää päivää! Älä mene sinne, öljy ja jää.",
+        ),
+        (encoding_rs::WINDOWS_1252, "Umlaute ÄÖÜ und äöü, dazu ß."),
+        (
+            encoding_rs::ISO_8859_15,
+            "Le cœur de l'œuvre coûte 5 € à Paris.",
+        ),
+        (
+            encoding_rs::WINDOWS_1250,
+            "Zażółć gęślą jaźń. Część ludzi idzie do szkoły, że już późno.",
+        ),
+        (
+            encoding_rs::WINDOWS_1250,
+            "Příliš žluťoučký kůň úpěl ďábelské ódy. Árvíztűrő tükörfúrógép.",
+        ),
+        (
+            encoding_rs::ISO_8859_2,
+            "Ďakujem, že ste prišli. Čo robíš? Příliš žluťoučký kůň.",
+        ),
+        (
+            encoding_rs::ISO_8859_3,
+            "Ĉu vi parolas Esperanton? Ĝi estas facila. Ŝi manĝas ĉiutage.",
+        ),
+        (
+            encoding_rs::ISO_8859_4,
+            "Ģimene dzīvo Rīgā. Ačiū, šiandien šilta.",
+        ),
+        (
+            encoding_rs::ISO_8859_10,
+            "Þú ert góður. Ég á heima í Reykjavík.",
+        ),
+        (
+            encoding_rs::ISO_8859_13,
+            "Ačiū, labai ačiū. Šiandien šilta, ūkininkas ėjo į laukus.",
+        ),
+        (
+            encoding_rs::ISO_8859_14,
+            "Mae'r ŵyn yn y cae. Dŵr a tŷ ar y bryn.",
+        ),
+        (
+            encoding_rs::ISO_8859_16,
+            "Știința și școala sunt în oraș. Țara este frumoasă.",
+        ),
+        (
+            encoding_rs::WINDOWS_1254,
+            "Işık ılık süt içtiğim günü özlüyorum. Çok güzel şeyler oldu.",
+        ),
+        (
+            encoding_rs::WINDOWS_1257,
+            "Ģimene dzīvo Rīgā. Ūdens ir auksts, ačiū.",
+        ),
+        (
+            encoding_rs::WINDOWS_1258,
+            "Tiê\u{301}ng Viê\u{323}t ră\u{301}t đe\u{323}p. Tôi ơ\u{309} đây.",
+        ),
+        (encoding_rs::MACINTOSH, "Café crème à Zürich, naïve Größe."),
+    ] {
+        let (body, _, unmappable) = encoding.encode(text);
+        assert!(!unmappable, "{}: {text}", encoding.name());
+        let page = joined(&[
+            format!("<meta charset={}><p>", encoding.name()).as_bytes(),
+            &body,
+            b"</p>",
+        ]);
+        let doc = convert("html", &page).unwrap();
+        assert_eq!(doc.markdown, format!("{text}\n"), "{}", encoding.name());
+        assert_eq!(doc.notices.len(), 1, "{text}: {:?}", doc.notices);
+        assert_eq!(doc.notices[0].ru, declared_as(encoding.name()), "{text}");
+    }
+}
+
+#[test]
+fn windows_1251_text_with_more_latin_than_cyrillic_is_read_as_windows_1251() {
+    // Русская статья с листингом на Python и объявленной латиницей: латинских букв в
+    // тексте больше, чем русских. 1.0.3 читала её как Windows-1251.
+    let article = "<h1>Как прочитать файл</h1><p>Функция ниже читает файл построчно и печатает каждую строку.</p>\n<pre><code>def read_lines(path):\n    with open(path, encoding=\"utf-8\") as handle:\n        for line in handle:\n            print(line.rstrip())\n\nif __name__ == \"__main__\":\n    read_lines(\"example.txt\")\n</code></pre><p>Готово.</p>";
+    let body = WINDOWS_1251.encode(article).0;
+    for (ext, label, head, tail) in [
+        ("html", "windows-1252", &b"<meta charset=windows-1252>"[..], &b""[..]),
+        (
+            "html",
+            "windows-1252",
+            br#"<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">"#,
+            b"",
+        ),
+        (
+            "xhtml",
+            "windows-1252",
+            br#"<?xml version="1.0" encoding="iso-8859-1"?><html xmlns="http://www.w3.org/1999/xhtml"><body>"#,
+            b"</body></html>",
+        ),
+    ] {
+        let doc = convert(ext, &joined(&[head, &body, tail])).unwrap();
+        assert!(
+            doc.markdown.starts_with("# Как прочитать файл\n\nФункция ниже читает файл построчно и печатает каждую строку.\n"),
+            "{ext} {label}: {}",
+            doc.markdown
+        );
+        assert!(doc.markdown.ends_with("Готово.\n"), "{}", doc.markdown);
+        assert_eq!(doc.notices.len(), 1, "{:?}", doc.notices);
+        assert_eq!(
+            doc.notices[0].ru,
+            format!(
+                "Объявлена кодировка {label}, но текст похож на Windows-1251; прочитан как Windows-1251."
+            )
+        );
+    }
+    // Граница прежнего правила: 14 русских букв и 15 латинских, во всех трёх формах.
+    let text = WINDOWS_1251.encode("Привет мир текст abcdefghijabcde").0;
+    for (ext, head, tail) in [
+        ("html", &b"<meta charset=windows-1252><p>"[..], &b"</p>"[..]),
+        (
+            "html",
+            br#"<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1"><p>"#,
+            b"</p>",
+        ),
+        (
+            "xml",
+            br#"<?xml version="1.0" encoding="windows-1252"?><r>"#,
+            b"</r>",
+        ),
+    ] {
+        let doc = convert(ext, &joined(&[head, &text, tail])).unwrap();
+        assert!(
+            doc.markdown.contains("Привет мир текст abcdefghijabcde"),
+            "{ext}: {}",
+            doc.markdown
+        );
+    }
+    // Одно русское слово среди английского текста.
+    let doc = convert(
+        "html",
+        &joined(&[
+            b"<meta charset=windows-1252><p>",
+            &WINDOWS_1251.encode("Привет, this is my home page").0,
+        ]),
+    )
+    .unwrap();
+    assert_eq!(doc.markdown, "Привет, this is my home page\n");
+    // То же прописными: гласные ищутся без учёта регистра.
+    let doc = convert(
+        "html",
+        &joined(&[
+            b"<meta charset=windows-1252><p>",
+            &WINDOWS_1251.encode("ПРИВЕТ, this is my home page").0,
+        ]),
+    )
+    .unwrap();
+    assert_eq!(doc.markdown, "ПРИВЕТ, this is my home page\n");
+    // Слова из букв с диакритикой, которые в Windows-1251 не похожи на слова: без
+    // гласной («ДЦЬ») или с твёрдым знаком в конце («Юъ»), – остаются западными, даже
+    // когда их несколько и латиницы больше.
+    for (body, expected) in [
+        (
+            &b"\xC4\xD6\xDC \xE4\xF6\xFC und mehr"[..],
+            "ÄÖÜ äöü und mehr",
+        ),
+        (
+            b"\xDE\xFA ert best, \xDE\xFA ert vinur, \xDE\xFA ert h\xE9r",
+            "Þú ert best, Þú ert vinur, Þú ert hér",
+        ),
+        // Слова с гласной, но в них пять букв – на одну меньше нужных шести.
+        (b"\xC0\xC9 und \xC8\xE0\xC0 mehr", "ÀÉ und ÈàÀ mehr"),
+        // Буквы с диакритикой в словах с латиницей («Größe» – «ця») к этим шести не
+        // прибавляются.
+        (
+            b"\xC0\xC9 und \xC8\xE0, \xC4\xD6 und Gr\xF6\xDFe",
+            "ÀÉ und Èà, ÄÖ und Größe",
+        ),
+    ] {
+        let doc = convert("html", &joined(&[b"<meta charset=windows-1252><p>", body])).unwrap();
+        assert_eq!(doc.markdown, format!("{expected}\n"));
+        assert_eq!(doc.notices[0].ru, declared_as("windows-1252"), "{expected}");
+    }
+}
