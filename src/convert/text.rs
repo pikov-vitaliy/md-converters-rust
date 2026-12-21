@@ -50,15 +50,114 @@ fn xml_label(bytes: &[u8]) -> Option<&[u8]> {
     label_after(&rest[..find(rest, b"?>")?], b"encoding")
 }
 
-fn meta_label(bytes: &[u8]) -> Option<&[u8]> {
-    let mut rest = &bytes[..bytes.len().min(META_PRESCAN)];
+// Имена и значения атрибутов тега.
+type Attributes<'a> = Vec<(&'a [u8], &'a [u8])>;
+
+// Атрибуты тега от конца его имени до знака «>» вне кавычек и число прочитанных байтов.
+// None: тег в просмотренной части файла не закончился.
+fn tag_attributes(rest: &[u8]) -> Option<(Attributes<'_>, usize)> {
+    let mut attributes = Vec::new();
+    let mut at = 0;
     loop {
-        rest = &rest[find(rest, b"<meta")? + 5..];
-        let tag = &rest[..find(rest, b">")?];
-        if let Some(label) = label_after(tag, b"charset") {
-            return Some(label);
+        while rest
+            .get(at)
+            .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b'/')
+        {
+            at += 1;
+        }
+        if *rest.get(at)? == b'>' {
+            return Some((attributes, at + 1));
+        }
+        let start = at;
+        // Знак равенства в начале относится к имени, иначе разбор стоял бы на месте.
+        at += 1;
+        while rest
+            .get(at)
+            .is_some_and(|byte| !byte.is_ascii_whitespace() && !matches!(byte, b'=' | b'/' | b'>'))
+        {
+            at += 1;
+        }
+        let name = &rest[start..at];
+        while rest.get(at).is_some_and(u8::is_ascii_whitespace) {
+            at += 1;
+        }
+        let mut value: &[u8] = b"";
+        if rest.get(at) == Some(&b'=') {
+            at += 1;
+            while rest.get(at).is_some_and(u8::is_ascii_whitespace) {
+                at += 1;
+            }
+            match *rest.get(at)? {
+                quote @ (b'"' | b'\'') => {
+                    let end = at + 1 + rest[at + 1..].iter().position(|byte| *byte == quote)?;
+                    value = &rest[at + 1..end];
+                    at = end + 1;
+                }
+                _ => {
+                    let start = at;
+                    while rest
+                        .get(at)
+                        .is_some_and(|byte| !byte.is_ascii_whitespace() && *byte != b'>')
+                    {
+                        at += 1;
+                    }
+                    value = &rest[start..at];
+                    // `<meta charset=koi8-r/>`: косая черта закрывает тег.
+                    if rest.get(at) == Some(&b'>') {
+                        value = value.strip_suffix(b"/").unwrap_or(value);
+                    }
+                }
+            }
+        }
+        attributes.push((name, value));
+    }
+}
+
+// Объявление берётся только из настоящего тега meta: из атрибута charset либо из
+// content рядом с http-equiv="Content-Type". Комментарии, другие теги и значения
+// чужих атрибутов пропускаются, как при поиске кодировки в браузере.
+fn meta_label(bytes: &[u8]) -> Option<&[u8]> {
+    let head = &bytes[..bytes.len().min(META_PRESCAN)];
+    let mut at = 0;
+    while at < head.len() {
+        let rest = &head[at..];
+        if rest.starts_with(b"<!--") {
+            at += 4 + find(&rest[4..], b"-->")? + 3;
+        } else if rest.starts_with(b"<!") || rest.starts_with(b"<?") {
+            at += find(rest, b">")? + 1;
+        } else if rest[0] == b'<'
+            && rest
+                .get(1 + usize::from(rest.get(1) == Some(&b'/')))
+                .is_some_and(u8::is_ascii_alphabetic)
+        {
+            let name = rest[1..]
+                .iter()
+                .position(|byte| byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>'))
+                .map_or(rest.len(), |end| end + 1);
+            let (attributes, used) = tag_attributes(&rest[name..])?;
+            at += name + used;
+            if !rest[1..name].eq_ignore_ascii_case(b"meta") {
+                continue;
+            }
+            let get = |wanted: &[u8]| {
+                attributes
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+                    .map(|(_, value)| *value)
+            };
+            if let Some(label) = get(b"charset") {
+                return Some(label.trim_ascii());
+            }
+            let typed = get(b"http-equiv")
+                .is_some_and(|kind| kind.trim_ascii().eq_ignore_ascii_case(b"content-type"));
+            if typed && let Some(label) = get(b"content").and_then(|c| label_after(c, b"charset")) {
+                return Some(label);
+            }
+        } else {
+            at += 1;
         }
     }
+    None
 }
 
 // Кодировка, которую файл называет сам. UTF-16 без BOM здесь быть не может:

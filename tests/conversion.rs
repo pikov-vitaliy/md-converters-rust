@@ -3704,6 +3704,78 @@ fn msg_uses_the_message_code_page() {
     assert_eq!(doc.markdown, "Plain body\n");
     assert!(doc.notices.is_empty(), "{:?}", doc.notices);
 }
+
+#[test]
+fn encoding_is_taken_only_from_a_real_meta_declaration() {
+    let hello_1251: &[u8] = b"\xCF\xF0\xE8\xE2\xE5\xF2";
+    let old = "Текст прочитан как Windows-1251. Проверьте кириллицу.";
+    for (name, head) in [
+        (
+            "объявление в комментарии не действует",
+            &b"<!-- <meta charset=windows-1252> --><meta charset=windows-1251>"[..],
+        ),
+        (
+            "другой атрибут с тем же окончанием",
+            &b"<meta data-charset=windows-1252><meta charset=windows-1251>"[..],
+        ),
+        (
+            "слово charset в описании страницы",
+            &br#"<meta name="description" content="how to set charset=windows-1252"><meta charset=windows-1251>"#[..],
+        ),
+        (
+            "знак > в значении атрибута до объявления",
+            &br#"<meta name="x" content="a > b"><meta charset=windows-1251>"#[..],
+        ),
+        (
+            "объявление в значении чужого атрибута",
+            &br#"<p title="x><meta charset=windows-1252>"><meta charset=windows-1251>"#[..],
+        ),
+    ] {
+        let page = joined(&[head, b"<p>", hello_1251, b"</p>"]);
+        let doc = convert("html", &page).unwrap();
+        assert_eq!(doc.markdown, "Привет\n", "{name}");
+        assert_eq!(
+            doc.notices[0].ru,
+            "Текст прочитан в кодировке windows-1251, указанной в файле.",
+            "{name}"
+        );
+    }
+    // Комментарий не кончается в просматриваемом начале файла: объявление после него
+    // не ищется, остаётся прежний запасной путь.
+    let filler = "x".repeat(1100);
+    let page = joined(&[
+        b"<!-- <meta charset=windows-1252> ",
+        filler.as_bytes(),
+        b" --><meta charset=windows-1252><p>",
+        hello_1251,
+        b"</p>",
+    ]);
+    let doc = convert("html", &page).unwrap();
+    assert_eq!(doc.markdown, "Привет\n");
+    assert_eq!(doc.notices[0].ru, old);
+    // Обычный служебный meta перед объявлением поиск не останавливает.
+    let page = joined(&[
+        br#"<meta name="viewport" content="width=device-width"><meta charset=koi8-r><p>"#,
+        KOI8_HELLO,
+        b"</p>",
+    ]);
+    let doc = convert("html", &page).unwrap();
+    assert_eq!(doc.markdown, "Привет\n");
+    assert_eq!(
+        doc.notices[0].ru,
+        "Текст прочитан в кодировке KOI8-R, указанной в файле."
+    );
+    // Вид с http-equiv действует только вместе с Content-Type.
+    let page = joined(&[
+        br#"<meta http-equiv="refresh" content="5; charset=windows-1252"><p>"#,
+        hello_1251,
+        b"</p>",
+    ]);
+    let doc = convert("html", &page).unwrap();
+    assert_eq!(doc.markdown, "Привет\n");
+    assert_eq!(doc.notices[0].ru, old);
+}
+
 #[test]
 fn mail_keeps_equal_parts_and_leaves_out_html_attachments() {
     let report = mime(
