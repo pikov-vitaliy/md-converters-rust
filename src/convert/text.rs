@@ -1025,9 +1025,15 @@ fn row_header_table(
         }
     }
     // Предел библиотеки проверяется по её ячейкам; если она бы его превысила, а сетка нет,
-    // выводится сетка.
-    if !grid && aligned && library_table_cells(element.node) <= MAX_CELLS {
-        let layout = library_layout(element.node);
+    // выводится сетка. Сеткой выводится и таблица, в которой библиотека потеряла бы ячейку:
+    // строку из <th> после пустой строки <thead>, заголовок, заменённый следующим <thead>.
+    let cells = rows.iter().map(Vec::len).sum::<usize>();
+    let library = (!grid && aligned && library_table_cells(element.node) <= MAX_CELLS)
+        .then(|| library_layout(element.node))
+        .filter(|layout| {
+            layout.header.len() + layout.body.iter().map(Vec::len).sum::<usize>() == cells
+        });
+    if let Some(layout) = library {
         let cell = |(row, column): &(usize, usize)| rows[*row][*column].as_str();
         // Без строки заголовка библиотека ставит пустую: push_table дополняет короткие
         // строки пустыми ячейками, так что пустой заголовок становится строкой пустых ячеек.

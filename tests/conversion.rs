@@ -5555,6 +5555,29 @@ fn html_table_with_an_empty_head_row_keeps_it_empty() {
 }
 
 #[test]
+fn html_table_keeps_cells_the_library_would_drop() {
+    // После пустой строки <thead> библиотека не берёт строку из <th> ни в заголовок, ни в
+    // данные: «Цена» пропадала. Такую таблицу пишет сетка.
+    let page = "<table><thead><tr></tr></thead><tbody><tr><th>Цена</th></tr><tr><td>100</td></tr></tbody></table>";
+    assert_eq!(
+        md("html", page.as_bytes()),
+        "| Цена |\n| ---- |\n| 100  |\n"
+    );
+    // Второй <thead> с пустой строкой заменил бы у библиотеки заголовок из первого.
+    let page = "<table><thead><tr><th>A</th></tr></thead><thead><tr></tr></thead><tbody><tr><td>1</td></tr></tbody></table>";
+    assert_eq!(md("html", page.as_bytes()), "| A |\n| - |\n| 1 |\n");
+    // <thead> после строки заголовка из <th> тоже заменил бы её.
+    let page = "<table><tbody><tr><th>A</th></tr><tr><td>1</td></tr></tbody><thead><tr><td>H</td></tr></thead></table>";
+    assert_eq!(md("html", page.as_bytes()), "| A |\n| - |\n| 1 |\n| H |\n");
+    // Подписи и вложенность в подпись не меняют правила.
+    let page = "<table><caption>Итог</caption><thead><tr></tr></thead><tbody><tr><th>Цена</th></tr><tr><td>100</td></tr></tbody></table>";
+    assert_eq!(
+        md("html", page.as_bytes()),
+        "Итог\n\n| Цена |\n| ---- |\n| 100  |\n"
+    );
+}
+
+#[test]
 fn html_table_with_many_empty_rows_is_read_quickly() {
     // Широкая строка из 250 ячеек по 1000 столбцов и 200 000 пустых строк под ней. Если
     // каждая пустая строка обходит все 250 000 столбцов, работа – 5·10^10 шагов.
