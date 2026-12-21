@@ -4516,6 +4516,21 @@ fn html_table_written_by_the_library_keeps_the_cell_limit() {
         "Таблица слишком велика. Разделите её на несколько частей."
     );
     assert_eq!(error.topic, Some(Topic::Limits));
+    // Заголовок шире строк данных: библиотека дополняет каждую строку до 500 ячеек.
+    let wide_header = |rows: usize| {
+        format!(
+            "<table><tr>{}</tr>{}</table>",
+            "<th>h</th>".repeat(500),
+            "<tr><td>x</td></tr>".repeat(rows)
+        )
+    };
+    let markdown = md("html", wide_header(499).as_bytes());
+    assert_eq!(markdown.lines().filter(|l| l.starts_with('|')).count(), 501);
+    let error = convert("html", wide_header(500).as_bytes()).unwrap_err();
+    assert_eq!(
+        error.ru,
+        "Таблица слишком велика. Разделите её на несколько частей."
+    );
     // Таблица без заголовков в библиотеке таблицей не становится: предел к ней не относится.
     let plain = format!(
         "<table>{}</table>",
@@ -4539,6 +4554,7 @@ fn preview_does_not_add_cells_the_markdown_lacks() {
     let spent = started.elapsed();
     assert_eq!(html.matches("<th>").count(), 1001);
     assert_eq!(html.matches("<td>").count(), 500);
+    assert_eq!(html.matches("</td>").count(), 500);
     assert!(spent.as_secs_f64() < 1.0, "{spent:?}");
     // Записанные пустые ячейки остаются, в том числе без пробела и в последней строке.
     let html = preview::render("| a | b | c |\n| --- | --- | --- |\n| 1 |  | 3 |\n|| 2 |");
