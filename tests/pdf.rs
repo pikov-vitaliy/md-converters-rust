@@ -240,11 +240,22 @@ fn text_operators_outside_text_objects_are_not_transparent_wrappers() {
 
 // Chromium (Skia/PDF) writes glyph widths as `first last width` ranges.
 fn digits_in_a_composite_font(widths: Vec<Object>, indirect: bool, fillers: usize) -> Vec<u8> {
+    let filler: Vec<Object> = vec![0.into(), 65_535.into(), Object::Integer(500)];
+    digits_among_other_fonts(widths, indirect, fillers, filler)
+}
+
+// The same page with `fillers` more fonts in the document, each with the given `/W`.
+fn digits_among_other_fonts(
+    widths: Vec<Object>,
+    indirect: bool,
+    fillers: usize,
+    filler: Vec<Object>,
+) -> Vec<u8> {
     fixture(&[""], |doc, root, _, pages| {
         for _ in 0..fillers {
             doc.add_object(dictionary! {
                 "Type" => "Font", "Subtype" => "CIDFontType0", "BaseFont" => "Filler",
-                "W" => vec![0.into(), 65_535.into(), Object::Integer(500)],
+                "W" => filler.clone(),
             });
         }
         let widths = if indirect {
@@ -721,6 +732,85 @@ fn unusual_but_whole_compressed_content_is_read() {
         assert_eq!(convert("pdf", &bytes).unwrap().markdown, blank);
     }
 }
+#[test]
+fn width_ranges_keep_single_codes_and_leave_impossible_codes_alone() {
+    // A range of one code is a range like any other.
+    let single: Vec<Object> = vec![
+        1.into(),
+        1.into(),
+        500.into(),
+        2.into(),
+        5.into(),
+        500.into(),
+    ];
+    let bytes = digits_in_a_composite_font(single, false, 0);
+    assert_eq!(convert("pdf", &bytes).unwrap().markdown, "352413\n");
+    // A CID has 16 bits. A range beyond that would be wrapped around by the
+    // extractor and replace the widths of codes 1 to 5, so the array is left
+    // as it is and the list in it keeps the digits together.
+    for (first, last) in [
+        (4_294_967_297_i64, 4_294_967_301_i64),
+        (65_534, 65_536),
+        (-2, 3),
+    ] {
+        let beyond: Vec<Object> = vec![
+            1.into(),
+            vec![500.into(); 5].into(),
+            first.into(),
+            last.into(),
+            0.into(),
+        ];
+        let bytes = digits_in_a_composite_font(beyond, false, 0);
+        assert_eq!(
+            convert("pdf", &bytes).unwrap().markdown,
+            "352413\n",
+            "{first} to {last}"
+        );
+    }
+    // The last code of the range is 65 535: that range is expanded.
+    let edge: Vec<Object> = vec![
+        1.into(),
+        5.into(),
+        500.into(),
+        65_535.into(),
+        65_535.into(),
+        0.into(),
+    ];
+    let bytes = digits_in_a_composite_font(edge, false, 0);
+    assert_eq!(convert("pdf", &bytes).unwrap().markdown, "352413\n");
+}
+
+#[test]
+fn width_lists_copied_into_a_font_count_against_the_budget() {
+    // Each filler font holds a list of 60 000 widths and a range of one code.
+    // Expanding the range gives the font its own copy of the list, so sixteen
+    // fillers take 960 016 of the 1 000 000 widths, and a font that needs
+    // 40 005 more is read as before.
+    let filler = || -> Vec<Object> {
+        vec![
+            10.into(),
+            vec![500.into(); 60_000].into(),
+            60_010.into(),
+            60_010.into(),
+            500.into(),
+        ]
+    };
+    let ranges = || -> Vec<Object> {
+        vec![
+            1.into(),
+            5.into(),
+            500.into(),
+            6.into(),
+            40_005.into(),
+            500.into(),
+        ]
+    };
+    let fits = digits_among_other_fonts(ranges(), false, 15, filler());
+    assert_eq!(convert("pdf", &fits).unwrap().markdown, "352413\n");
+    let exceeds = digits_among_other_fonts(ranges(), false, 16, filler());
+    assert_eq!(convert("pdf", &exceeds).unwrap().markdown, "3 5 2 4 1 3\n");
+}
+
 // Changes the content of the form that prints the given label.
 fn with_form(figures: &[u8], form: usize, change: impl Fn(&mut Stream, String)) -> Vec<u8> {
     let mut doc = Document::load_mem(figures).unwrap();

@@ -274,29 +274,49 @@ fn compact_forms(doc: &mut Document) -> Result<()> {
 const WIDTH_RANGE: usize = 65_536;
 const WIDTH_BUDGET: usize = 1_000_000;
 
+// The new array and the number of widths in it. The font gets its own copy of
+// the lists that were there already, so they count against the budget too.
 fn expanded_widths(widths: &[Object], budget: usize) -> Option<(Vec<Object>, usize)> {
     let mut result = Vec::with_capacity(widths.len());
-    let mut added = 0;
+    let mut cost = 0usize;
+    let mut expanded = false;
     let mut entries = widths.iter();
     while let Some(first) = entries.next() {
         let first = first.as_i64().ok()?;
         result.push(first.into());
-        match entries.next()? {
-            list @ Object::Array(_) => result.push(list.clone()),
+        let count = match entries.next()? {
+            Object::Array(list) => {
+                result.push(list.clone().into());
+                list.len()
+            }
             last => {
                 let width = entries.next()?;
                 width.as_float().ok()?;
                 let last = last.as_i64().ok()?;
-                let count = usize::try_from(last.checked_sub(first)?.checked_add(1)?).ok()?;
-                if count == 0 || count > WIDTH_RANGE || count > budget - added {
+                // A CID is a 16-bit code. The extractor would wrap a larger one
+                // around and overwrite the widths of other glyphs.
+                if first < 0 || last >= WIDTH_RANGE as i64 {
                     return None;
                 }
-                added += count;
+                let count = usize::try_from(last.checked_sub(first)?.checked_add(1)?).ok()?;
+                if count == 0 {
+                    return None;
+                }
+                expanded = true;
+                // Checked before the list is created.
+                if count > budget.saturating_sub(cost) {
+                    return None;
+                }
                 result.push(vec![width.clone(); count].into());
+                count
             }
+        };
+        cost = cost.saturating_add(count);
+        if cost > budget {
+            return None;
         }
     }
-    (added > 0).then_some((result, added))
+    expanded.then_some((result, cost))
 }
 
 fn expand_width_ranges(doc: &mut Document) {
@@ -322,11 +342,11 @@ fn expand_width_ranges(doc: &mut Document) {
             .and_then(Object::as_array)
             .ok()
             .and_then(|widths| expanded_widths(widths, budget));
-        if let Some((widths, added)) = expanded
+        if let Some((widths, cost)) = expanded
             && let Ok(font) = doc.get_dictionary_mut(id)
         {
             font.set("W", widths);
-            budget -= added;
+            budget -= cost;
         }
     }
 }
@@ -597,9 +617,16 @@ mod tests {
             4.into(),
             vec![real(499.5), real(499.5)].into(),
         ];
-        assert_eq!(expanded_widths(&mixed, WIDTH_BUDGET), Some((lists, 4)));
+        // причина: изменилось требование. Раньше второе число было числом добавленных
+        // ширин (4); теперь это все ширины нового массива вместе со списком, который
+        // в нём уже был (5): шрифт получает свою копию и этого списка.
+        assert_eq!(
+            expanded_widths(&mixed, WIDTH_BUDGET),
+            Some((lists.clone(), 5))
+        );
+        assert_eq!(expanded_widths(&mixed, 5), Some((lists, 5)));
         // A budget that is one value short leaves the whole array alone.
-        assert_eq!(expanded_widths(&mixed, 3), None);
+        assert_eq!(expanded_widths(&mixed, 4), None);
 
         let untouched: [Vec<Object>; 6] = [
             vec![
