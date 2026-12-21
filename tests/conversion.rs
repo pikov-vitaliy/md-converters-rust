@@ -2570,10 +2570,26 @@ fn note_mark_on_an_indented_code_line_keeps_its_colon() {
     let mut body: String = (0..65)
         .map(|n| format!("<text:p>[^1]: a{n}</text:p>"))
         .collect();
+    // Строка с отступом в четыре пробела после абзаца с чертой – блок кода; без черты
+    // у предыдущей строки она была бы продолжением определения.
+    body.push_str(r#"<text:p><text:s text:c="4"/>[^1]: code2</text:p>"#);
     body.push_str("<text:p>```<text:line-break/>[^1]: code<text:line-break/>```</text:p>");
     let markdown = md("odt", &odt(&body));
     assert_eq!(markdown.matches("[^1]\\: a").count(), 65);
+    assert!(markdown.contains("\n\n    [^1]: code2\n"), "{markdown}");
     assert!(markdown.contains("```\n[^1]: code\n```"), "{markdown}");
+    // Защит много: документ разбирается один раз, а не на каждую защиту.
+    let body: String = (0..20_000)
+        .map(|n| format!("<text:p>[^1]: a{n}</text:p>"))
+        .collect();
+    let started = std::time::Instant::now();
+    let markdown = md("odt", &odt(&body));
+    assert!(
+        started.elapsed().as_secs_f64() < 8.0,
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(markdown.matches("[^1]\\: a").count(), 20_000);
     // Две отметки после пустой строки: первая была бы определением, черта нужна. Вторая
     // с отступом в четыре пробела после этого – строка кода, черта в ней была бы видна.
     let markdown = md(
