@@ -312,13 +312,14 @@ fn csv_commas_followed_by_spaces_do_not_make_the_separator_doubtful() {
     let lines: Vec<&str> = table.lines().collect();
     assert_eq!(lines[66], "| нет, данных | 25,00 |");
     assert!(!guessed(&input));
-    // Выбор наугад не берёт разделитель, с которым кавычки не читаются.
+    // Разделитель, с которым кавычки не читаются, не выбирается; если подходит только
+    // один, выбор не наугад и уведомления нет.
     let input = "\"a,b\";c,d,e\n\"f,g\";h,i,j\n";
     assert_eq!(
         markdown("csv", input),
         "| a,b | c,d,e |\n| --- | --- |\n| f,g | h,i,j |\n"
     );
-    assert!(guessed(input));
+    assert!(!guessed(input));
     // Решают все записи, а не первые 64: запись после них опровергает точку с запятой.
     let mut input = String::from("id, name, tags;codes\n");
     input.push_str(&"1, Alice, red;blue\n".repeat(64));

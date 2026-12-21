@@ -752,8 +752,11 @@ fn settle_guards(markdown: String) -> String {
             .filter(|(event, _)| matches!(event, Event::Start(Tag::CodeBlock(_))))
             .map(|(_, range)| range)
             .collect();
+        // Начала защит и блоки кода идут по порядку: один проход по обоим.
+        let mut blocks = code.iter().peekable();
         for (index, start) in starts.iter().enumerate() {
-            escaped[index] = !code.iter().any(|range| range.contains(start));
+            while blocks.next_if(|range| range.end <= *start).is_some() {}
+            escaped[index] = !blocks.peek().is_some_and(|range| range.contains(start));
         }
     } else {
         for index in 0..guards.len() {

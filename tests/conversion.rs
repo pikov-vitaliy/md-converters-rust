@@ -4144,7 +4144,7 @@ fn atom_content_types_are_respected() {
     // которыми только комментарий, не разделяются; элемент item внутри содержимого –
     // не запись ленты.
     let feed = atom(
-        r#"<entry><title>T</title><summary>S</summary><content type="Application/Xml; charset=utf-8"><p xmlns="urn:test">Полный текст</p></content></entry><entry><title>T2</title><summary>S2</summary><content type="Text/Html; charset=utf-8">&lt;b&gt;x&lt;/b&gt;</content></entry><entry><title>T3</title><content type="application/xml"><r xmlns="urn:test">12<!-- разделитель -->34</r></content></entry><entry><title>T4</title><content type="application/xml"><items xmlns="urn:inventory"><item>Товар</item></items></content></entry><entry><title>T5</title><content type="application/xml"><r xmlns="urn:test"><v>12</v>кг</r></content></entry>"#,
+        r#"<entry><title>T</title><summary>S</summary><content type="Application/Xml; charset=utf-8"><p xmlns="urn:test">Полный текст</p></content></entry><entry><title>T2</title><summary>S2</summary><content type="Text/Html; charset=utf-8">&lt;b&gt;x&lt;/b&gt;</content></entry><entry><title>T3</title><content type="application/xml"><r xmlns="urn:test">12<!-- разделитель -->34</r></content></entry><entry><title>T4</title><content type="application/xml"><items xmlns="urn:inventory"><item>Товар</item></items></content></entry><entry><title>T5</title><content type="application/xml"><r xmlns="urn:test"><v>12</v>кг</r></content></entry><x:item xmlns:x="urn:inventory">Товар</x:item>"#,
     );
     assert_eq!(
         md("atom", feed.as_bytes()),
@@ -4788,6 +4788,28 @@ fn html_table_with_spans_keeps_values_under_their_headers() {
     let page = format!("<table><thead><tr></tr></thead><tbody>{body}</tbody></table>");
     let markdown = md("html", page.as_bytes());
     assert_eq!(markdown.lines().filter(|l| l.starts_with('|')).count(), 501);
+    // Два раздела <thead>: библиотека оставила бы только последний.
+    let page = "<table><thead><tr><th>Товар</th></tr></thead><thead><tr><td>Название</td></tr></thead><tbody><tr><td>Хлеб</td></tr></tbody></table>";
+    assert_eq!(
+        md("html", page.as_bytes()),
+        "| Товар    |\n| -------- |\n| Название |\n| Хлеб     |\n"
+    );
+    // Таблица, из которой библиотека не извлекла бы ни одной ячейки (строки только из
+    // <th> после пустого <thead>), тоже разбирается по одному разу.
+    let mut nested = String::from("x");
+    for _ in 0..22 {
+        nested = format!(
+            "<table><caption>{nested}</caption><thead><tr></tr></thead><tbody><tr><th>H</th></tr></tbody></table>"
+        );
+    }
+    let started = std::time::Instant::now();
+    let markdown = md("html", nested.as_bytes());
+    assert!(
+        started.elapsed().as_secs_f64() < 5.0,
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(markdown.starts_with("x\n\nH"), "{markdown}");
     // Пустые таблицы, вложенные через подписи, тоже разбираются по одному разу.
     let mut nested = String::from("x");
     for _ in 0..22 {
@@ -5017,6 +5039,8 @@ fn latin_declaration_over_windows_1251_text_is_read_as_windows_1251() {
         &b"<meta charset=windows-1252><title>Welcome to the site</title><p>"[..],
         b"<meta charset=windows-1252><p title=\"x > description of the page\">",
         b"<meta charset=windows-1252><style-guide>",
+        // Соседние абзацы без пробела между ними – разные слова.
+        b"<meta charset=windows-1252><p>FAQ</p><p>",
     ] {
         let mut page = head.to_vec();
         page.extend_from_slice(&WINDOWS_1251.encode("Привет").0);

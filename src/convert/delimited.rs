@@ -245,7 +245,8 @@ fn detect_separator(input: &str) -> (u8, bool) {
                 .map(|index| SEPARATORS[*index] as u8)
                 .find(|sep| *sep != by_count && readable(*sep));
             match other {
-                Some(sep) if !readable(by_count) => (sep, true),
+                // Единственный разделитель, с которым кавычки читаются, – не догадка.
+                Some(sep) if !readable(by_count) => (sep, false),
                 _ => (by_count, true),
             }
         }

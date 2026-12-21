@@ -399,6 +399,8 @@ fn document_text(text: &str, declared: Declared) -> String {
     } else {
         text.to_owned()
     };
+    // Граница тега разделяет слова: «<p>FAQ</p><p>Привет</p>» – два слова, а не одно.
+    let page = page.replace('<', " <");
     ammonia::Builder::empty()
         .clean_content_tags(["script", "style", "title"].into_iter().collect())
         .clean(&page)
@@ -730,7 +732,8 @@ fn row_header_table(
         }
         // Строка <thead> после первой: библиотека её не видит.
         let mut later_head_row = false;
-        let mut any_cells = false;
+        // Строк <thead> с ячейками во всех разделах: из нескольких библиотека оставит одну.
+        let mut head_rows = 0usize;
         let mut section_now = usize::MAX;
         let mut row_in_section = 0usize;
         table_rows(element.node, &mut |row, section| {
@@ -742,22 +745,22 @@ fn row_header_table(
             }
             let cells = row.children();
             let has_cells = cells.iter().any(|cell| named(&cell, &["td", "th"]));
-            any_cells |= has_cells;
-            later_head_row |= has_cells
-                && row_in_section > 0
-                && row
-                    .parent()
-                    .is_some_and(|parent| named(&parent, &["thead"]));
+            let in_head = row
+                .parent()
+                .is_some_and(|parent| named(&parent, &["thead"]));
+            head_rows += usize::from(has_cells && in_head);
+            later_head_row |= has_cells && row_in_section > 0 && in_head;
             grid |= cells.iter().any(|cell| {
                 named(&cell, &["td", "th"])
                     && (span(&cell, "colspan", 1, 1000) != 1
                         || span(&cell, "rowspan", usize::MAX, 65_534) != 1)
             });
         });
-        grid |= later_head_row;
-        // В таблице без ячеек нечего выравнивать: её дети, в том числе подпись, выводятся
-        // один раз. Библиотека разобрала бы подпись дважды, а с ней и вложенные таблицы.
-        if !any_cells {
+        grid |= later_head_row || head_rows > 1;
+        // Таблица, из которой библиотека не извлечёт ни одной ячейки, выводит своих детей,
+        // в том числе подпись, один раз. Библиотека разобрала бы подпись дважды, а с ней и
+        // вложенные таблицы.
+        if !grid && library_table_cells(element.node) == 0 {
             let content = handlers.walk_children_content(element.node, element.context);
             let content = content.trim_matches('\n');
             return (!content.is_empty()).then(|| format!("\n\n{content}\n\n").into());
@@ -1431,10 +1434,15 @@ pub(super) fn xml(input: &str, language: Language) -> Result<String> {
                     && parent.parent_element() == Some(feed_root))
         })
     };
-    for item in doc
-        .descendants()
-        .filter(|n| matches!(n.tag_name().name(), "item" | "entry") && in_feed(n))
-    {
+    for item in doc.descendants().filter(|n| {
+        // У Atom запись – entry в пространстве имён Atom, у RSS – item.
+        let entry = if atom {
+            n.tag_name().name() == "entry" && n.tag_name().namespace().is_some_and(in_atom)
+        } else {
+            n.tag_name().name() == "item"
+        };
+        entry && in_feed(n)
+    }) {
         let field = |names: &[&str]| {
             item.children()
                 .find(|c| names.contains(&c.tag_name().name()))
