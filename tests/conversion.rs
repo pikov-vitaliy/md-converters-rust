@@ -5575,6 +5575,10 @@ fn html_table_keeps_cells_the_library_would_drop() {
     // Второй <thead> с пустой строкой заменил бы у библиотеки заголовок из первого.
     let page = "<table><thead><tr><th>A</th></tr></thead><thead><tr></tr></thead><tbody><tr><td>1</td></tr></tbody></table>";
     assert_eq!(md("html", page.as_bytes()), "| A |\n| - |\n| 1 |\n");
+    // То же, когда заголовок стоит после тела: он остаётся заголовком, а строка данных –
+    // данными.
+    let page = "<table><tbody><tr><td>1</td></tr></tbody><thead><tr><td>H</td></tr></thead><thead><tr></tr></thead></table>";
+    assert_eq!(md("html", page.as_bytes()), "| H |\n| - |\n| 1 |\n");
     // <thead> после строки заголовка из <th> тоже заменил бы её.
     let page = "<table><tbody><tr><th>A</th></tr><tr><td>1</td></tr></tbody><thead><tr><td>H</td></tr></thead></table>";
     assert_eq!(md("html", page.as_bytes()), "| A |\n| - |\n| 1 |\n| H |\n");

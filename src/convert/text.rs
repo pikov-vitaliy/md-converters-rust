@@ -775,7 +775,7 @@ fn table_grid(
 // Места ячеек в сетке таблицы без объединений, которые библиотека (htmd 0.8,
 // extract_table_content) берёт в строку заголовка и в строки данных: номер строки сетки
 // и номер ячейки в ней. Правила те же, что у неё. Заголовок – первая строка каждого
-// <thead> (её <th>, а без них <td>; следующий <thead> заменяет прежний заголовок), без
+// <thead> (её <th>, а без них <td>; следующий непустой <thead> заменяет прежний), без
 // <thead> – первая строка с <th>, если до неё не было строк данных. В строку данных идут
 // только <td>, строка без них пропускается. Строки без ячеек в сетку не входят.
 struct LibraryLayout {
@@ -848,7 +848,11 @@ fn library_layout(table: &Node<'_>) -> LibraryLayout {
                     header = if headers.is_empty() { data } else { headers };
                 }
             }
-            layout.header = header;
+            // Библиотека заменила бы заголовок и пустым, потеряв его ячейки. Пустой <thead>
+            // заголовок не заменяет: в остальном таблица записывается, как у неё.
+            if !header.is_empty() {
+                layout.header = header;
+            }
         } else if named(&child, &["tbody", "tfoot"]) {
             for row in child.children().iter().filter(|row| named(row, &["tr"])) {
                 layout_row(&row, &mut layout, &mut has_thead, &mut grid_row);
