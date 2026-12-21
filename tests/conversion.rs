@@ -4151,6 +4151,14 @@ fn feed_entries_give_full_text_or_else_summary() {
         md("atom", feed.as_bytes()),
         "## T\n\nS\n\n## T2\n\nS2\n\n## T3\n\n\u{200b}Body\n\n## T4\n\n\u{200b}Body\n\n## T5\n\n\u{200b}Body\n"
     );
+    // Арабское слово после знака арабской буквы и внутри изолятора – видимый текст.
+    let feed = atom(
+        r#"<entry><title>T</title><summary>S</summary><content>&#x61C;&#x633;&#x644;&#x627;&#x645;</content></entry><entry><title>T2</title><summary>S2</summary><content>&#x2067;&#x633;&#x644;&#x627;&#x645;&#x2069;</content></entry>"#,
+    );
+    assert_eq!(
+        md("atom", feed.as_bytes()),
+        "## T\n\n\u{61c}\u{633}\u{644}\u{627}\u{645}\n\n## T2\n\n\u{2067}\u{633}\u{644}\u{627}\u{645}\u{2069}\n"
+    );
     // То же для содержимого XHTML и XML: элементы без текста – не полный текст. Здесь
     // ожидания – по решению о полном тексте, а не по 1.0.3: та брала первое поле и
     // вложенных элементов не читала.
@@ -5049,10 +5057,14 @@ fn xml_comments_in_xhtml_never_become_text() {
 
 #[test]
 fn russian_punctuation_under_a_latin_declaration() {
-    // Кавычки «», тире, № и неразрывный пробел – не буквы ни в объявленной латинице, ни
-    // в Windows-1251. Они не говорят ни за одну кодировку и в долю 90% не входят, иначе
-    // короткий русский текст с обычной типографикой оставался набором знаков, а 1.0.3
-    // читала его верно.
+    // Кавычки «», тире, № и неразрывный пробел – не кириллица в Windows-1251 и идут в
+    // долю 90% против неё, поэтому короткий русский текст с обычной типографикой под
+    // объявлением windows-1252 остаётся в объявленной кодировке (известное ограничение;
+    // 1.0.3 читала его верно, 8e4bb8d – так же, как здесь). Причина замены прежней
+    // проверки, где этот текст читался как Windows-1251: решение владельца 21.12 –
+    // угадывание кодировки неверно объявленных страниц в 1.0.4 не дорабатывается, а доля
+    // без этих знаков переключала и правильно объявленный короткий западный текст
+    // («Żółć — co to?», см. western_text_in_every_latin_declaration_keeps_the_declared_encoding).
     for text in [
         "«Привет»",
         "Он сказал: «Да» — и ушёл.",
@@ -5061,19 +5073,29 @@ fn russian_punctuation_under_a_latin_declaration() {
         "Отчёт № 5 — «Итоги года»",
         "Молоко\u{a0}да",
     ] {
-        let page = joined(&[
-            b"<meta charset=windows-1252><p>",
-            &WINDOWS_1251.encode(text).0,
-            b"</p>",
-        ]);
+        let body = WINDOWS_1251.encode(text).0;
+        let page = joined(&[b"<meta charset=windows-1252><p>", &body, b"</p>"]);
         let doc = convert("html", &page).unwrap();
-        assert_eq!(doc.markdown, format!("{text}\n"));
-        assert_eq!(
-            doc.notices[0].ru,
-            "Объявлена кодировка windows-1252, но текст похож на Windows-1251; прочитан как Windows-1251.",
-            "{text}"
-        );
+        let declared = encoding_rs::WINDOWS_1252
+            .decode_without_bom_handling(&body)
+            .0;
+        assert_eq!(doc.markdown, format!("{declared}\n"), "{text}");
+        assert_eq!(doc.notices[0].ru, declared_as("windows-1252"), "{text}");
     }
+    // Текст подлиннее, где знаков меньше десятой доли байтов выше 0x7F, читается как
+    // Windows-1251.
+    let text = "Он сказал: «Да» — и ушёл домой, потому что работа закончилась";
+    let page = joined(&[
+        b"<meta charset=windows-1252><p>",
+        &WINDOWS_1251.encode(text).0,
+        b"</p>",
+    ]);
+    let doc = convert("html", &page).unwrap();
+    assert_eq!(doc.markdown, format!("{text}\n"));
+    assert_eq!(
+        doc.notices[0].ru,
+        "Объявлена кодировка windows-1252, но текст похож на Windows-1251; прочитан как Windows-1251."
+    );
     // Байт, который буква в объявленной кодировке, идёт в долю против Windows-1251, даже
     // если в Windows-1251 это знак: польское «ą» (B9 в windows-1250, B1 в iso-8859-2) –
     // «№» и «±».
@@ -5118,8 +5140,7 @@ fn russian_punctuation_under_a_latin_declaration() {
     .unwrap();
     assert_eq!(doc.markdown, "Prix : €€ – €€€\n");
     assert_eq!(doc.notices[0].ru, declared_as("windows-1252"));
-    // Вторая доля – только для текста, где русских букв не меньше латинских: польское
-    // предложение с одним словом «żółć» и тире остаётся польским, как у 8e4bb8d.
+    // Польское предложение с одним словом «żółć» и тире остаётся польским, как у 8e4bb8d.
     let page = joined(&[
         b"<meta charset=windows-1250><p>",
         &encoding_rs::WINDOWS_1250
@@ -5133,15 +5154,14 @@ fn russian_punctuation_under_a_latin_declaration() {
         "Żółć – co to jest i jak powstaje w organizmie człowieka?\n"
     );
     assert_eq!(doc.notices[0].ru, declared_as("windows-1250"));
-    // Граница: русских букв столько же, сколько латинских (6 и 6), – вторая доля действует.
-    let page = joined(&[
-        b"<meta charset=windows-1252><p>",
-        &WINDOWS_1251.encode("«Привет» Python").0,
-        b"</p>",
-    ]);
+    // Граница доли 90% по всем байтам выше 0x7F: «Привет» с латиницей (6 и 6) в кавычках
+    // – 6 из 8, ниже границы, остаётся в объявленной кодировке. Причина замены прежней
+    // проверки, где эта строка читалась как Windows-1251: та же, что у первой проверки.
+    let body = WINDOWS_1251.encode("«Привет» Python").0;
+    let page = joined(&[b"<meta charset=windows-1252><p>", &body, b"</p>"]);
     assert_eq!(
         convert("html", &page).unwrap().markdown,
-        "«Привет» Python\n"
+        "\u{ab}\u{cf}\u{f0}\u{e8}\u{e2}\u{e5}\u{f2}\u{bb} Python\n"
     );
     // Первой доли хватает и без похожих слов: «ЦБ РФ» – одни русские буквы.
     let page = joined(&[
@@ -6198,6 +6218,14 @@ fn western_text_in_every_latin_declaration_keeps_the_declared_encoding() {
         (encoding_rs::MACINTOSH, "Comment taper «é» et «è» sur Mac ?"),
         // Кавычки – два знака из трёх: меньше половины букв, хотя «Â» – буква.
         (encoding_rs::MACINTOSH, "Comment taper «Â» et «Ê» sur Mac ?"),
+        // Короткий текст, где слова из одних букв с диакритикой с кавычками и тире дают
+        // не меньше букв, чем латиница: читался как Windows-1251 («Їуіж — co to?»), хотя
+        // 8e4bb8d читала его верно.
+        (encoding_rs::WINDOWS_1250, "Żółć — co to?"),
+        (encoding_rs::WINDOWS_1250, "„Čí“ – Čí je to?"),
+        (encoding_rs::WINDOWS_1250, "„Żółć“ – „Żółć“"),
+        (encoding_rs::WINDOWS_1254, "« Çığ » – Çığ riski"),
+        (encoding_rs::WINDOWS_1254, "« Çığ » – « Çığ »"),
     ] {
         let (body, _, unmappable) = encoding.encode(text);
         assert!(!unmappable, "{}: {text}", encoding.name());

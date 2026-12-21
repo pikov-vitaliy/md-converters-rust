@@ -439,15 +439,12 @@ fn document_text(text: &str, declared: Declared) -> String {
 //    «Ïðèâåò». В западных словах такие буквы стоят рядом с латинскими («Café», «Größe»)
 //    или по одной («à»).
 // 3. Доля 90%: не меньше 90% байтов выше 0x7F во всём файле – кириллица в Windows-1251
-//    (одного этого мало: любой байт 0xC0–0xFF в Windows-1251 – русская буква). Или, если
-//    в похожих словах набралось не меньше `WORD_LIKE_EVIDENCE` букв и букв 1251 не меньше,
-//    чем латинских, та же доля без знаков, которые не буквы ни в объявленной кодировке,
-//    ни в Windows-1251 (кавычки «», тире, №, неразрывный пробел): 1.0.3 читала «Он
-//    сказал: «Да» — и ушёл.» верно. Байт, который буква в объявленной кодировке, идёт
-//    против, даже если в Windows-1251 это знак («ą» – «№» в windows-1250). Вторая доля
-//    только добавляет страницы к первой. Похожие слова нужны, чтобы знаки вроде «€»
-//    («Ђ») с тире не переключали страницу без единой русской буквы, а перевес латиницы –
-//    чтобы западное предложение с одним словом вроде «żółć» и тире оставалось западным.
+//    (одного этого мало: любой байт 0xC0–0xFF в Windows-1251 – русская буква). Кавычки,
+//    тире и № идут в долю против Windows-1251, поэтому короткий русский текст с ними
+//    («Он сказал: «Да» — и ушёл.») остаётся в объявленной кодировке (известное
+//    ограничение). Доля без таких знаков переключала и короткий западный текст с ними
+//    («Żółć — co to?» в windows-1250 становился «Їуіж — co to?»), а правильно объявленная
+//    страница не должна читаться хуже, чем в 8e4bb8d.
 fn looks_like_windows_1251(
     bytes: &[u8],
     encoding: &'static Encoding,
@@ -460,40 +457,21 @@ fn looks_like_windows_1251(
         return false;
     }
     let is_cyrillic = |ch: char| matches!(ch, '\u{400}'..='\u{4FF}');
-    let is_letter = |encoding: &'static Encoding, byte: u8| {
-        encoding
+    // Для каждого байта выше 0x7F: кириллица ли он в Windows-1251.
+    let mut cyrillic = [false; 0x80];
+    for (byte, kind) in (0x80..=0xFFu8).zip(cyrillic.iter_mut()) {
+        *kind = WINDOWS_1251
             .decode_without_bom_handling(&[byte])
             .0
             .chars()
-            .all(char::is_alphabetic)
-    };
-    // Для каждого байта выше 0x7F: кириллица ли он в Windows-1251 и буква ли он хотя бы
-    // в одной из двух кодировок.
-    let mut kinds = [(false, false); 0x80];
-    for (byte, kind) in (0x80..=0xFFu8).zip(kinds.iter_mut()) {
-        let one = [byte];
-        let cyrillic = WINDOWS_1251
-            .decode_without_bom_handling(&one)
-            .0
-            .chars()
             .all(is_cyrillic);
-        *kind = (
-            cyrillic,
-            is_letter(encoding, byte) || is_letter(WINDOWS_1251, byte),
-        );
     }
-    let (mut high, mut cyrillic_bytes, mut letters) = (0usize, 0usize, 0usize);
+    let (mut high, mut cyrillic_bytes) = (0usize, 0usize);
     for byte in bytes.iter().filter(|byte| **byte > 0x7F) {
-        let (cyrillic, letter) = kinds[usize::from(byte - 0x80)];
         high += 1;
-        cyrillic_bytes += usize::from(cyrillic);
-        letters += usize::from(letter);
+        cyrillic_bytes += usize::from(cyrillic[usize::from(byte - 0x80)]);
     }
-    let share = |whole: usize| {
-        cyrillic_bytes > 0 && cyrillic_bytes.saturating_mul(10) >= whole.saturating_mul(9)
-    };
-    let (by_bytes, by_letters) = (share(high), share(letters));
-    if !by_bytes && !by_letters {
+    if cyrillic_bytes == 0 || cyrillic_bytes.saturating_mul(10) < high.saturating_mul(9) {
         return false;
     }
     // Знак объявленной кодировки и кириллическая буква того же байта в Windows-1251.
@@ -538,10 +516,6 @@ fn looks_like_windows_1251(
     cyrillic_letters > 0
         && (cyrillic_letters >= latin_letters || in_word_like >= WORD_LIKE_EVIDENCE)
         && in_pure_words.saturating_mul(4) >= cyrillic_letters.saturating_mul(3)
-        && (by_bytes
-            || (by_letters
-                && in_word_like >= WORD_LIKE_EVIDENCE
-                && cyrillic_letters >= latin_letters))
 }
 
 // Сколько букв в словах, похожих на кириллические (`word_like`), снимает условие 1
