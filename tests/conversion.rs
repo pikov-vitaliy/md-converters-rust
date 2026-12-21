@@ -3333,6 +3333,21 @@ fn epub_reports_missing_and_empty_chapters() {
         doc.notices[0].ru,
         "В порядке чтения есть главы, которых нет в списке файлов книги: 1000. Первая: x."
     );
+    // Книга без текста: ошибка называет и отсутствующие главы, и главы без текста.
+    let error = convert("epub", &book(&chapters[..1], &["b", "c"])).unwrap_err();
+    assert_eq!(
+        error.ru,
+        "В книге не найден текст. Глав, которых нет в списке файлов книги: 2. Первая: b."
+    );
+    assert_eq!(
+        error.en,
+        "No text was found in the book. Chapters missing from the book's file list: 2. First: b."
+    );
+    let error = convert("epub", &book(&chapters[3..], &["b", "e"])).unwrap_err();
+    assert_eq!(
+        error.ru,
+        "В книге не найден текст. Глав, которых нет в списке файлов книги: 1. Первая: b. Глав без текста: 1. Первая: e.xhtml."
+    );
     // Полная книга уведомлений не даёт.
     let doc = convert("epub", &book(&chapters[..3], &["a", "c", "d"])).unwrap();
     assert_eq!(doc.markdown, "Ch1\n\nCh3\n\nCh4\n\n");

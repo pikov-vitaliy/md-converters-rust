@@ -1324,6 +1324,14 @@ const NAME_IN_NOTICE: usize = 80;
 // Метка для ссылки порядка чтения, у которой нет самого идентификатора.
 const NO_IDREF: &str = "";
 
+// Как назвать в сообщении ссылку порядка чтения на двух языках.
+fn idref_label(first: &str) -> (&str, &str) {
+    match first {
+        NO_IDREF => ("(no idref)", "(без idref)"),
+        id => (id, id),
+    }
+}
+
 fn short(name: &str) -> String {
     name.chars().take(NAME_IN_NOTICE).collect()
 }
@@ -1422,20 +1430,26 @@ pub(super) fn book(data: &[u8], notices: &mut Vec<Message>) -> Result<String> {
             .help(Topic::Limits));
         }
     }
-    let (count, first) = &empty;
-    if out.is_empty() && *count > 0 {
-        return Err(Message::new(
-            format!(
-                "No text was found in the book. Chapters without text: {count}. First: {first}."
-            ),
-            format!("В книге не найден текст. Глав без текста: {count}. Первая: {first}."),
-        ));
+    if out.is_empty() && (missing.0 > 0 || empty.0 > 0) {
+        let mut en = String::from("No text was found in the book.");
+        let mut ru = String::from("В книге не найден текст.");
+        if let (count @ 1.., first) = &missing {
+            let (first_en, first_ru) = idref_label(first);
+            en.push_str(&format!(
+                " Chapters missing from the book's file list: {count}. First: {first_en}."
+            ));
+            ru.push_str(&format!(
+                " Глав, которых нет в списке файлов книги: {count}. Первая: {first_ru}."
+            ));
+        }
+        if let (count @ 1.., first) = &empty {
+            en.push_str(&format!(" Chapters without text: {count}. First: {first}."));
+            ru.push_str(&format!(" Глав без текста: {count}. Первая: {first}."));
+        }
+        return Err(Message::new(en, ru));
     }
     if let (count @ 1.., first) = &missing {
-        let (first_en, first_ru) = match first.as_str() {
-            NO_IDREF => ("(no idref)", "(без idref)"),
-            id => (id, id),
-        };
+        let (first_en, first_ru) = idref_label(first);
         notices.push(Message::new(
             format!(
                 "The reading order lists chapters that are missing from the book's file list: {count}. First: {first_en}."
@@ -1445,6 +1459,7 @@ pub(super) fn book(data: &[u8], notices: &mut Vec<Message>) -> Result<String> {
             ),
         ));
     }
+    let (count, first) = &empty;
     if *count > 0 {
         notices.push(Message::new(
             format!(
