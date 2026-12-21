@@ -102,7 +102,7 @@ The app recognizes 28 file extensions. **Paste text** also accepts a note or exi
 | Email | EML, MSG |
 | Archives | ZIP, TAR, 7Z |
 
-**PDF to Markdown** requires selectable text. Run OCR on scans first. Check columns and tables in the preview. The app reads saved spreadsheet values without recalculating formulas. It skips nested archives, images and email attachments. It does not run macros or fetch web pages by URL.
+**PDF to Markdown** requires selectable text. Run OCR on scans first. Check columns and tables in the preview. The app reads saved spreadsheet values without recalculating formulas. It skips nested archives, images, email attachments, comments, and Word headers and footers. It does not run macros or fetch web pages by URL.
 
 ## Combine documents for an AI assistant
 
@@ -234,7 +234,7 @@ md-converters-rust.cmd ".\Материалы курса" ".\Отчёт.pdf"
 | Почта | EML, MSG |
 | Архивы | ZIP, TAR, 7Z |
 
-**Для PDF нужен текстовый слой.** Сначала распознайте текст на сканах. Проверьте колонки и таблицы в предварительном просмотре. Из электронных таблиц программа берёт сохранённые значения без пересчёта формул. Она пропускает вложенные архивы, изображения и вложения писем, не запускает макросы и не скачивает страницы по ссылкам.
+**Для PDF нужен текстовый слой.** Сначала распознайте текст на сканах. Проверьте колонки и таблицы в предварительном просмотре. Из электронных таблиц программа берёт сохранённые значения без пересчёта формул. Она пропускает вложенные архивы, изображения, вложения писем, примечания и колонтитулы Word, не запускает макросы и не скачивает страницы по ссылкам.
 
 ## Как собрать материалы для ИИ
 
