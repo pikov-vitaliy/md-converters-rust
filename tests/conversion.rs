@@ -850,6 +850,147 @@ fn spreadsheet_date_and_duration_labels_survive_xlsx_input() {
     assert!(md("xlsx", &data).contains("| 1970-01-01 | 36:00:00 |"));
 }
 
+/// Значения ячеек с знаками разметки Markdown и как они должны выглядеть в таблице:
+/// знак получает обратную косую черту и показывается так, как набран (решение 4 плана).
+const LITERAL_CELLS: [(&str, &str); 8] = [
+    ("[a](b)", r"\[a](b)"),
+    ("<br>", r"\<br>"),
+    ("2*3*4", r"2\*3\*4"),
+    ("__init__", r"\_\_init\_\_"),
+    ("snake_case_name", "snake_case_name"),
+    ("~old~", r"\~old\~"),
+    ("a|b", r"a\|b"),
+    (r"C:\path", r"C:\\path"),
+];
+
+fn xml_text(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Таблица «значение – ячейка» с ожидаемым видом; последней строкой – число из формулы.
+fn literal_table(last: &str) -> String {
+    let mut table = String::from("| value |\n| --- |\n");
+    for (_, shown) in LITERAL_CELLS {
+        table.push_str(&format!("| {shown} |\n"));
+    }
+    table.push_str(&format!("| {last} |\n"));
+    table
+}
+
+#[test]
+fn spreadsheet_and_slide_cells_stay_literal() {
+    // XLSX: строки внутри ячеек и число, посчитанное формулой.
+    let mut rows =
+        String::from(r#"<row r="1"><c r="A1" t="inlineStr"><is><t>value</t></is></c></row>"#);
+    for (index, (value, _)) in LITERAL_CELLS.iter().enumerate() {
+        let n = index + 2;
+        rows.push_str(&format!(
+            r#"<row r="{n}"><c r="A{n}" t="inlineStr"><is><t>{}</t></is></c></row>"#,
+            xml_text(value)
+        ));
+    }
+    rows.push_str(r#"<row r="10"><c r="A10"><f>3*0.5</f><v>1.5</v></c></row>"#);
+    let xlsx = package(&[
+        (
+            "[Content_Types].xml",
+            r#"<Types><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>"#,
+        ),
+        (
+            "_rels/.rels",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
+        ),
+        (
+            "xl/workbook.xml",
+            r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+        ),
+        (
+            "xl/worksheets/sheet1.xml",
+            &format!(
+                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{rows}</sheetData></worksheet>"#
+            ),
+        ),
+    ]);
+    {
+        use calamine::Reader;
+        calamine::Xlsx::new(Cursor::new(&xlsx)).expect("test workbook opens");
+    }
+    assert_eq!(
+        md("xlsx", &xlsx),
+        format!("## Data\n\n{}\n", literal_table("1.5"))
+    );
+
+    // ODS: те же значения и число с форматом процента, который читатель не меняет.
+    let cell = |value: &str| {
+        format!(
+            r#"<table:table-row><table:table-cell office:value-type="string"><text:p>{}</text:p></table:table-cell></table:table-row>"#,
+            xml_text(value)
+        )
+    };
+    let mut rows = cell("value");
+    for (value, _) in LITERAL_CELLS {
+        rows.push_str(&cell(value));
+    }
+    rows.push_str(r#"<table:table-row><table:table-cell office:value-type="float" office:value="2.5"><text:p>2.5</text:p></table:table-cell></table:table-row>"#);
+    let content = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2"><office:body><office:spreadsheet><table:table table:name="Data">{rows}</table:table></office:spreadsheet></office:body></office:document-content>"#
+    );
+    let ods = package(&[
+        ("mimetype", "application/vnd.oasis.opendocument.spreadsheet"),
+        (
+            "META-INF/manifest.xml",
+            r#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#,
+        ),
+        ("content.xml", &content),
+    ]);
+    {
+        use calamine::Reader;
+        calamine::Ods::new(Cursor::new(&ods)).expect("test spreadsheet opens");
+    }
+    assert_eq!(
+        md("ods", &ods),
+        format!("## Data\n\n{}\n", literal_table("2.5"))
+    );
+
+    // Таблица на слайде. Таблица Word остаётся разметкой документа: её проверяют тесты Word.
+    let tc = |value: &str| {
+        format!(
+            "<a:tr><a:tc><a:txBody><a:p><a:r><a:t>{}</a:t></a:r></a:p></a:txBody></a:tc></a:tr>",
+            xml_text(value)
+        )
+    };
+    let mut rows = tc("value");
+    for (value, _) in LITERAL_CELLS {
+        rows.push_str(&tc(value));
+    }
+    rows.push_str(&tc("1.5"));
+    let slide = format!(
+        "<p:graphicFrame><a:graphic><a:graphicData><a:tbl>{rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"
+    );
+    assert_eq!(
+        md("pptx", &pptx(&[slide])),
+        format!("## Slide 1\n\n{}", literal_table("1.5"))
+    );
+    // В окне значения показываются как набраны.
+    let shown = preview::render(&literal_table("1.5"));
+    for (value, _) in LITERAL_CELLS {
+        let html = value
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        assert!(
+            shown.contains(&format!("<td>{html}</td>")),
+            "{value}: {shown}"
+        );
+    }
+}
+
 #[test]
 fn web_page_titles_do_not_duplicate_the_heading_or_leak_into_the_body() {
     let source = b"<!doctype html><html><head><title>Page title</title><style>body{}</style></head><body><h1>Page title</h1><p>Hello</p></body></html>";

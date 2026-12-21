@@ -212,10 +212,13 @@ fn row_fits(max_width: usize, rows: usize, width: usize) -> bool {
     max_width.max(width).saturating_mul(rows.saturating_add(1)) <= MAX_CELLS
 }
 
+/// Таблица Word или слайда. В ячейках Word – разметка документа, в таблице слайда –
+/// простой текст: его знаки разметки Markdown выводятся буквально.
 fn doc_table(
     node: Node<'_, '_>,
     skipped: &Branches,
     paragraph: &dyn Fn(Node<'_, '_>) -> String,
+    cells: Cells,
 ) -> Result<String> {
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut max_width = 0usize;
@@ -273,7 +276,7 @@ fn doc_table(
         }
         rows.push(line);
     }
-    table(&rows, Cells::Markdown)
+    table(&rows, cells)
 }
 
 /// Обычная и концевая сноска нумеруются в Word отдельно: их `w:id` совпадают.
@@ -940,7 +943,12 @@ fn word_blocks(root: Node<'_, '_>, part: &WordPart<'_>) -> Result<Vec<String>> {
             word_paragraph(item, part, &mut lists)
         } else {
             lists.open.clear();
-            doc_table(item, &part.skipped, &|p| word_inline(p, part))?
+            doc_table(
+                item,
+                &part.skipped,
+                &|p| word_inline(p, part),
+                Cells::Markdown,
+            )?
         };
         if !block.trim().is_empty() {
             blocks.push(block);
@@ -1101,7 +1109,7 @@ pub(super) fn slides(
                     }
                 }
                 "tbl" if !skipped.skips(n) => blocks.push(
-                    doc_table(n, &skipped, &|p| text_runs(p, &skipped))?
+                    doc_table(n, &skipped, &|p| text_runs(p, &skipped), Cells::Literal)?
                         .trim_end()
                         .to_owned(),
                 ),
@@ -1235,7 +1243,8 @@ pub(super) fn workbook(data: &[u8]) -> Result<String> {
         }
         out.push_str(&format!(
             "## {sheet}\n\n{}\n",
-            table(&rows, Cells::Markdown)?
+            // Значения ячеек – данные, как в CSV: знаки разметки выводятся буквально.
+            table(&rows, Cells::Literal)?
         ));
         if out.len() > MAX_MARKDOWN {
             return Err(Message::new(
