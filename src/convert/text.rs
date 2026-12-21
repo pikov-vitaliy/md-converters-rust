@@ -1,4 +1,4 @@
-use super::{Cells, MAX_CELLS, MAX_MARKDOWN, Result, table};
+use super::{Cells, MAX_CELLS, MAX_MARKDOWN, Result, table, table_too_large};
 use crate::locale::Topic;
 use crate::locale::{Language, Message};
 use encoding_rs::{Encoding, WINDOWS_1251};
@@ -7,6 +7,7 @@ use htmd::{Element, node::Node, options::NestingDepthLimit};
 use mailparse::{MailHeaderMap, MailParseError, ParsedMail};
 use serde_json::Value;
 use std::io::{Cursor, Read};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Где формат файла позволяет назвать свою кодировку.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -323,7 +324,18 @@ const ALIGNED_TABLE_CHARS: usize = 1 << 20;
 // Библиотека берёт в строку заголовка только <th>, а в строки данных только <td>.
 // Таблицу с заголовками строк собираем сами: в каждой строке все ячейки по порядку.
 // Остальные таблицы, в том числе вложенные в ячейку, выводит библиотека.
-fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
+// Сетка больше предела ячеек не строится: обработчик поднимает `oversized`, и страница
+// получает отказ по размеру таблицы. Запись такой таблицы без сетки сама выходила бы
+// за предел, а разбор Markdown дополнял бы её строки до ширины первой.
+fn row_header_table(
+    handlers: &dyn Handlers,
+    element: &Element,
+    oversized: &AtomicBool,
+) -> Option<HandlerResult> {
+    // После отказа остальные таблицы страницы не нужны.
+    if oversized.load(Ordering::Relaxed) {
+        return Some(String::new().into());
+    }
     let mut inside = element.node.parent();
     while let Some(node) = inside {
         if named(&node, &["td", "th"]) {
@@ -348,15 +360,15 @@ fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<Handle
     }
     // Сетка таблицы: ячейки стоят в своих столбцах с учётом colspan и rowspan.
     let mut rows: Vec<Vec<String>> = Vec::new();
-    // Те же строки без сетки: по одной ячейке на элемент. Так таблица выводится,
-    // когда сетка вышла бы больше предела ячеек: ни одно значение не теряется.
-    let mut plain: Vec<Vec<String>> = Vec::new();
     // Для каждого столбца: сколько следующих строк ещё занято ячейкой сверху (rowspan).
     let mut covered: Vec<usize> = Vec::new();
     let mut group = 0;
     let mut widest = 0usize;
     let mut too_large = false;
     table_rows(element.node, &mut |row, section| {
+        if too_large {
+            return;
+        }
         // Объединение по вертикали кончается вместе со своим разделом таблицы.
         if section != group {
             group = section;
@@ -380,7 +392,6 @@ fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<Handle
             widest.max(width).saturating_mul(rows.len() + 1) <= MAX_CELLS
         };
         let mut line: Vec<String> = Vec::new();
-        let mut texts = Vec::with_capacity(cells.len());
         for cell in cells {
             let text = handlers
                 .handle(&cell, Context::BLOCK)
@@ -391,10 +402,6 @@ fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<Handle
                 .replace('\n', " ")
                 .replace('|', "\\|");
             let text = trim_cell(&text).to_owned();
-            texts.push(text.clone());
-            if too_large {
-                continue;
-            }
             // Столбцы, занятые ячейками сверху, остаются пустыми.
             while covered.get(line.len()).is_some_and(|left| *left > 0) {
                 covered[line.len()] -= 1;
@@ -405,7 +412,7 @@ fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<Handle
             let tall = span(&cell, "rowspan", usize::MAX, 65_534);
             if !fits(line.len() + wide, &rows) {
                 too_large = true;
-                continue;
+                return;
             }
             let column = line.len();
             line.push(text);
@@ -415,10 +422,6 @@ fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<Handle
                 covered.resize(line.len(), 0);
             }
             covered[column..line.len()].fill(tall - 1);
-        }
-        plain.push(texts);
-        if too_large {
-            return;
         }
         // Справа от последней ячейки строки тоже бывают столбцы, занятые сверху.
         let last = covered
@@ -437,7 +440,10 @@ fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<Handle
         widest = widest.max(line.len());
         rows.push(line);
     });
-    let rows = if too_large { plain } else { rows };
+    if too_large {
+        oversized.store(true, Ordering::Relaxed);
+        return Some(String::new().into());
+    }
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let mut widths = vec![1; columns];
     for row in &rows {
@@ -461,14 +467,7 @@ fn row_header_table(handlers: &dyn Handlers, element: &Element) -> Option<Handle
     let aligned = line.saturating_mul(rows.len() + 1) <= ALIGNED_TABLE_CHARS;
     for (index, row) in rows.iter().enumerate() {
         out.push('|');
-        // Без сетки пустыми ячейками дополняется только первая строка: по ней считается
-        // число столбцов. Иначе одна широкая строка умножилась бы на число строк.
-        let shown = if too_large && index > 0 {
-            row.len()
-        } else {
-            columns
-        };
-        for (column, width) in widths.iter().enumerate().take(shown) {
+        for (column, width) in widths.iter().enumerate() {
             let cell = row.get(column).map_or("", String::as_str);
             let pad = if aligned {
                 width - cell.chars().count()
@@ -644,12 +643,23 @@ fn markdown_from_html(input: &str) -> Result<String> {
         nesting_depth_limit: NestingDepthLimit::Error(MAX_HTML_DEPTH),
         ..Default::default()
     };
-    htmd::HtmlToMarkdown::builder()
+    let oversized = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = std::sync::Arc::clone(&oversized);
+    let converted = htmd::HtmlToMarkdown::builder()
         .options(options)
-        .add_handler(vec!["table"], row_header_table)
+        .add_handler(
+            vec!["table"],
+            move |handlers: &dyn Handlers, element: &Element| {
+                row_header_table(handlers, element, &flag)
+            },
+        )
         .add_handler(vec!["pre"], bare_pre)
         .build()
-        .convert(&safe)
+        .convert(&safe);
+    if oversized.load(Ordering::Relaxed) {
+        return Err(table_too_large());
+    }
+    converted
         .map_err(|error| {
             if error.kind() == std::io::ErrorKind::InvalidData {
                 Message::new(

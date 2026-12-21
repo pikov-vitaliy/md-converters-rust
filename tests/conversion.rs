@@ -4156,62 +4156,10 @@ fn html_table_spans_keep_values_under_their_headers() {
     assert_eq!(lines.len(), 3, "{}", wide.len());
     assert_eq!(lines[2].matches('|').count(), 1002);
     assert!(lines[2].starts_with("| x |") && lines[2].ends_with("| y |"));
-    // Сетка больше предела ячеек не строится: таблица выводится по одной ячейке на
-    // элемент, без пустых ячеек объединений, и ни одно значение не теряется.
-    let mut page = String::from("<table><tr><th>A</th><td>B</td></tr>");
-    for _ in 0..300 {
-        page.push_str(r#"<tr><th colspan="1000">k</th><td>v</td></tr>"#);
-    }
-    page.push_str("</table>");
-    assert_eq!(
-        md("html", page.as_bytes()),
-        format!("| A | B |\n| - | - |\n{}", "| k | v |\n".repeat(300))
-    );
-    // Предел считается по прямоугольнику: самая широкая строка на число строк.
-    let mut page = String::from(r#"<table><tr><th colspan="1000">Head</th><td>Value</td></tr>"#);
-    for _ in 0..250 {
-        page.push_str("<tr><th>Name</th><td>Item</td></tr>");
-    }
-    page.push_str("</table>");
-    assert_eq!(
-        md("html", page.as_bytes()),
-        format!(
-            "| Head | Value |\n| ---- | ----- |\n{}",
-            "| Name | Item  |\n".repeat(250)
-        )
-    );
-    // Без сетки пустыми ячейками дополняется только первая строка: широкая первая
-    // строка не умножается на число строк.
-    let mut page = format!("<table><tr><th>A</th>{}</tr>", "<td>B</td>".repeat(1000));
-    for _ in 0..250 {
-        page.push_str(r#"<tr><th colspan="1000">k</th><td>v</td></tr>"#);
-    }
-    page.push_str("</table>");
-    let wide = md("html", page.as_bytes());
-    let lines: Vec<&str> = wide.lines().collect();
-    assert_eq!(lines.len(), 252);
-    assert_eq!(lines[0].matches("| B").count(), 1000);
-    assert_eq!(lines[1].matches('|').count(), 1002);
-    assert!(
-        lines[2..].iter().all(|line| *line == "| k | v |"),
-        "{}",
-        lines[2]
-    );
-    // Первая строка короче остальных: до их ширины дополняется она одна.
-    assert_eq!(
-        md(
-            "html",
-            format!(
-                "<table><tr><th>A</th></tr>{}</table>",
-                r#"<tr><th colspan="1000">k</th><td>v</td><td>w</td></tr>"#.repeat(300)
-            )
-            .as_bytes()
-        ),
-        format!(
-            "| A |   |   |\n| - | - | - |\n{}",
-            "| k | v | w |\n".repeat(300)
-        )
-    );
+    // причина: требование изменилось. Таблица, чья сетка больше предела ячеек, раньше
+    // выводилась без сетки; такая запись сама выходила за предел, а просмотр дополнял
+    // её строки до ширины первой. Теперь это отказ по размеру таблицы, как у таблиц
+    // Word и Excel: тест `html_table_larger_than_the_cell_limit_is_refused`.
     // Ниже предела та же таблица выводится сеткой: 1001 столбец на 249 строк.
     let mut page = String::from(r#"<table><tr><th colspan="1000">Head</th><td>Value</td></tr>"#);
     for _ in 0..248 {
@@ -4221,6 +4169,122 @@ fn html_table_spans_keep_values_under_their_headers() {
     let grid = md("html", page.as_bytes());
     assert_eq!(grid.lines().count(), 250);
     assert!(grid.lines().all(|line| line.matches('|').count() == 1002));
+}
+
+fn cells_shown(html: &str) -> usize {
+    html.matches("<td").count() + html.matches("<th").count()
+}
+
+#[test]
+fn html_table_larger_than_the_cell_limit_is_refused() {
+    let refused = |name: &str, ext: &str, page: &[u8]| {
+        // В сообщение о провале идёт только длина результата, а не вся таблица.
+        let error = convert(ext, page)
+            .map(|document| document.markdown.len())
+            .expect_err(name);
+        assert_eq!(
+            error.en, "The table is too large. Split it into smaller parts.",
+            "{name}"
+        );
+        assert_eq!(
+            error.ru, "Таблица слишком велика. Разделите её на несколько частей.",
+            "{name}"
+        );
+        assert_eq!(error.topic, Some(Topic::Limits), "{name}");
+    };
+    let rows = |count: usize, row: &str| row.repeat(count);
+    let wide_key = r#"<tr><th colspan="1000">k</th><td>v</td></tr>"#;
+    // Первая строка из одной ячейки, дальше строки по 500 ячеек: 501 строка на 500
+    // столбцов – 250 500 ячеек.
+    let full = format!("<tr>{}</tr>", "<td>x</td>".repeat(500));
+    let last = format!("<tr>{}<th>z</th></tr>", "<td>x</td>".repeat(499));
+    let page = |full_rows: usize| {
+        format!(
+            "<table><tr><th>A</th></tr>{}{last}</table>",
+            rows(full_rows, &full)
+        )
+    };
+    refused("короткая первая строка", "html", page(499).as_bytes());
+    // Ровно предел: 500 строк на 500 столбцов. Каждая строка записана полностью.
+    let grid = md("html", page(498).as_bytes());
+    assert_eq!(grid.lines().count(), 501);
+    assert!(grid.lines().all(|line| line.matches('|').count() == 501));
+    assert!(grid.starts_with("| A |"));
+    assert!(grid.trim_end().ends_with("| x | z |"));
+    // Широкая первая строка и объединённые ячейки в остальных: 1001 столбец на 251 строку.
+    let wide_head = format!("<tr><th>A</th>{}</tr>", "<td>B</td>".repeat(1000));
+    refused(
+        "широкая первая строка",
+        "html",
+        format!("<table>{wide_head}{}</table>", rows(250, wide_key)).as_bytes(),
+    );
+    refused(
+        "объединённые ячейки ниже узкой первой строки",
+        "html",
+        format!(
+            "<table><tr><th>A</th><td>B</td></tr>{}</table>",
+            rows(300, wide_key)
+        )
+        .as_bytes(),
+    );
+    refused(
+        "объединённая ячейка в первой строке",
+        "html",
+        format!(
+            r#"<table><tr><th colspan="1000">Head</th><td>Value</td></tr>{}</table>"#,
+            rows(250, "<tr><th>Name</th><td>Item</td></tr>")
+        )
+        .as_bytes(),
+    );
+    refused(
+        "три ячейки в строке при узкой первой",
+        "html",
+        format!(
+            "<table><tr><th>A</th></tr>{}</table>",
+            rows(
+                300,
+                r#"<tr><th colspan="1000">k</th><td>v</td><td>w</td></tr>"#
+            )
+        )
+        .as_bytes(),
+    );
+    // Столбцы, занятые ячейкой сверху, тоже входят в ширину строки.
+    refused(
+        "ширина из-за rowspan",
+        "html",
+        format!(
+            r#"<table><tr><th>A</th><td colspan="1000" rowspan="0">B</td></tr>{}</table>"#,
+            rows(250, "<tr><th>k</th></tr>")
+        )
+        .as_bytes(),
+    );
+    // Отказ доходит из тела письма.
+    let letter = mail(&web(&format!(
+        "<table><tr><th>A</th><td>B</td></tr>{}</table>",
+        rows(300, wide_key)
+    )));
+    refused("таблица в письме", "eml", &letter);
+    // Текст после слишком большой таблицы отказ не отменяет, как и вторая таблица.
+    refused(
+        "текст и таблица после большой таблицы",
+        "html",
+        format!(
+            "<table><tr><th>A</th><td>B</td></tr>{}</table><p>After</p><table><tr><th>K</th><td>V</td></tr></table>",
+            rows(300, wide_key)
+        )
+        .as_bytes(),
+    );
+    // Таблица у самого предела выводится сеткой, и просмотр не добавляет к ней ячеек:
+    // в окне их не больше, чем записано в показанной части текста.
+    let near = md(
+        "html",
+        format!("<table>{wide_head}{}</table>", rows(248, wide_key)).as_bytes(),
+    );
+    assert_eq!(near.lines().count(), 250);
+    assert!(near.lines().all(|line| line.matches('|').count() == 1002));
+    let written = preview::excerpt(&near).matches('|').count();
+    let shown = cells_shown(&preview::render(&near));
+    assert!(shown > 1001 && shown <= written, "{shown} {written}");
 }
 
 #[test]
