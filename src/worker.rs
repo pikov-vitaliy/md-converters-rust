@@ -96,6 +96,10 @@ fn run_using(task: &Task, launch: impl FnOnce(Command, Limits, &AtomicBool) -> R
     launch(command, Limits::STANDARD, &task.cancel)
 }
 
+/// The longest reply that is read: the largest Markdown with every byte written as a
+/// six-character escape, and room for notices.
+const MAX_REPLY: usize = MAX_MARKDOWN * 6 + 262_144;
+
 /// Runs the command as a hidden process, stops it when it exceeds the limits or the task is
 /// cancelled, and reads the reply it prints.
 fn supervise(mut command: Command, limits: Limits, cancel: &AtomicBool) -> Reply {
@@ -136,7 +140,7 @@ fn supervise(mut command: Command, limits: Limits, cancel: &AtomicBool) -> Reply
     })?;
     let reader = thread::spawn(move || {
         let mut bytes = Vec::new();
-        pipe.take((MAX_MARKDOWN * 6 + 262_144) as u64)
+        pipe.take(MAX_REPLY as u64)
             .read_to_end(&mut bytes)
             .map(|_| bytes)
     });
@@ -393,6 +397,47 @@ mod tests {
         let slow = "ping -n 2 127.0.0.1 >nul & type reply.json";
         let doc = supervise(shell(&dir, slow), limits, &idle()).unwrap();
         assert_eq!(doc.markdown, "Привет\n");
+        remove(dir);
+
+        // The limit is in bytes: a running process holds more than 256 KiB, though far
+        // fewer than 256 thousand of any larger unit.
+        let limits = Limits {
+            timeout: Duration::from_secs(60),
+            memory: 256 * 1024,
+        };
+        let started = Instant::now();
+        let error = supervise(stalled(), limits, &idle()).unwrap_err();
+        let elapsed = started.elapsed();
+        assert_eq!(error.ru, STOPPED_RU);
+        assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+    }
+
+    #[test]
+    fn reply_is_read_up_to_its_limit_and_no_further() {
+        assert_eq!(MAX_REPLY, 38_010_880);
+        let dir = folder("size");
+        let reply = |bytes: usize| {
+            let (open, close) = (r#"{"Ok":{"markdown":""#, r#"","notices":[]}}"#);
+            let text = "a".repeat(bytes - open.len() - close.len());
+            fs::write(dir.join("reply.json"), format!("{open}{text}{close}")).unwrap();
+            text.len()
+        };
+        // A reply of exactly the limit is read whole.
+        let length = reply(38_010_880);
+        let doc = supervise(shell(&dir, "type reply.json"), NOT_STOPPED, &idle()).unwrap();
+        assert_eq!(doc.markdown.len(), length);
+        // One byte more is not read: the reply ends before its closing brace.
+        reply(38_010_881);
+        // The stand-in reader may also end with an error code when its output is cut off.
+        let error = supervise(shell(&dir, "type reply.json"), NOT_STOPPED, &idle()).unwrap_err();
+        assert!(
+            [
+                "The document reader did not respond.",
+                "Could not read the file. Check its format and make sure it is intact."
+            ]
+            .contains(&error.en.as_str()),
+            "{error:?}"
+        );
         remove(dir);
     }
 
